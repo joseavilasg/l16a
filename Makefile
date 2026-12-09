@@ -6,6 +6,7 @@ install:
 lint:
 	uv run --extra dev ruff check .
 	uv run --extra dev ruff format --check .
+	cspell lint "**/*"
 
 format:
 	uv run --extra dev ruff check --fix .
