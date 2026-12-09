@@ -1,0 +1,15 @@
+{
+  "recommendations": [
+    "charliermarsh.ruff",
+    "ms-python.python",
+    "ms-python.vscode-pylance",
+    "editorconfig.editorconfig",
+    "tamasfe.even-better-toml",
+    "redhat.vscode-yaml",
+    "ms-python.debugpy",
+    "streetsidesoftware.code-spell-checker",
+    "ms-vscode.makefile-tools",
+    "usernamehw.errorlens",
+    "eamodio.gitlens"
+  ]
+}

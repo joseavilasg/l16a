@@ -1,0 +1,37 @@
+{
+  "version": "0.2",
+  "language": "en",
+  "words": [
+    "audiost",
+    "cov",
+    "cspell",
+    "ffmpeg",
+    "ffprobe",
+    "gomusic",
+    "hatchling",
+    "joseavilasg",
+    "l16a",
+    "pydantic",
+    "pyright",
+    "pytest",
+    "pyyaml",
+    "rclone",
+    "ruff",
+    "teldrive",
+    "typer",
+    "uv"
+  ],
+  "ignorePaths": [
+    ".git/**",
+    ".venv/**",
+    ".pytest_cache/**",
+    ".ruff_cache/**",
+    "**/__pycache__/**",
+    "build/**",
+    "dist/**",
+    "uv.lock",
+    "**/*.wav",
+    "**/*.mp4",
+    "**/*.png"
+  ]
+}
