@@ -4,6 +4,7 @@ import sys
 from typing import TextIO
 
 from l16a.domain.progress import RenderProgress
+from l16a.domain.render import RenderResult
 
 
 def format_clock(seconds: float) -> str:
@@ -25,6 +26,15 @@ def progress_line(progress: RenderProgress, total_seconds: float) -> str:
     if progress.speed:
         parts.append(f"speed {progress.speed:.1f}x")
     return "  ".join(parts)
+
+
+def render_summary(result: RenderResult) -> str:
+    """Return the closing line for one render."""
+    size_mb = result.output.stat().st_size / 1_000_000
+    line = f"Done: {result.output.name} | {size_mb:.1f} MB | gain {result.gain_db:+.2f} dB"
+    if result.measured is not None:
+        line += f" | measured {result.measured.integrated_lufs:+.2f} LUFS"
+    return line
 
 
 class LineProgress:
@@ -58,3 +68,29 @@ class LineProgress:
             self._stream.write("\r" + " " * self._drawn + "\r")
         self._stream.write(summary + "\n")
         self._stream.flush()
+
+
+class BuildProgress:
+    """Print a header line per version and a progress line per video."""
+
+    def __init__(self, stream: TextIO | None = None) -> None:
+        """Configure where the output is written."""
+        self._stream = stream if stream is not None else sys.stdout
+        self._line: LineProgress | None = None
+
+    def version_started(self, name: str, duration_seconds: float) -> None:
+        """Print the file name above its progress line."""
+        self._stream.write(name + "\n")
+        self._stream.flush()
+        self._line = LineProgress(duration_seconds, "Encoding", self._stream)
+
+    def progress(self, progress: RenderProgress) -> None:
+        """Redraw the line for the current video."""
+        if self._line is not None:
+            self._line(progress)
+
+    def version_finished(self, result: RenderResult) -> None:
+        """Close the line with the summary of the rendered video."""
+        if self._line is not None:
+            self._line.finish(render_summary(result))
+            self._line = None

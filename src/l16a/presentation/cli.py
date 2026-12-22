@@ -5,10 +5,16 @@ from pathlib import Path
 import typer
 
 from l16a import __version__
-from l16a.composition import build_media_probe, build_render_use_case, build_thumbnail_use_case
-from l16a.domain.render import RenderResult, RenderSpec
+from l16a.composition import (
+    build_album_use_case,
+    build_manifest_loader,
+    build_media_probe,
+    build_render_use_case,
+    build_thumbnail_use_case,
+)
+from l16a.domain.render import RenderSpec
 from l16a.domain.thumbnail import ThumbnailLabel, ThumbnailSize, ThumbnailSpec
-from l16a.presentation.progress import LineProgress
+from l16a.presentation.progress import BuildProgress, LineProgress, render_summary
 
 app = typer.Typer(
     add_completion=False,
@@ -101,16 +107,46 @@ def render(
     probe = build_media_probe()
     progress = LineProgress(probe.duration(audio), f"Encoding  {out.name}")
     result = build_render_use_case().execute(spec, progress)
-    progress.finish(render_summary(result, out))
+    progress.finish(render_summary(result))
 
 
-def render_summary(result: RenderResult, out: Path) -> str:
-    """Return the closing line for one render."""
-    size_mb = out.stat().st_size / 1_000_000
-    line = f"Done: {out.name} | {size_mb:.1f} MB | gain {result.gain_db:+.2f} dB"
-    if result.measured is not None:
-        line += f" | measured {result.measured.integrated_lufs:+.2f} LUFS"
-    return line
+@app.command()
+def build(
+    manifest: Path = typer.Option(
+        ...,
+        "--manifest",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="Album manifest YAML.",
+    ),
+    out: Path = typer.Option(
+        Path("out"),
+        "--out",
+        file_okay=False,
+        help="Directory for the generated files.",
+    ),
+    size: ThumbnailSize = typer.Option(
+        ThumbnailSize.STANDARD,
+        "--size",
+        case_sensitive=False,
+        help="Thumbnail resolution; the video adopts its frame size.",
+    ),
+) -> None:
+    """Build every thumbnail and video listed in an album manifest."""
+    try:
+        album = build_manifest_loader().load(manifest)
+    except ValueError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+
+    versions = sum(len(track.versions) for track in album.tracks)
+    typer.echo(
+        f"Building {album.artist} - {album.title}: "
+        f"{len(album.tracks)} track(s), {versions} version(s)"
+    )
+    produced = build_album_use_case().execute(album, out, size, BuildProgress())
+    typer.echo(f"Done: {len(produced)} files in {out}")
 
 
 def main() -> None:
