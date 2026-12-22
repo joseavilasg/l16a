@@ -5,8 +5,10 @@ from pathlib import Path
 import typer
 
 from l16a import __version__
-from l16a.composition import build_thumbnail_use_case
+from l16a.composition import build_media_probe, build_render_use_case, build_thumbnail_use_case
+from l16a.domain.render import RenderResult, RenderSpec
 from l16a.domain.thumbnail import ThumbnailLabel, ThumbnailSize, ThumbnailSpec
+from l16a.presentation.progress import LineProgress
 
 app = typer.Typer(
     add_completion=False,
@@ -55,6 +57,60 @@ def thumbnail(
     spec = ThumbnailSpec(cover=cover, title=title, label=label, width=size.width)
     result = build_thumbnail_use_case().execute(spec, out)
     typer.echo(result)
+
+
+@app.command()
+def render(
+    image: Path = typer.Option(
+        ...,
+        "--image",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="Still image used for every frame.",
+    ),
+    audio: Path = typer.Option(
+        ...,
+        "--audio",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="Audio track placed under the image.",
+    ),
+    out: Path = typer.Option(..., "--out", dir_okay=False, help="Destination MP4 path."),
+    target_lufs: float = typer.Option(-14.0, "--target-lufs", help="Integrated loudness to hit."),
+    true_peak: float = typer.Option(-1.0, "--true-peak", help="Limiter ceiling in dBTP."),
+    gain: float | None = typer.Option(
+        None,
+        "--gain",
+        help="Constant gain in dB; skips the measurement when set.",
+    ),
+) -> None:
+    """Render a still-image video at a measured loudness."""
+    spec = RenderSpec(
+        image=image,
+        audio=audio,
+        output=out,
+        target_lufs=target_lufs,
+        true_peak_db=true_peak,
+        gain_db=gain,
+    )
+
+    if gain is None:
+        typer.echo(f"Measuring loudness of {audio.name}...")
+    probe = build_media_probe()
+    progress = LineProgress(probe.duration(audio), f"Encoding  {out.name}")
+    result = build_render_use_case().execute(spec, progress)
+    progress.finish(render_summary(result, out))
+
+
+def render_summary(result: RenderResult, out: Path) -> str:
+    """Return the closing line for one render."""
+    size_mb = out.stat().st_size / 1_000_000
+    line = f"Done: {out.name} | {size_mb:.1f} MB | gain {result.gain_db:+.2f} dB"
+    if result.measured is not None:
+        line += f" | measured {result.measured.integrated_lufs:+.2f} LUFS"
+    return line
 
 
 def main() -> None:
