@@ -1,8 +1,10 @@
 """Terminal progress output for long renders."""
 
 import sys
+from pathlib import Path
 from typing import TextIO
 
+from l16a.domain.album import SourceRole
 from l16a.domain.progress import RenderProgress
 from l16a.domain.render import RenderResult
 
@@ -94,3 +96,21 @@ class BuildProgress:
         if self._line is not None:
             self._line.finish(render_summary(result))
             self._line = None
+
+
+class AcquireProgress:
+    """Print one line when a download starts and another when it finishes."""
+
+    def __init__(self, stream: TextIO | None = None) -> None:
+        """Configure where the output is written."""
+        self._stream = stream if stream is not None else sys.stdout
+
+    def file_started(self, project: str, role: SourceRole) -> None:
+        """Print the project and role that are about to download."""
+        self._stream.write(f"Fetching {project} [{role.value}]\n")
+        self._stream.flush()
+
+    def file_finished(self, role: SourceRole, path: Path) -> None:
+        """Print the path written for the downloaded role."""
+        self._stream.write(f"Done [{role.value}]: {path}\n")
+        self._stream.flush()

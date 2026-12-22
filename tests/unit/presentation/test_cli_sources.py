@@ -1,0 +1,321 @@
+"""Tests for the match and acquire CLI commands."""
+
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from l16a.application.use_cases.acquire_album import AcquireResult
+from l16a.domain.album import Album
+from l16a.domain.match import (
+    MatchCandidate,
+    MatchReport,
+    MatchResolution,
+    MatchStatus,
+    ProviderReport,
+    ProviderState,
+    TrackMatch,
+)
+from l16a.infra.settings import Settings
+from l16a.presentation import cli
+
+MANIFEST = """\
+artist: LISA
+album: Christmas Came Early
+year: 2026
+cover: cover.jpg
+
+tracks:
+  - number: 1
+    title: Christmas Came Early
+    project: 01. LISA - Christmas Came Early
+    sources:
+      studio:
+        provider: tidal
+        id: "584791181"
+"""
+
+
+def _manifest(tmp_path: Path) -> Path:
+    (tmp_path / "cover.jpg").write_bytes(b"")
+    path = tmp_path / "album.yaml"
+    path.write_text(MANIFEST, encoding="utf-8")
+    return path
+
+
+class FakeMatchUseCase:
+    """Record the match arguments and return a fixed report."""
+
+    def __init__(self, report: MatchReport, error: str | None = None) -> None:
+        self.report = report
+        self.error = error
+        self.calls: list[tuple[Album, Path, tuple[str, ...], bool]] = []
+
+    def execute(
+        self,
+        album: Album,
+        manifest: Path,
+        providers: tuple[str, ...],
+        *,
+        force: bool = False,
+    ) -> MatchReport:
+        self.calls.append((album, manifest, providers, force))
+        if self.error is not None:
+            msg = self.error
+            raise RuntimeError(msg)
+        return self.report
+
+
+class FakeAcquireUseCase:
+    """Record the acquire arguments and return a fixed result."""
+
+    def __init__(self, result: AcquireResult | None = None, error: str | None = None) -> None:
+        self.result = result if result is not None else AcquireResult(files=(), skipped=())
+        self.error = error
+        self.calls: list[tuple[Album, Path, Path]] = []
+
+    def execute(
+        self,
+        album: Album,
+        manifest: Path,
+        input_dir: Path,
+        _observer: object = None,
+    ) -> AcquireResult:
+        self.calls.append((album, manifest, input_dir))
+        if self.error is not None:
+            raise RuntimeError(self.error)
+        return self.result
+
+
+def _report() -> MatchReport:
+    return MatchReport(
+        providers=(
+            ProviderReport(name="tidal", state=ProviderState.READY),
+            ProviderReport(
+                name="qobuz",
+                state=ProviderState.UNAVAILABLE,
+                reason="qobuz login failed",
+            ),
+        ),
+        tracks=(
+            TrackMatch(
+                number=1,
+                title="Christmas Came Early",
+                studio=MatchResolution(
+                    status=MatchStatus.MATCHED,
+                    provider="tidal",
+                    id="584791181",
+                    quality="FLAC 48 kHz 24-bit",
+                ),
+                atmos=MatchResolution(status=MatchStatus.MISSING),
+            ),
+            TrackMatch(
+                number=2,
+                title="Leave With Me",
+                studio=MatchResolution(
+                    status=MatchStatus.AMBIGUOUS,
+                    candidates=(
+                        MatchCandidate(
+                            provider="tidal",
+                            id="1",
+                            title="Leave With Me",
+                            album="Always Lalisa",
+                            quality="FLAC 48 kHz 24-bit",
+                        ),
+                        MatchCandidate(
+                            provider="tidal",
+                            id="2",
+                            title="Leave With Me",
+                            album="Single",
+                        ),
+                    ),
+                ),
+                atmos=MatchResolution(
+                    status=MatchStatus.MATCHED,
+                    provider="tidal",
+                    id="580391882",
+                    quality="Dolby Atmos",
+                ),
+            ),
+        ),
+    )
+
+
+def _install_match(monkeypatch: pytest.MonkeyPatch, use_case: object) -> None:
+    def builder(_settings: Settings) -> object:
+        return use_case
+
+    monkeypatch.setattr(cli, "build_match_use_case", builder)
+
+
+def _install_acquire(monkeypatch: pytest.MonkeyPatch, use_case: object) -> None:
+    def builder(_settings: Settings) -> object:
+        return use_case
+
+    monkeypatch.setattr(cli, "build_acquire_use_case", builder)
+
+
+def test_match_command_prints_report_and_passes_providers(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The CLI normalizes providers, calls the use case and prints every outcome."""
+    monkeypatch.chdir(tmp_path)
+    manifest = _manifest(tmp_path)
+    use_case = FakeMatchUseCase(_report())
+    _install_match(monkeypatch, use_case)
+
+    result = CliRunner().invoke(
+        cli.app,
+        ["match", "--manifest", str(manifest), "--providers", "Tidal, QOBUZ,", "--force"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert len(use_case.calls) == 1
+    album, manifest_arg, providers, force = use_case.calls[0]
+    assert album.artist == "LISA"
+    assert manifest_arg == manifest
+    assert providers == ("tidal", "qobuz")
+    assert force is True
+    assert "tidal: ready" in result.output
+    assert "qobuz: unavailable (qobuz login failed)" in result.output
+    assert "studio  matched    tidal 584791181  FLAC 48 kHz 24-bit" in result.output
+    assert "atmos   missing" in result.output
+    assert "studio  ambiguous (2 candidates)" in result.output
+    assert "tidal 1  Leave With Me [Always Lalisa]" in result.output
+    assert "atmos   matched    tidal 580391882  Dolby Atmos" in result.output
+    assert f"Manifest updated: {manifest}" in result.output
+
+
+def test_match_command_rejects_an_empty_provider_list(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An empty --providers value is a usage error."""
+    monkeypatch.chdir(tmp_path)
+    manifest = _manifest(tmp_path)
+    use_case = FakeMatchUseCase(_report())
+    _install_match(monkeypatch, use_case)
+
+    result = CliRunner().invoke(
+        cli.app,
+        ["match", "--manifest", str(manifest), "--providers", " , "],
+    )
+
+    assert result.exit_code == 1
+    assert "no providers given" in result.output
+    assert use_case.calls == []
+
+
+def test_match_command_reports_use_case_errors(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A matcher failure exits with code 1 and prints the message."""
+    monkeypatch.chdir(tmp_path)
+    manifest = _manifest(tmp_path)
+
+    failing = FakeMatchUseCase(_report(), error="gomusic exited with code 1: boom")
+    _install_match(monkeypatch, failing)
+
+    result = CliRunner().invoke(cli.app, ["match", "--manifest", str(manifest)])
+
+    assert result.exit_code == 1
+    assert "gomusic exited with code 1: boom" in result.output
+
+
+def test_match_command_rejects_an_invalid_manifest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Manifest validation errors are shown without running the matcher."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "cover.jpg").write_bytes(b"")
+    manifest = tmp_path / "album.yaml"
+    manifest.write_text("artist: LISA\ntracks: []\n", encoding="utf-8")
+    use_case = FakeMatchUseCase(_report())
+    _install_match(monkeypatch, use_case)
+
+    result = CliRunner().invoke(cli.app, ["match", "--manifest", str(manifest)])
+
+    assert result.exit_code == 1
+    assert "invalid album manifest" in result.output
+    assert use_case.calls == []
+
+
+def test_acquire_command_uses_the_input_option(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The manifest project and sources are handed to the acquisition use case."""
+    monkeypatch.chdir(tmp_path)
+    manifest = _manifest(tmp_path)
+    use_case = FakeAcquireUseCase(
+        AcquireResult(
+            files=(),
+            skipped=(2,),
+        )
+    )
+    _install_acquire(monkeypatch, use_case)
+    input_dir = tmp_path / "input"
+
+    result = CliRunner().invoke(
+        cli.app,
+        ["acquire", "--manifest", str(manifest), "--input", str(input_dir)],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert len(use_case.calls) == 1
+    album, manifest_arg, root = use_case.calls[0]
+    assert album.tracks[0].project == "01. LISA - Christmas Came Early"
+    assert manifest_arg == manifest
+    assert root == input_dir
+    assert "Track 02: no resolved sources; skipped" in result.output
+    assert "Done: 0 files" in result.output
+
+
+def test_acquire_command_reads_the_input_directory_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """L16A_AUDIOST_INPUT supplies the default audiost input directory."""
+    monkeypatch.chdir(tmp_path)
+    manifest = _manifest(tmp_path)
+    input_dir = tmp_path / "from-env"
+    monkeypatch.setenv("L16A_AUDIOST_INPUT", str(input_dir))
+    use_case = FakeAcquireUseCase()
+    _install_acquire(monkeypatch, use_case)
+
+    result = CliRunner().invoke(cli.app, ["acquire", "--manifest", str(manifest)])
+
+    assert result.exit_code == 0, result.output
+    assert use_case.calls[0][2] == input_dir
+
+
+def test_acquire_command_requires_an_input_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Without --input or the environment variable the command explains the fix."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("L16A_AUDIOST_INPUT", raising=False)
+    manifest = _manifest(tmp_path)
+    use_case = FakeAcquireUseCase()
+    _install_acquire(monkeypatch, use_case)
+
+    result = CliRunner().invoke(cli.app, ["acquire", "--manifest", str(manifest)])
+
+    assert result.exit_code == 1
+    assert "L16A_AUDIOST_INPUT" in result.output
+    assert use_case.calls == []
+
+
+def test_acquire_command_reports_use_case_errors(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A download failure exits with code 1 and prints the message."""
+    monkeypatch.chdir(tmp_path)
+    manifest = _manifest(tmp_path)
+    use_case = FakeAcquireUseCase(error="download failed")
+    _install_acquire(monkeypatch, use_case)
+
+    result = CliRunner().invoke(
+        cli.app,
+        ["acquire", "--manifest", str(manifest), "--input", str(tmp_path / "input")],
+    )
+
+    assert result.exit_code == 1
+    assert "download failed" in result.output

@@ -1,20 +1,37 @@
 """Command-line interface for l16a."""
 
 from pathlib import Path
+from typing import Final
 
 import typer
 
 from l16a import __version__
 from l16a.composition import (
+    build_acquire_use_case,
     build_album_use_case,
     build_manifest_loader,
+    build_match_use_case,
     build_media_probe,
     build_render_use_case,
+    build_settings,
     build_thumbnail_use_case,
+)
+from l16a.domain.match import (
+    DEFAULT_PROVIDERS,
+    MatchReport,
+    MatchResolution,
+    MatchStatus,
 )
 from l16a.domain.render import RenderSpec
 from l16a.domain.thumbnail import ThumbnailLabel, ThumbnailSize, ThumbnailSpec
-from l16a.presentation.progress import BuildProgress, LineProgress, render_summary
+from l16a.presentation.progress import (
+    AcquireProgress,
+    BuildProgress,
+    LineProgress,
+    render_summary,
+)
+
+MANIFEST_HELP: Final = "Album manifest YAML."
 
 app = typer.Typer(
     add_completion=False,
@@ -118,7 +135,7 @@ def build(
         exists=True,
         dir_okay=False,
         readable=True,
-        help="Album manifest YAML.",
+        help=MANIFEST_HELP,
     ),
     out: Path = typer.Option(
         Path("out"),
@@ -145,8 +162,136 @@ def build(
         f"Building {album.artist} - {album.title}: "
         f"{len(album.tracks)} track(s), {versions} version(s)"
     )
-    produced = build_album_use_case().execute(album, out, size, BuildProgress())
+    try:
+        produced = build_album_use_case().execute(album, out, size, BuildProgress())
+    except ValueError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
     typer.echo(f"Done: {len(produced)} files in {out}")
+
+
+@app.command()
+def match(
+    manifest: Path = typer.Option(
+        ...,
+        "--manifest",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help=MANIFEST_HELP,
+    ),
+    providers: str = typer.Option(
+        ",".join(DEFAULT_PROVIDERS),
+        "--providers",
+        help="Comma-separated providers in priority order.",
+    ),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="Replace provider ids already stored in the manifest.",
+    ),
+) -> None:
+    """Resolve studio and Atmos ids for every track of an album."""
+    provider_list = tuple(item.strip().lower() for item in providers.split(",") if item.strip())
+    if not provider_list:
+        typer.echo("no providers given", err=True)
+        raise typer.Exit(code=1)
+    try:
+        album = build_manifest_loader().load(manifest)
+    except ValueError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+
+    settings = build_settings()
+    typer.echo(f"Matching {album.artist} - {album.title} with {', '.join(provider_list)}...")
+    try:
+        report = build_match_use_case(settings).execute(
+            album,
+            manifest,
+            provider_list,
+            force=force,
+        )
+    except (RuntimeError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    echo_match_report(report)
+    typer.echo(f"Manifest updated: {manifest}")
+
+
+def echo_match_report(report: MatchReport) -> None:
+    """Print the provider states and the resolution of every track."""
+    typer.echo("Providers:")
+    for provider in report.providers:
+        suffix = f" ({provider.reason})" if provider.reason else ""
+        typer.echo(f"  {provider.name}: {provider.state.value}{suffix}")
+    for track in report.tracks:
+        typer.echo(f"{track.number:02d}. {track.title}")
+        echo_resolution("studio", track.studio)
+        echo_resolution("atmos", track.atmos)
+
+
+def echo_resolution(label: str, resolution: MatchResolution) -> None:
+    """Print one role resolution for a track."""
+    if resolution.status is MatchStatus.MATCHED:
+        detail = f"  {resolution.quality}" if resolution.quality else ""
+        typer.echo(f"  {label:<7} matched    {resolution.provider} {resolution.id}{detail}")
+        return
+    if resolution.status is MatchStatus.AMBIGUOUS:
+        typer.echo(f"  {label:<7} ambiguous ({len(resolution.candidates)} candidates)")
+        for candidate in resolution.candidates:
+            album = f" [{candidate.album}]" if candidate.album else ""
+            quality = f"  {candidate.quality}" if candidate.quality else ""
+            typer.echo(
+                f"    {candidate.provider} {candidate.id}  {candidate.title}{album}{quality}"
+            )
+        return
+    typer.echo(f"  {label:<7} missing")
+
+
+@app.command()
+def acquire(
+    manifest: Path = typer.Option(
+        ...,
+        "--manifest",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help=MANIFEST_HELP,
+    ),
+    input_dir: Path | None = typer.Option(
+        None,
+        "--input",
+        file_okay=False,
+        help="audiost input directory; defaults to L16A_AUDIOST_INPUT.",
+    ),
+) -> None:
+    """Download resolved sources into audiost project folders."""
+    try:
+        album = build_manifest_loader().load(manifest)
+    except ValueError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+
+    settings = build_settings()
+    root = input_dir if input_dir is not None else settings.audiost_input
+    if root is None:
+        typer.echo("pass --input or set L16A_AUDIOST_INPUT", err=True)
+        raise typer.Exit(code=1)
+
+    typer.echo(f"Acquiring {album.artist} - {album.title} into {root}")
+    try:
+        result = build_acquire_use_case(settings).execute(
+            album,
+            manifest,
+            root,
+            AcquireProgress(),
+        )
+    except (RuntimeError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    for number in result.skipped:
+        typer.echo(f"Track {number:02d}: no resolved sources; skipped")
+    typer.echo(f"Done: {len(result.files)} files")
 
 
 def main() -> None:

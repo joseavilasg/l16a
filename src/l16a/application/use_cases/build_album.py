@@ -33,6 +33,11 @@ class BuildAlbum:
         observer: BuildObserver | None = None,
     ) -> list[Path]:
         """Write every thumbnail and video into `output_dir` and return the paths."""
+        missing = [track.number for track in album.tracks if not track.versions]
+        if missing:
+            numbers = ", ".join(f"{number:02d}" for number in missing)
+            msg = f"tracks without versions: {numbers}"
+            raise ValueError(msg)
         output_dir.mkdir(parents=True, exist_ok=True)
         produced: list[Path] = []
         for track in album.tracks:

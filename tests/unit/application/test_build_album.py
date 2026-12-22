@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from l16a.application.use_cases.build_album import BuildAlbum
 from l16a.application.use_cases.render_thumbnail import RenderThumbnail
 from l16a.application.use_cases.render_video import RenderVideo
@@ -165,6 +167,23 @@ def test_the_size_preset_drives_thumbnail_and_frame_size(tmp_path: Path) -> None
 
     assert thumbnails.specs[0].width == 2560
     assert produced[0].name.endswith(" - 2560x1440.png")
+
+
+def test_execute_rejects_tracks_without_versions(tmp_path: Path) -> None:
+    """Build refuses to run until every track has a chosen version."""
+    album = Album(
+        artist="LISA",
+        title="Christmas Came Early",
+        year=2026,
+        cover=tmp_path / "cover.jpg",
+        tracks=(Track(number=2, title="Song"),),
+    )
+    output_dir = tmp_path / "publish"
+
+    with pytest.raises(ValueError, match="tracks without versions: 02"):
+        _build(FakeThumbnailRenderer(), FakeVideoRenderer()).execute(album, output_dir)
+
+    assert not output_dir.exists()
 
 
 def test_execute_reports_each_version_to_the_observer(tmp_path: Path) -> None:

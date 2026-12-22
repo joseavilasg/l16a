@@ -1,0 +1,261 @@
+"""Tests for the album acquisition use case."""
+
+from pathlib import Path
+
+import pytest
+
+from l16a.application.ports.audio_downloader import DownloadRequest, DownloadResult
+from l16a.application.use_cases.acquire_album import AcquireAlbum
+from l16a.domain.album import Album, SourceRole, Track, TrackSource, TrackSources
+
+
+class FakeDownloader:
+    """Record download requests and write a placeholder file for each one."""
+
+    def __init__(self, error_on: str | None = None) -> None:
+        self.requests: list[DownloadRequest] = []
+        self.error_on = error_on
+
+    def download(self, request: DownloadRequest) -> DownloadResult:
+        self.requests.append(request)
+        if self.error_on is not None and request.name == self.error_on:
+            msg = "download failed"
+            raise RuntimeError(msg)
+        path = request.output_dir / f"{request.name}.m4a"
+        path.write_bytes(b"audio")
+        return DownloadResult(path=path)
+
+
+class FakeWriter:
+    """Record every manifest save."""
+
+    def __init__(self) -> None:
+        self.saves: list[tuple[Path, Album]] = []
+
+    def save(self, path: Path, album: Album) -> None:
+        self.saves.append((path, album))
+
+
+class FakeObserver:
+    """Record download events in order."""
+
+    def __init__(self) -> None:
+        self.events: list[tuple[str, str]] = []
+
+    def file_started(self, project: str, role: SourceRole) -> None:
+        self.events.append(("started", f"{project} [{role.value}]"))
+
+    def file_finished(self, role: SourceRole, path: Path) -> None:
+        self.events.append(("finished", f"{role.value}: {path.name}"))
+
+
+def _album(*tracks: Track) -> Album:
+    return Album(
+        artist="LISA",
+        title="Christmas Came Early",
+        year=2026,
+        cover=Path("cover.jpg"),
+        tracks=tracks,
+    )
+
+
+def _sources(
+    studio: tuple[str, str] | None = None,
+    atmos: tuple[str, str] | None = None,
+) -> TrackSources:
+    return TrackSources(
+        studio=TrackSource(provider=studio[0], id=studio[1]) if studio else None,
+        atmos=TrackSource(provider=atmos[0], id=atmos[1]) if atmos else None,
+    )
+
+
+def test_acquire_downloads_both_roles_into_the_project_folder(tmp_path: Path) -> None:
+    """Studio and Atmos are requested with their file names under the project."""
+    album = _album(
+        Track(
+            number=1,
+            title="Christmas Came Early",
+            project="p",
+            sources=_sources(studio=("tidal", "584791181"), atmos=("tidal", "584792237")),
+        )
+    )
+    downloader = FakeDownloader()
+    writer = FakeWriter()
+    observer = FakeObserver()
+    input_dir = tmp_path / "input"
+
+    result = AcquireAlbum(downloader, writer).execute(
+        album, Path("album.yaml"), input_dir, observer
+    )
+
+    project_dir = input_dir / "p"
+    assert downloader.requests == [
+        DownloadRequest(
+            provider="tidal",
+            track_id="584791181",
+            output_dir=project_dir,
+            name="studio",
+        ),
+        DownloadRequest(
+            provider="tidal",
+            track_id="584792237",
+            output_dir=project_dir,
+            name="dolby",
+        ),
+    ]
+    assert result.skipped == ()
+    assert [(item.role, item.path.name) for item in result.files] == [
+        (SourceRole.STUDIO, "studio.m4a"),
+        (SourceRole.ATMOS, "dolby.m4a"),
+    ]
+    assert (project_dir / "studio.m4a").is_file()
+    assert observer.events == [
+        ("started", "p [studio]"),
+        ("finished", "studio: studio.m4a"),
+        ("started", "p [atmos]"),
+        ("finished", "atmos: dolby.m4a"),
+    ]
+
+
+def test_acquire_creates_the_project_directory(tmp_path: Path) -> None:
+    """The project folder is created under the audiost input directory."""
+    album = _album(
+        Track(
+            number=1,
+            title="Song",
+            project="p",
+            sources=_sources(studio=("tidal", "1")),
+        )
+    )
+    input_dir = tmp_path / "input"
+
+    AcquireAlbum(FakeDownloader(), FakeWriter()).execute(album, Path("album.yaml"), input_dir)
+
+    assert (input_dir / "p" / "studio.m4a").is_file()
+
+
+def test_acquire_downloads_only_the_available_role(tmp_path: Path) -> None:
+    """A track with only Atmos downloads dolby.m4a."""
+    album = _album(
+        Track(
+            number=1,
+            title="Song",
+            project="p",
+            sources=_sources(atmos=("tidal", "2")),
+        )
+    )
+    downloader = FakeDownloader()
+
+    result = AcquireAlbum(downloader, FakeWriter()).execute(
+        album, Path("album.yaml"), tmp_path / "input"
+    )
+
+    assert [request.name for request in downloader.requests] == ["dolby"]
+    assert [item.role for item in result.files] == [SourceRole.ATMOS]
+
+
+def test_acquire_skips_tracks_without_sources(tmp_path: Path) -> None:
+    """Tracks without resolved ids are reported and left alone."""
+    album = _album(
+        Track(number=1, title="First", project="first"),
+        Track(
+            number=2,
+            title="Second",
+            project="second",
+            sources=_sources(studio=("tidal", "2")),
+        ),
+    )
+    input_dir = tmp_path / "input"
+
+    result = AcquireAlbum(FakeDownloader(), FakeWriter()).execute(
+        album, Path("album.yaml"), input_dir
+    )
+
+    assert result.skipped == (1,)
+    assert not (input_dir / "first").exists()
+    assert (input_dir / "second" / "studio.m4a").is_file()
+
+
+def test_acquire_resolves_default_projects_before_downloading(tmp_path: Path) -> None:
+    """A missing project name is derived, saved and used as the folder."""
+    album = _album(
+        Track(
+            number=1,
+            title="Christmas Came Early",
+            sources=_sources(studio=("tidal", "1")),
+        )
+    )
+    downloader = FakeDownloader()
+    writer = FakeWriter()
+    input_dir = tmp_path / "input"
+
+    AcquireAlbum(downloader, writer).execute(album, Path("album.yaml"), input_dir)
+
+    expected = "01. LISA - Christmas Came Early"
+    assert downloader.requests[0].output_dir == input_dir / expected
+    assert len(writer.saves) == 1
+    assert writer.saves[0][1].tracks[0].project == expected
+    assert (input_dir / expected / "studio.m4a").is_file()
+
+
+def test_acquire_does_not_save_when_projects_are_already_explicit(tmp_path: Path) -> None:
+    """A manifest with explicit projects is not rewritten."""
+    album = _album(
+        Track(
+            number=1,
+            title="Song",
+            project="p",
+            sources=_sources(studio=("tidal", "1")),
+        )
+    )
+    writer = FakeWriter()
+
+    AcquireAlbum(FakeDownloader(), writer).execute(album, Path("album.yaml"), tmp_path / "input")
+
+    assert writer.saves == []
+
+
+def test_acquire_keeps_going_with_the_next_track_after_a_track(tmp_path: Path) -> None:
+    """Each track is downloaded independently."""
+    album = _album(
+        Track(
+            number=1,
+            title="First",
+            project="first",
+            sources=_sources(studio=("tidal", "1")),
+        ),
+        Track(
+            number=2,
+            title="Second",
+            project="second",
+            sources=_sources(studio=("tidal", "2")),
+        ),
+    )
+    downloader = FakeDownloader()
+
+    result = AcquireAlbum(downloader, FakeWriter()).execute(
+        album, Path("album.yaml"), tmp_path / "input"
+    )
+
+    assert [request.track_id for request in downloader.requests] == ["1", "2"]
+    assert [item.track_number for item in result.files] == [1, 2]
+
+
+def test_acquire_propagates_download_errors(tmp_path: Path) -> None:
+    """A failed download stops the acquisition with its error."""
+    album = _album(
+        Track(
+            number=1,
+            title="Song",
+            project="p",
+            sources=_sources(studio=("tidal", "1"), atmos=("tidal", "2")),
+        )
+    )
+    downloader = FakeDownloader(error_on="dolby")
+
+    with pytest.raises(RuntimeError, match="download failed"):
+        AcquireAlbum(downloader, FakeWriter()).execute(
+            album, Path("album.yaml"), tmp_path / "input"
+        )
+
+    assert [request.name for request in downloader.requests] == ["studio", "dolby"]
