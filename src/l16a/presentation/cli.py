@@ -262,7 +262,7 @@ def acquire(
         None,
         "--input",
         file_okay=False,
-        help="audiost input directory; defaults to L16A_AUDIOST_INPUT.",
+        help="audiost input directory; defaults to paths.audiost_input in l16a.toml.",
     ),
 ) -> None:
     """Download resolved sources into audiost project folders."""
@@ -273,9 +273,9 @@ def acquire(
         raise typer.Exit(code=1) from error
 
     settings = build_settings()
-    root = input_dir if input_dir is not None else settings.audiost_input
+    root = input_dir if input_dir is not None else settings.paths.audiost_input
     if root is None:
-        typer.echo("pass --input or set L16A_AUDIOST_INPUT", err=True)
+        typer.echo("pass --input or set paths.audiost_input in l16a.toml", err=True)
         raise typer.Exit(code=1)
 
     typer.echo(f"Acquiring {album.artist} - {album.title} into {root}")

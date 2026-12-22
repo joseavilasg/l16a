@@ -44,9 +44,9 @@ def build_settings() -> Settings:
 
 def _gomusic_config(settings: Settings) -> GomusicConfig:
     return GomusicConfig(
-        executable=settings.gomusic,
-        config=settings.gomusic_config,
-        working_dir=settings.gomusic_dir,
+        executable=settings.paths.gomusic,
+        config=settings.paths.gomusic_config,
+        working_dir=settings.paths.gomusic_dir,
     )
 
 

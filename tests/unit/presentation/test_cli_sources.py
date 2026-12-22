@@ -269,14 +269,18 @@ def test_acquire_command_uses_the_input_option(
     assert "Done: 0 files" in result.output
 
 
-def test_acquire_command_reads_the_input_directory_from_the_environment(
+def test_acquire_command_reads_the_input_directory_from_the_config_file(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """L16A_AUDIOST_INPUT supplies the default audiost input directory."""
+    """paths.audiost_input in l16a.toml supplies the default input directory."""
     monkeypatch.chdir(tmp_path)
     manifest = _manifest(tmp_path)
-    input_dir = tmp_path / "from-env"
-    monkeypatch.setenv("L16A_AUDIOST_INPUT", str(input_dir))
+    input_dir = tmp_path / "from-config"
+    toml_path = input_dir.as_posix()
+    (tmp_path / "l16a.toml").write_text(
+        f"[paths]\naudiost_input = {toml_path!r}\n",
+        encoding="utf-8",
+    )
     use_case = FakeAcquireUseCase()
     _install_acquire(monkeypatch, use_case)
 
@@ -291,7 +295,7 @@ def test_acquire_command_requires_an_input_directory(
 ) -> None:
     """Without --input or the environment variable the command explains the fix."""
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("L16A_AUDIOST_INPUT", raising=False)
+    monkeypatch.delenv("L16A_PATHS__AUDIOST_INPUT", raising=False)
     manifest = _manifest(tmp_path)
     use_case = FakeAcquireUseCase()
     _install_acquire(monkeypatch, use_case)
@@ -299,7 +303,7 @@ def test_acquire_command_requires_an_input_directory(
     result = CliRunner().invoke(cli.app, ["acquire", "--manifest", str(manifest)])
 
     assert result.exit_code == 1
-    assert "L16A_AUDIOST_INPUT" in result.output
+    assert "paths.audiost_input in l16a.toml" in result.output
     assert use_case.calls == []
 
 
