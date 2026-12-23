@@ -12,6 +12,8 @@ license-files = ["LICENSE"]
 authors = [{ name = "joseavilasg" }]
 requires-python = ">=3.12"
 dependencies = [
+    "fastcolab>=0.0.4,<0.1.0",
+    "httpx>=0.28,<1.0",
     "pillow>=11.0,<13.0",
     "pydantic>=2.10,<3.0",
     "pydantic-settings>=2.6,<3.0",
@@ -37,6 +39,7 @@ packages = ["src/l16a"]
 line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
+extend-exclude = ["audiost.ipynb"]
 
 [tool.ruff.lint]
 select = [

@@ -1,20 +1,32 @@
 """Composition root for the command-line interface."""
 
+from pathlib import Path
+
 from l16a.application.ports.manifest_loader import ManifestLoader
 from l16a.application.ports.media_probe import MediaProbe
 from l16a.application.ports.track_matcher import TrackMatcher
 from l16a.application.use_cases.acquire_album import AcquireAlbum
 from l16a.application.use_cases.build_album import BuildAlbum
 from l16a.application.use_cases.match_album import MatchAlbum
+from l16a.application.use_cases.prepare_dolby import PrepareDolby
+from l16a.application.use_cases.pull_album import PullAlbum
+from l16a.application.use_cases.push_album import PushAlbum
 from l16a.application.use_cases.render_thumbnail import RenderThumbnail
 from l16a.application.use_cases.render_video import RenderVideo
+from l16a.application.use_cases.separate_album import SeparateAlbum
+from l16a.infra.audiost import LocalAudiostPreparer
+from l16a.infra.colab import ColabSeparator
 from l16a.infra.ffmpeg.loudness import FfmpegLoudnessAnalyzer
 from l16a.infra.ffmpeg.probe import FfprobeMediaProbe
 from l16a.infra.ffmpeg.video import FfmpegVideoRenderer
 from l16a.infra.gomusic import GomusicConfig, GomusicDownloader, GomusicMatcher
+from l16a.infra.process import SubprocessRunner
+from l16a.infra.rclone import RcloneStorage
 from l16a.infra.settings import Settings
 from l16a.infra.thumbnails.pillow_renderer import PillowThumbnailRenderer
 from l16a.infra.yaml_manifest import YamlManifestLoader, YamlManifestWriter
+
+AUDIOST_INPUT_SETTING = "paths.audiost_input"
 
 
 def build_thumbnail_use_case() -> RenderThumbnail:
@@ -63,6 +75,52 @@ def build_match_use_case(settings: Settings) -> MatchAlbum:
 def build_acquire_use_case(settings: Settings) -> AcquireAlbum:
     """Build the acquisition use case with gomusic and the YAML manifest writer."""
     return AcquireAlbum(GomusicDownloader(_gomusic_config(settings)), YamlManifestWriter())
+
+
+def _required_path(value: Path | None, name: str) -> Path:
+    if value is None:
+        msg = f"set {name} in l16a.toml"
+        raise ValueError(msg)
+    return value
+
+
+def build_rclone_storage(settings: Settings) -> RcloneStorage:
+    """Build the rclone storage adapter from the settings."""
+    return RcloneStorage(settings.rclone)
+
+
+def build_prepare_use_case(settings: Settings) -> PrepareDolby:
+    """Build the local Dolby preparation use case."""
+    root = _required_path(settings.paths.audiost_root, "paths.audiost_root")
+    python = _required_path(settings.paths.audiost_python, "paths.audiost_python")
+    input_dir = _required_path(settings.paths.audiost_input, AUDIOST_INPUT_SETTING)
+    preparer = LocalAudiostPreparer(root, python, SubprocessRunner())
+    return PrepareDolby(preparer, input_dir)
+
+
+def build_push_use_case(settings: Settings) -> PushAlbum:
+    """Build the use case that uploads input projects to the remote."""
+    input_dir = _required_path(settings.paths.audiost_input, AUDIOST_INPUT_SETTING)
+    return PushAlbum(build_rclone_storage(settings), input_dir, settings.rclone.remote)
+
+
+def build_separate_use_case(settings: Settings) -> SeparateAlbum:
+    """Build the use case that separates projects on Colab."""
+    input_dir = _required_path(settings.paths.audiost_input, AUDIOST_INPUT_SETTING)
+    separator = ColabSeparator(settings.colab, settings.rclone)
+    return SeparateAlbum(
+        build_rclone_storage(settings),
+        separator,
+        input_dir,
+        settings.rclone.remote,
+        tuple(settings.audiost.models),
+    )
+
+
+def build_pull_use_case(settings: Settings) -> PullAlbum:
+    """Build the use case that downloads separated outputs."""
+    output_dir = _required_path(settings.paths.audiost_output, "paths.audiost_output")
+    return PullAlbum(build_rclone_storage(settings), output_dir, settings.rclone.remote)
 
 
 def build_album_use_case() -> BuildAlbum:

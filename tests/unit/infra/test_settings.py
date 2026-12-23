@@ -11,6 +11,9 @@ ENV_NAMES = (
     "L16A_PATHS__GOMUSIC_CONFIG",
     "L16A_PATHS__GOMUSIC_DIR",
     "L16A_PATHS__AUDIOST_INPUT",
+    "L16A_PATHS__AUDIOST_OUTPUT",
+    "L16A_RCLONE__BINARY",
+    "L16A_RCLONE__REMOTE",
     "L16A_COLAB__OAUTH_CLIENT_ID",
     "L16A_COLAB__OAUTH_CLIENT_SECRET",
     "L16A_COLAB__REFRESH_TOKEN",
@@ -136,3 +139,40 @@ def test_settings_environment_works_without_the_file(
     assert settings.paths.gomusic_config == config
     assert settings.paths.gomusic_dir == tmp_path / "gomusic"
     assert settings.paths.audiost_input == tmp_path / "input"
+
+
+def test_settings_read_audiost_and_rclone_sections(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The new TOML tables configure audiost, rclone and their paths."""
+    monkeypatch.chdir(tmp_path)
+    _clear_env(monkeypatch)
+    (tmp_path / "l16a.toml").write_text(
+        """[paths]
+audiost_root = 'audiost'
+audiost_python = 'python.exe'
+audiost_output = 'out'
+
+[audiost]
+models = ['One', 'Two']
+
+[rclone]
+binary = 'rclone.exe'
+config = 'rclone.conf'
+remote = 'teldriveovh:audiost'
+transfers = 4
+retries = 2
+""",
+        encoding="utf-8",
+    )
+
+    settings = Settings()
+
+    assert settings.paths.audiost_root == Path("audiost")
+    assert settings.paths.audiost_python == Path("python.exe")
+    assert settings.paths.audiost_output == Path("out")
+    assert settings.audiost.models == ["One", "Two"]
+    assert settings.rclone.binary == "rclone.exe"
+    assert settings.rclone.remote == "teldriveovh:audiost"
+    assert settings.rclone.transfers == 4
+    assert settings.rclone.retries == 2

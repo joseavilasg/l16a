@@ -98,6 +98,33 @@ class BuildProgress:
             self._line = None
 
 
+class TransferProgress:
+    """Show rclone statistics on one rewritten terminal line."""
+
+    def __init__(self, prefix: str, stream: TextIO | None = None) -> None:
+        """Configure the line prefix and where it is written."""
+        self._prefix = prefix
+        self._stream = stream if stream is not None else sys.stdout
+        self._drawn = 0
+        self._interactive = self._stream.isatty()
+
+    def __call__(self, line: str) -> None:
+        """Redraw the progress line from one rclone statistics line."""
+        if not self._interactive:
+            return
+        text = f"{self._prefix}  {line}"
+        self._stream.write("\r" + text + " " * max(0, self._drawn - len(text)))
+        self._stream.flush()
+        self._drawn = len(text)
+
+    def finish(self, summary: str) -> None:
+        """Clear the progress line and print the closing summary."""
+        if self._interactive and self._drawn:
+            self._stream.write("\r" + " " * self._drawn + "\r")
+        self._stream.write(summary + "\n")
+        self._stream.flush()
+
+
 class AcquireProgress:
     """Print one line when a download starts and another when it finishes."""
 

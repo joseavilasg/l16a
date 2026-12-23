@@ -1,5 +1,6 @@
 """Command-line interface for l16a."""
 
+import sys
 from pathlib import Path
 from typing import Final
 
@@ -12,10 +13,15 @@ from l16a.composition import (
     build_manifest_loader,
     build_match_use_case,
     build_media_probe,
+    build_prepare_use_case,
+    build_pull_use_case,
+    build_push_use_case,
     build_render_use_case,
+    build_separate_use_case,
     build_settings,
     build_thumbnail_use_case,
 )
+from l16a.domain.album import Album
 from l16a.domain.match import (
     DEFAULT_PROVIDERS,
     MatchReport,
@@ -28,6 +34,7 @@ from l16a.presentation.progress import (
     AcquireProgress,
     BuildProgress,
     LineProgress,
+    TransferProgress,
     render_summary,
 )
 
@@ -294,6 +301,240 @@ def acquire(
     typer.echo(f"Done: {len(result.files)} files")
 
 
+def _load_album(manifest: Path) -> Album:
+    try:
+        return build_manifest_loader().load(manifest)
+    except ValueError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+
+
+def _parse_models(value: str | None, default: tuple[str, ...]) -> tuple[str, ...]:
+    if value is None:
+        return default
+    return tuple(item.strip() for item in value.split(",") if item.strip())
+
+
+@app.command()
+def prepare(
+    manifest: Path = typer.Option(
+        ...,
+        "--manifest",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help=MANIFEST_HELP,
+    ),
+    track: int | None = typer.Option(None, "--track", min=1, help="Track number to prepare."),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="Regenerate the Dolby work artifacts even when they exist.",
+    ),
+) -> None:
+    """Generate audiost Dolby work artifacts locally with the Windows DRP."""
+    album = _load_album(manifest)
+    settings = build_settings()
+    typer.echo(f"Preparing {album.artist} - {album.title} with the local DRP")
+    try:
+        result = build_prepare_use_case(settings).execute(album, track, force=force)
+    except (RuntimeError, ValueError, FileNotFoundError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    for project in result.prepared:
+        typer.echo(f"Prepared: {project}")
+    for project in result.skipped:
+        typer.echo(f"Skipped (no dolby.m4a): {project}")
+    typer.echo(f"Done: {len(result.prepared)} project(s)")
+
+
+@app.command()
+def push(
+    manifest: Path = typer.Option(
+        ...,
+        "--manifest",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help=MANIFEST_HELP,
+    ),
+    track: int | None = typer.Option(None, "--track", min=1, help="Track number to push."),
+) -> None:
+    """Upload each selected audiost input project to the remote storage."""
+    album = _load_album(manifest)
+    settings = build_settings()
+    typer.echo(f"Pushing {album.artist} - {album.title} to {settings.rclone.remote}")
+    progress = TransferProgress("Uploading")
+    try:
+        pushed = build_push_use_case(settings).execute(album, track, on_stats=progress)
+    except (RuntimeError, ValueError, FileNotFoundError) as error:
+        progress.finish("")
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    progress.finish(f"Done: {len(pushed)} project(s) pushed")
+
+
+@app.command()
+def separate(
+    manifest: Path = typer.Option(
+        ...,
+        "--manifest",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help=MANIFEST_HELP,
+    ),
+    track: int | None = typer.Option(None, "--track", min=1, help="Track number to separate."),
+    models: str | None = typer.Option(
+        None,
+        "--models",
+        help="Comma-separated audiost model names; defaults to audiost.models.",
+    ),
+) -> None:
+    """Run audiost on Colab for projects already pushed to the remote."""
+    album = _load_album(manifest)
+    settings = build_settings()
+    model_list = _parse_models(models, tuple(settings.audiost.models))
+    typer.echo(f"Separating {album.artist} - {album.title} on Colab")
+
+    def echo_log(chunk: str) -> None:
+        typer.echo(chunk, nl=False)
+
+    try:
+        projects = build_separate_use_case(settings).execute(album, track, model_list, echo_log)
+    except (RuntimeError, ValueError, FileNotFoundError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    typer.echo(f"Done: {len(projects)} project(s) separated")
+
+
+@app.command()
+def pull(
+    manifest: Path = typer.Option(
+        ...,
+        "--manifest",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help=MANIFEST_HELP,
+    ),
+    track: int | None = typer.Option(None, "--track", min=1, help="Track number to pull."),
+    model: str | None = typer.Option(
+        None,
+        "--model",
+        help="Only download the outputs of this model.",
+    ),
+) -> None:
+    """Download separated outputs from the remote storage."""
+    album = _load_album(manifest)
+    settings = build_settings()
+    typer.echo(f"Pulling {album.artist} - {album.title} from {settings.rclone.remote}")
+    progress = TransferProgress("Downloading")
+    try:
+        result = build_pull_use_case(settings).execute(album, track, model, on_stats=progress)
+    except (RuntimeError, ValueError, FileNotFoundError) as error:
+        progress.finish("")
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    output = settings.paths.audiost_output
+    progress.finish(f"Done: {result.files} file(s) in {output}")
+
+
+@app.command()
+def run(
+    manifest: Path = typer.Option(
+        ...,
+        "--manifest",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help=MANIFEST_HELP,
+    ),
+    track: int | None = typer.Option(None, "--track", min=1, help="Track number to process."),
+    models: str | None = typer.Option(
+        None,
+        "--models",
+        help="Comma-separated audiost model names; defaults to audiost.models.",
+    ),
+    providers: str = typer.Option(
+        ",".join(DEFAULT_PROVIDERS),
+        "--providers",
+        help="Comma-separated providers in priority order.",
+    ),
+    rematch: bool = typer.Option(
+        False,
+        "--rematch",
+        help="Replace provider ids already stored in the manifest.",
+    ),
+    force_prepare: bool = typer.Option(
+        False,
+        "--force-prepare",
+        help="Regenerate the Dolby work artifacts even when they exist.",
+    ),
+) -> None:
+    """Run match, acquire, prepare, push, separate and pull in order."""
+    album = _load_album(manifest)
+    settings = build_settings()
+    provider_list = tuple(item.strip().lower() for item in providers.split(",") if item.strip())
+    if not provider_list:
+        typer.echo("no providers given", err=True)
+        raise typer.Exit(code=1)
+    input_dir = settings.paths.audiost_input
+    if input_dir is None:
+        typer.echo("set paths.audiost_input in l16a.toml", err=True)
+        raise typer.Exit(code=1)
+    try:
+        if rematch or any(track_item.sources.is_empty() for track_item in album.tracks):
+            typer.echo(
+                f"Matching {album.artist} - {album.title} with {', '.join(provider_list)}..."
+            )
+            report = build_match_use_case(settings).execute(
+                album, manifest, provider_list, force=rematch
+            )
+            echo_match_report(report)
+            album = build_manifest_loader().load(manifest)
+        typer.echo(f"Acquiring {album.artist} - {album.title} into {input_dir}")
+        acquired = build_acquire_use_case(settings).execute(
+            album, manifest, input_dir, AcquireProgress()
+        )
+        for number in acquired.skipped:
+            typer.echo(f"Track {number:02d}: no resolved sources; skipped")
+        typer.echo(f"Done: {len(acquired.files)} files")
+        album = build_manifest_loader().load(manifest)
+        typer.echo(f"Preparing {album.artist} - {album.title} with the local DRP")
+        prepared = build_prepare_use_case(settings).execute(album, track, force=force_prepare)
+        for project in prepared.skipped:
+            typer.echo(f"Skipped (no dolby.m4a): {project}")
+        typer.echo(f"Done: {len(prepared.prepared)} project(s)")
+        upload = TransferProgress("Uploading")
+        pushed = build_push_use_case(settings).execute(album, track, on_stats=upload)
+        upload.finish(f"Done: {len(pushed)} project(s) pushed")
+        model_list = _parse_models(models, tuple(settings.audiost.models))
+        typer.echo(f"Separating {album.artist} - {album.title} on Colab")
+
+        def echo_log(chunk: str) -> None:
+            typer.echo(chunk, nl=False)
+
+        separated = build_separate_use_case(settings).execute(album, track, model_list, echo_log)
+        typer.echo(f"Done: {len(separated)} project(s) separated")
+        download = TransferProgress("Downloading")
+        pulled = build_pull_use_case(settings).execute(album, track, None, on_stats=download)
+        output = settings.paths.audiost_output
+        download.finish(f"Done: {pulled.files} file(s) in {output}")
+    except (RuntimeError, ValueError, FileNotFoundError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+
+
+def _configure_output_streams() -> None:
+    """Replace characters the output encoding cannot represent."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(errors="replace")
+
+
 def main() -> None:
     """Run the command-line interface."""
+    _configure_output_streams()
     app()

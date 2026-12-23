@@ -1,0 +1,307 @@
+"""Tests for the prepare, push, separate and pull CLI commands."""
+
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from l16a.application.use_cases.acquire_album import AcquireResult
+from l16a.application.use_cases.prepare_dolby import PrepareResult
+from l16a.application.use_cases.pull_album import PullResult
+from l16a.domain.album import Album
+from l16a.infra.settings import Settings
+from l16a.presentation import cli
+
+MANIFEST = """\
+artist: LISA
+album: Always Lalisa
+year: 2026
+cover: cover.jpg
+
+tracks:
+  - number: 1
+    title: Leave With Me
+    project: 01. LISA - Leave With Me
+    sources:
+      studio:
+        provider: tidal
+        id: "580085478"
+"""
+
+CONFIG = """\
+[paths]
+audiost_input = 'audiost_input'
+audiost_output = 'audiost_output'
+audiost_root = 'audiost'
+audiost_python = 'python.exe'
+
+[audiost]
+models = ['ModelA', 'ModelB']
+
+[rclone]
+remote = 'teldriveovh:audiost'
+"""
+
+
+def _workspace(tmp_path: Path) -> Path:
+    (tmp_path / "cover.jpg").write_bytes(b"")
+    (tmp_path / "l16a.toml").write_text(CONFIG, encoding="utf-8")
+    manifest = tmp_path / "album.yaml"
+    manifest.write_text(MANIFEST, encoding="utf-8")
+    return manifest
+
+
+def _install(monkeypatch: pytest.MonkeyPatch, name: str, use_case: object) -> None:
+    def builder(_settings: Settings) -> object:
+        return use_case
+
+    monkeypatch.setattr(cli, name, builder)
+
+
+class FakePrepare:
+    def __init__(self) -> None:
+        self.calls: list[tuple[Album, int | None, bool]] = []
+
+    def execute(
+        self,
+        album: Album,
+        track: int | None = None,
+        *,
+        force: bool = False,
+    ) -> PrepareResult:
+        self.calls.append((album, track, force))
+        return PrepareResult(prepared=("01. LISA - Leave With Me",), skipped=("other",))
+
+
+class FakePush:
+    def __init__(self) -> None:
+        self.calls: list[tuple[Album, int | None]] = []
+
+    def execute(
+        self,
+        album: Album,
+        track: int | None = None,
+        on_stats: object = None,
+    ) -> tuple[str, ...]:
+        self.calls.append((album, track))
+        if callable(on_stats):
+            on_stats("10 MiB / 50 MiB, 20%, 1 MiB/s")
+        return ("01. LISA - Leave With Me",)
+
+
+class FakeSeparate:
+    def __init__(self) -> None:
+        self.calls: list[tuple[Album, int | None, tuple[str, ...]]] = []
+
+    def execute(
+        self,
+        album: Album,
+        track: int | None = None,
+        models: tuple[str, ...] | None = None,
+        on_log: object = None,
+    ) -> tuple[str, ...]:
+        self.calls.append((album, track, tuple(models or ())))
+        if callable(on_log):
+            on_log("remote log line\n")
+        return ("01. LISA - Leave With Me",)
+
+
+class FakePull:
+    def __init__(self) -> None:
+        self.calls: list[tuple[Album, int | None, str | None]] = []
+
+    def execute(
+        self,
+        album: Album,
+        track: int | None = None,
+        model: str | None = None,
+        on_stats: object = None,
+    ) -> PullResult:
+        self.calls.append((album, track, model))
+        _ = on_stats
+        return PullResult(projects=("01. LISA - Leave With Me",), files=3)
+
+
+def test_prepare_command_runs_and_reports(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Prepare passes the track and force flags and reports skipped projects."""
+    monkeypatch.chdir(tmp_path)
+    manifest = _workspace(tmp_path)
+    use_case = FakePrepare()
+    _install(monkeypatch, "build_prepare_use_case", use_case)
+
+    result = CliRunner().invoke(
+        cli.app,
+        ["prepare", "--manifest", str(manifest), "--track", "1", "--force"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert use_case.calls[0][1:] == (1, True)
+    assert "Prepared: 01. LISA - Leave With Me" in result.output
+    assert "Skipped (no dolby.m4a): other" in result.output
+    assert "Done: 1 project(s)" in result.output
+
+
+def test_push_command_streams_stats_and_finishes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Push reports the final count and accepts the tracked project."""
+    monkeypatch.chdir(tmp_path)
+    manifest = _workspace(tmp_path)
+    use_case = FakePush()
+    _install(monkeypatch, "build_push_use_case", use_case)
+
+    result = CliRunner().invoke(cli.app, ["push", "--manifest", str(manifest)])
+
+    assert result.exit_code == 0, result.output
+    assert use_case.calls[0][1] is None
+    assert "Done: 1 project(s) pushed" in result.output
+
+
+def test_separate_command_prints_the_remote_log(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Separate parses the model list and prints the streamed log."""
+    monkeypatch.chdir(tmp_path)
+    manifest = _workspace(tmp_path)
+    use_case = FakeSeparate()
+    _install(monkeypatch, "build_separate_use_case", use_case)
+
+    result = CliRunner().invoke(
+        cli.app,
+        ["separate", "--manifest", str(manifest), "--models", "ModelA, ModelB"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert use_case.calls[0][2] == ("ModelA", "ModelB")
+    assert "remote log line" in result.output
+    assert "Done: 1 project(s) separated" in result.output
+
+
+def test_pull_command_reports_files_and_errors(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Pull passes the model filter and reports the final file count."""
+    monkeypatch.chdir(tmp_path)
+    manifest = _workspace(tmp_path)
+    use_case = FakePull()
+    _install(monkeypatch, "build_pull_use_case", use_case)
+
+    result = CliRunner().invoke(
+        cli.app,
+        ["pull", "--manifest", str(manifest), "--model", "ModelA"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert use_case.calls[0][2] == "ModelA"
+    assert "Done: 3 file(s)" in result.output
+
+
+def test_pull_command_reports_use_case_errors(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A pull error exits with code 1 and prints the message."""
+
+    class FailingPull(FakePull):
+        def execute(
+            self,
+            album: Album,
+            track: int | None = None,
+            model: str | None = None,
+            on_stats: object = None,
+        ) -> PullResult:
+            _ = (album, track, model, on_stats)
+            msg = "no separated output found"
+            raise FileNotFoundError(msg)
+
+    monkeypatch.chdir(tmp_path)
+    manifest = _workspace(tmp_path)
+    _install(monkeypatch, "build_pull_use_case", FailingPull())
+
+    result = CliRunner().invoke(cli.app, ["pull", "--manifest", str(manifest)])
+
+    assert result.exit_code == 1
+    assert "no separated output found" in result.output
+
+
+class FakeAcquire:
+    def __init__(self, order: list[str]) -> None:
+        self.order = order
+
+    def execute(
+        self,
+        album: Album,
+        manifest: Path,
+        input_dir: Path,
+        observer: object = None,
+    ) -> AcquireResult:
+        _ = (album, manifest, input_dir, observer)
+        self.order.append("acquire")
+        return AcquireResult(files=(), skipped=())
+
+
+def test_run_executes_the_pipeline_stages_in_order(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Run chains acquire, prepare, push, separate and pull."""
+    monkeypatch.chdir(tmp_path)
+    manifest = _workspace(tmp_path)
+    order: list[str] = []
+
+    class OrderedPrepare(FakePrepare):
+        def execute(
+            self,
+            album: Album,
+            track: int | None = None,
+            *,
+            force: bool = False,
+        ) -> PrepareResult:
+            _ = (album, track, force)
+            order.append("prepare")
+            return PrepareResult(prepared=("01. LISA - Leave With Me",), skipped=())
+
+    class OrderedPush(FakePush):
+        def execute(
+            self,
+            album: Album,
+            track: int | None = None,
+            on_stats: object = None,
+        ) -> tuple[str, ...]:
+            _ = (album, track, on_stats)
+            order.append("push")
+            return ("01. LISA - Leave With Me",)
+
+    class OrderedSeparate(FakeSeparate):
+        def execute(
+            self,
+            album: Album,
+            track: int | None = None,
+            models: tuple[str, ...] | None = None,
+            on_log: object = None,
+        ) -> tuple[str, ...]:
+            _ = (album, track, models, on_log)
+            order.append("separate")
+            return ("01. LISA - Leave With Me",)
+
+    class OrderedPull(FakePull):
+        def execute(
+            self,
+            album: Album,
+            track: int | None = None,
+            model: str | None = None,
+            on_stats: object = None,
+        ) -> PullResult:
+            _ = (album, track, model, on_stats)
+            order.append("pull")
+            return PullResult(projects=("01. LISA - Leave With Me",), files=2)
+
+    _install(monkeypatch, "build_acquire_use_case", FakeAcquire(order))
+    _install(monkeypatch, "build_prepare_use_case", OrderedPrepare())
+    _install(monkeypatch, "build_push_use_case", OrderedPush())
+    _install(monkeypatch, "build_separate_use_case", OrderedSeparate())
+    _install(monkeypatch, "build_pull_use_case", OrderedPull())
+
+    result = CliRunner().invoke(cli.app, ["run", "--manifest", str(manifest)])
+
+    assert result.exit_code == 0, result.output
+    assert order == ["acquire", "prepare", "push", "separate", "pull"]
+    assert "Done: 2 file(s)" in result.output

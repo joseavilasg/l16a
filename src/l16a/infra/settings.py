@@ -18,6 +18,27 @@ class PathsSettings(BaseModel):
     gomusic_config: Path | None = None
     gomusic_dir: Path | None = None
     audiost_input: Path | None = None
+    audiost_root: Path | None = None
+    audiost_python: Path | None = None
+    audiost_output: Path | None = None
+
+
+class AudiostSettings(BaseModel):
+    """Models and options used when audiost runs."""
+
+    models: list[str] = Field(
+        default_factory=lambda: ["BS-Rofo-SW-Fixed", "BS-Roformer-Resurrection"]
+    )
+
+
+class RcloneSettings(BaseModel):
+    """The rclone executable and the remote storage root."""
+
+    binary: str = "rclone"
+    config: Path | None = None
+    remote: str = "teldrive:audiost"
+    transfers: int = 12
+    retries: int = 3
 
 
 class ColabSettings(BaseModel):
@@ -43,6 +64,8 @@ class Settings(BaseSettings):
     )
 
     paths: PathsSettings = Field(default_factory=PathsSettings)
+    audiost: AudiostSettings = Field(default_factory=AudiostSettings)
+    rclone: RcloneSettings = Field(default_factory=RcloneSettings)
     colab: ColabSettings = Field(default_factory=ColabSettings)
 
     @classmethod
