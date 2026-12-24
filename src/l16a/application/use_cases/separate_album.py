@@ -72,6 +72,12 @@ class SeparateAlbum:
             plans.append(plan)
         separated: list[str] = []
         for plan in plans:
+            if on_log is not None:
+                summary = ", ".join(
+                    f"{work.model} [{', '.join(stage.value for stage in work.stages)}]"
+                    for work in plan.models
+                )
+                on_log(f"[l16a] plan {plan.project}: {summary}\n")
             self._separator.separate(plan.project, plan.models, on_log)
             separated.append(plan.project)
         return tuple(separated)

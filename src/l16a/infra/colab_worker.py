@@ -259,6 +259,7 @@ def verify_remote(remote: str, local: Path) -> None:
         if time.monotonic() >= deadline:
             msg = f"remote verification failed for {remote}: {missing[0]} is missing"
             raise RuntimeError(msg)
+        log(f"waiting for remote verification: {missing[0]}")
         time.sleep(VERIFY_POLL_SECONDS)
 
 
@@ -294,7 +295,7 @@ def copy_required_inputs(
     if not expected:
         msg = f"no remote input files match {includes} under {remote_source}"
         raise FileNotFoundError(msg)
-    log(f"copy required input {staging.name}")
+    log(f"copy required input {staging.name} ({', '.join(includes)})")
     subcommand = ["copy", remote_source, str(staging), "--size-only"]
     for pattern in includes:
         subcommand.extend(["--include", pattern])
@@ -337,9 +338,13 @@ def main() -> int:
     job = json.loads(JOB_FILE.read_text(encoding="utf-8"))
     project: str = job["project"]
     raw_models = cast(list[dict[str, object]], job["models"])
-    models: list[tuple[str, list[str]]] = []
+    models: list[tuple[str, list[str], list[str]]] = []
     for entry in raw_models:
         name = str(entry["name"])
+        raw_stages = entry.get("stages")
+        stages: list[str] = []
+        if isinstance(raw_stages, list):
+            stages = [str(item) for item in cast(list[object], raw_stages)]
         raw_includes = entry["includes"]
         includes: list[str] = []
         if isinstance(raw_includes, list):
@@ -347,7 +352,7 @@ def main() -> int:
         if not includes:
             msg = f"model {name!r} has no input includes"
             raise ValueError(msg)
-        models.append((name, includes))
+        models.append((name, includes, stages))
     all_includes = [str(item) for item in cast(list[object], job["includes"])]
     token: str = job["gh_token"]
     remote_root: str = str(job["remote"]).rstrip("/")
@@ -385,9 +390,10 @@ def main() -> int:
     )
 
     input_project = AUDIOST / "input" / project
-    for model, includes in models:
+    for index, (model, includes, stages) in enumerate(models, start=1):
         materialize_model_input(staging, input_project, includes)
-        log(f"running audiost for {project} model {model}")
+        stage_label = ", ".join(stages) if stages else "planned work"
+        log(f"running audiost for {project} model {model} ({index}/{len(models)}; {stage_label})")
         run(
             f"audiost {project} {model}",
             [
@@ -412,6 +418,7 @@ def main() -> int:
         "upload output",
         rclone_command(["copy", str(output_dir), remote_output, "--size-only"], transfers, retries),
     )
+    log(f"verifying output {project}")
     verify_remote(remote_output, output_dir)
     log(f"done {project}")
     return 0

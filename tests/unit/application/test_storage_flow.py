@@ -305,6 +305,7 @@ def test_separate_runs_model_list_after_verifying_every_project(tmp_path: Path) 
         ("one", ("a", "b")),
         ("two", ("a", "b")),
     ]
+    assert "[l16a] plan one: a [studio, atmos], b [studio, atmos]\n" in logs
 
 
 def test_separate_uses_default_models_and_rejects_empty_list(tmp_path: Path) -> None:

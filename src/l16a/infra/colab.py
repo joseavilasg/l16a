@@ -27,6 +27,8 @@ TUNNEL_BASE = "https://colab.research.google.com"
 KEEPALIVE_INTERVAL = 30.0
 KEEPALIVE_TIMEOUT = 10.0
 POLL_ERROR_LIMIT = 24
+POLL_INTERVAL = 1.0
+HEARTBEAT_INTERVAL = 5.0
 WORKER_SOURCE = Path(__file__).with_name("colab_worker.py")
 LAUNCH_CODE = (
     "import subprocess, sys\n"
@@ -39,6 +41,12 @@ HEARTBEAT_CODE = (
     "_p = Path('/content/l16a_job.exit')\n"
     "print(_p.read_text(encoding='utf-8').strip() if _p.exists() else 'RUNNING')\n"
 )
+
+
+def _emit(on_log: LogCallback | None, message: str) -> None:
+    """Send a progress line to the terminal callback when one is attached."""
+    if on_log is not None:
+        on_log(f"{message}\n")
 
 
 class ColabSeparator:
@@ -58,6 +66,7 @@ class ColabSeparator:
         """Run `project` on Colab and upload its output to the remote storage."""
         token = self._gh_token()
         rclone_config = self._rclone_config()
+        _emit(on_log, "[l16a] connecting to Colab...")
         asyncio.run(self._run(project, tuple(models), token, rclone_config, on_log))
 
     def _gh_token(self) -> str:
@@ -173,20 +182,27 @@ class ColabSeparator:
         on_log: LogCallback | None,
     ) -> None:
         endpoint = str(runtime.endpoint)
+        _emit(on_log, "[l16a] launching worker...")
         await runtime.exec(LAUNCH_CODE, timeout=30)
         await self._keepalive(creds, endpoint)
         next_keepalive = time.monotonic() + KEEPALIVE_INTERVAL
+        next_heartbeat = time.monotonic() + HEARTBEAT_INTERVAL
         offset = 0
         tail = ""
         consecutive_errors = 0
         while True:
-            await asyncio.sleep(5.0)
+            await asyncio.sleep(POLL_INTERVAL)
             try:
                 tail, offset = await self._stream_once(runtime, offset, on_log, tail)
-                if time.monotonic() >= next_keepalive:
+                now = time.monotonic()
+                if now >= next_keepalive:
                     await self._keepalive(creds, endpoint)
-                    next_keepalive = time.monotonic() + KEEPALIVE_INTERVAL
+                    next_keepalive = now + KEEPALIVE_INTERVAL
+                if now < next_heartbeat:
+                    consecutive_errors = 0
+                    continue
                 outputs = await runtime.exec(HEARTBEAT_CODE, timeout=30)
+                next_heartbeat = now + HEARTBEAT_INTERVAL
             except Exception as error:
                 consecutive_errors += 1
                 if consecutive_errors >= POLL_ERROR_LIMIT:
@@ -222,9 +238,13 @@ class ColabSeparator:
             active = await client.runtimes()
             if active:
                 runtime = await client.get(active[0].id)
+                _emit(on_log, "[l16a] using active Colab runtime")
             else:
+                _emit(on_log, f"[l16a] starting Colab runtime ({self._colab.gpu})...")
                 runtime = await client.start(self._colab.gpu, high_mem=False, timeout=240)
                 created = True
+                _emit(on_log, "[l16a] runtime ready")
+            _emit(on_log, "[l16a] uploading worker...")
             await self._upload_job(runtime, project, models, token, rclone_config)
             await self._watch_worker(runtime, creds, project, on_log)
         finally:
