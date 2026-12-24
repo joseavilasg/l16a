@@ -1,10 +1,12 @@
 """Run external commands with captured text output."""
 
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
+
+OutputCallback = Callable[[str], None]
 
 
 class CommandError(RuntimeError):
@@ -28,6 +30,7 @@ class CommandRunner(Protocol):
         arguments: Sequence[str],
         stdin: str | None = None,
         cwd: Path | None = None,
+        on_output: OutputCallback | None = None,
     ) -> CommandOutput:
         """Run `arguments` in `cwd`, feeding `stdin` when given."""
         ...
@@ -41,8 +44,11 @@ class SubprocessRunner:
         arguments: Sequence[str],
         stdin: str | None = None,
         cwd: Path | None = None,
+        on_output: OutputCallback | None = None,
     ) -> CommandOutput:
         """Run `arguments` in `cwd` and capture stdout and stderr as text."""
+        if on_output is not None:
+            return self._run_streaming(arguments, stdin, cwd, on_output)
         completed = subprocess.run(  # noqa: S603
             list(arguments),
             input=stdin,
@@ -58,6 +64,35 @@ class SubprocessRunner:
             stderr=completed.stderr,
             returncode=completed.returncode,
         )
+
+    @staticmethod
+    def _run_streaming(
+        arguments: Sequence[str],
+        stdin: str | None,
+        cwd: Path | None,
+        on_output: OutputCallback,
+    ) -> CommandOutput:
+        process = subprocess.Popen(  # noqa: S603
+            list(arguments),
+            stdin=subprocess.PIPE if stdin is not None else None,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            cwd=cwd,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
+        if stdin is not None and process.stdin is not None:
+            process.stdin.write(stdin)
+            process.stdin.close()
+        captured: list[str] = []
+        if process.stdout is not None:
+            for raw in process.stdout:
+                captured.append(raw)
+                on_output(raw.rstrip("\r\n"))
+        returncode = process.wait()
+        return CommandOutput(stdout="".join(captured), stderr="", returncode=returncode)
 
 
 def ensure_success(output: CommandOutput, command: Sequence[str]) -> None:

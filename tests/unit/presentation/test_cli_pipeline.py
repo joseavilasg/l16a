@@ -1,5 +1,6 @@
 """Tests for the prepare, push, separate and pull CLI commands."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -68,7 +69,10 @@ class FakePrepare:
         track: int | None = None,
         *,
         force: bool = False,
+        on_output: Callable[[str], None] | None = None,
     ) -> PrepareResult:
+        if on_output is not None:
+            on_output("audiost preparation line")
         self.calls.append((album, track, force))
         return PrepareResult(prepared=("01. LISA - Leave With Me",), skipped=("other",))
 
@@ -138,6 +142,7 @@ def test_prepare_command_runs_and_reports(monkeypatch: pytest.MonkeyPatch, tmp_p
     assert use_case.calls[0][1:] == (1, True)
     assert "Prepared: 01. LISA - Leave With Me" in result.output
     assert "Skipped (no Dolby or 360RA source): other" in result.output
+    assert "  audiost preparation line" in result.output
     assert "Done: 1 project(s)" in result.output
 
 
@@ -254,8 +259,9 @@ def test_run_executes_the_pipeline_stages_in_order(
             track: int | None = None,
             *,
             force: bool = False,
+            on_output: Callable[[str], None] | None = None,
         ) -> PrepareResult:
-            _ = (album, track, force)
+            _ = (album, track, force, on_output)
             order.append("prepare")
             return PrepareResult(prepared=("01. LISA - Leave With Me",), skipped=())
 

@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from l16a.application.ports.source_preparer import OutputCallback
 from l16a.infra.process import CommandRunner, ensure_success
 
 
@@ -14,7 +15,12 @@ class LocalAudiostPreparer:
         self._python = python
         self._runner = runner
 
-    def _run(self, project: str, flags: list[str]) -> None:
+    def _run(
+        self,
+        project: str,
+        flags: list[str],
+        on_output: OutputCallback | None = None,
+    ) -> None:
         script = self._root / "index.py"
         if not script.is_file():
             msg = f"audiost index.py not found under {self._root}"
@@ -23,16 +29,22 @@ class LocalAudiostPreparer:
             msg = f"audiost Python not found: {self._python}"
             raise FileNotFoundError(msg)
         arguments = [str(self._python), "index.py", "--project", project, *flags]
-        output = self._runner.run(arguments, cwd=self._root)
+        output = self._runner.run(arguments, cwd=self._root, on_output=on_output)
         ensure_success(output, arguments)
 
-    def prepare_dolby(self, project: str, *, force: bool = False) -> None:
+    def prepare_dolby(
+        self,
+        project: str,
+        *,
+        force: bool = False,
+        on_output: OutputCallback | None = None,
+    ) -> None:
         """Run audiost's Dolby preparation for `project`."""
         flags = ["--dolby-generation-only"]
         if force:
             flags.append("--force-atmos")
-        self._run(project, flags)
+        self._run(project, flags, on_output)
 
-    def prepare_360ra(self, project: str) -> None:
+    def prepare_360ra(self, project: str, *, on_output: OutputCallback | None = None) -> None:
         """Run audiost's 360RA channel, pair and local profile assembly for `project`."""
-        self._run(project, ["--360ra-generation-only"])
+        self._run(project, ["--360ra-generation-only"], on_output)

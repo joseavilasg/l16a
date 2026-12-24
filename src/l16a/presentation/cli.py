@@ -301,6 +301,11 @@ def acquire(
     typer.echo(f"Done: {len(result.files)} files")
 
 
+def _echo_prep_line(line: str) -> None:
+    """Print one line from local preparation with a small indent."""
+    typer.echo(f"  {line}")
+
+
 def _load_album(manifest: Path) -> Album:
     try:
         return build_manifest_loader().load(manifest)
@@ -337,7 +342,9 @@ def prepare(
     settings = build_settings()
     typer.echo(f"Preparing {album.artist} - {album.title} locally")
     try:
-        result = build_prepare_use_case(settings).execute(album, track, force=force)
+        result = build_prepare_use_case(settings).execute(
+            album, track, force=force, on_output=_echo_prep_line
+        )
     except (RuntimeError, ValueError, FileNotFoundError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(code=1) from error
@@ -502,7 +509,9 @@ def run(
         typer.echo(f"Done: {len(acquired.files)} files")
         album = build_manifest_loader().load(manifest)
         typer.echo(f"Preparing {album.artist} - {album.title} locally")
-        prepared = build_prepare_use_case(settings).execute(album, track, force=force_prepare)
+        prepared = build_prepare_use_case(settings).execute(
+            album, track, force=force_prepare, on_output=_echo_prep_line
+        )
         for project in prepared.skipped:
             typer.echo(f"Skipped (no Dolby or 360RA source): {project}")
         typer.echo(f"Done: {len(prepared.prepared)} project(s)")

@@ -1,7 +1,7 @@
 """Tests for the gomusic matcher and downloader adapters."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
@@ -25,7 +25,9 @@ class FakeRunner:
         arguments: Sequence[str],
         stdin: str | None = None,
         cwd: Path | None = None,
+        on_output: Callable[[str], None] | None = None,
     ) -> CommandOutput:
+        _ = on_output
         self.calls.append((list(arguments), stdin, cwd))
         return self.output
 

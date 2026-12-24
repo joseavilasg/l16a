@@ -1,6 +1,6 @@
 """Tests for the local audiost Dolby preparation adapter."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
@@ -21,9 +21,12 @@ class FakeRunner:
         arguments: Sequence[str],
         stdin: str | None = None,
         cwd: Path | None = None,
+        on_output: Callable[[str], None] | None = None,
     ) -> CommandOutput:
         _ = stdin
         self.calls.append((list(arguments), cwd))
+        if on_output is not None:
+            on_output("audiost line")
         return CommandOutput(stdout="", stderr="boom", returncode=self.returncode)
 
 
@@ -83,6 +86,17 @@ def test_prepare_propagates_audiost_failures(tmp_path: Path) -> None:
 
     with pytest.raises(CommandError, match="boom"):
         preparer.prepare_dolby("project")
+
+
+def test_prepare_forwards_audiost_output_lines(tmp_path: Path) -> None:
+    """The adapter passes the streaming callback to the process runner."""
+    runner = FakeRunner()
+    preparer = _preparer(tmp_path, runner)
+    lines: list[str] = []
+
+    preparer.prepare_360ra("project", on_output=lines.append)
+
+    assert lines == ["audiost line"]
 
 
 def test_prepare_360ra_runs_audiost_with_360ra_generation_only(tmp_path: Path) -> None:

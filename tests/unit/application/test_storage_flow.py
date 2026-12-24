@@ -1,6 +1,6 @@
 """Tests for the prepare, push, separate and pull use cases."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
@@ -20,7 +20,14 @@ class FakePreparer:
         self.calls: list[tuple[str, str, bool]] = []
         self.input_dir: Path | None = None
 
-    def prepare_dolby(self, project: str, *, force: bool = False) -> None:
+    def prepare_dolby(
+        self,
+        project: str,
+        *,
+        force: bool = False,
+        on_output: Callable[[str], None] | None = None,
+    ) -> None:
+        _ = on_output
         self.calls.append(("dolby", project, force))
         assert self.input_dir is not None
         if self.create_work:
@@ -28,7 +35,10 @@ class FakePreparer:
             work.mkdir(parents=True, exist_ok=True)
             (work / "dolby_channel.wav").write_bytes(b"channels")
 
-    def prepare_360ra(self, project: str) -> None:
+    def prepare_360ra(
+        self, project: str, *, on_output: Callable[[str], None] | None = None
+    ) -> None:
+        _ = on_output
         self.calls.append(("360ra", project, False))
         assert self.input_dir is not None
         if not self.create_work:
