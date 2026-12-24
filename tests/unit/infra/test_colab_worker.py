@@ -140,3 +140,38 @@ def test_list_remote_reports_command_failures(monkeypatch: pytest.MonkeyPatch) -
 
     with pytest.raises(RuntimeError, match="rclone lsjson failed"):
         worker.list_remote("teldrive:audiost/input/proj")
+
+
+def test_install_audiost_uses_best_match_across_indexes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Requirements resolve from PyPI when the torch index lacks a pinned version."""
+    commands: list[list[str]] = []
+
+    def fake_run(_label: str, command: list[str], **_kwargs: object) -> None:
+        commands.append(command)
+
+    def fake_log(_message: str) -> None:
+        return None
+
+    monkeypatch.setattr(worker, "AUDIOST", tmp_path / "audiost")
+    monkeypatch.setattr(worker, "ensure_uv", lambda: "uv")
+    monkeypatch.setattr(worker, "log", fake_log)
+    monkeypatch.setattr(worker, "run", fake_run)
+
+    worker.install_audiost()
+
+    requirements = commands[-1]
+    assert requirements[:5] == ["uv", "pip", "install", "--python", worker.VENV_PYTHON]
+    assert requirements[5:7] == ["--index-strategy", "unsafe-best-match"]
+    assert requirements[-2:] == ["-r", "requirements.colab.txt"]
+
+
+def test_write_exit_records_status(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The local poller sees the worker exit code through the marker file."""
+    exit_file = tmp_path / "l16a_job.exit"
+    monkeypatch.setattr(worker, "EXIT_FILE", exit_file)
+
+    worker.write_exit(0)
+
+    assert exit_file.read_text(encoding="utf-8") == "0"

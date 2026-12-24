@@ -168,7 +168,17 @@ def install_audiost() -> None:
         log("installing requirements")
         run(
             "install requirements",
-            [uv, "pip", "install", "--python", VENV_PYTHON, "-r", "requirements.colab.txt"],
+            [
+                uv,
+                "pip",
+                "install",
+                "--python",
+                VENV_PYTHON,
+                "--index-strategy",
+                "unsafe-best-match",
+                "-r",
+                "requirements.colab.txt",
+            ],
             cwd=AUDIOST,
             env=base_env,
         )
@@ -333,6 +343,11 @@ def materialize_model_input(staging: Path, destination: Path, includes: list[str
             shutil.copy2(source, target)
 
 
+def write_exit(exit_code: int) -> None:
+    """Record the worker exit code for the local poller."""
+    EXIT_FILE.write_text(str(exit_code), encoding="utf-8")
+
+
 def main() -> int:
     """Run the remote job plan and return its exit code."""
     job = json.loads(JOB_FILE.read_text(encoding="utf-8"))
@@ -431,3 +446,5 @@ if __name__ == "__main__":
     except Exception as error:
         print(f"[l16a] ERROR: {error}", flush=True)  # noqa: T201
         exit_code = 1
+    write_exit(exit_code)
+    raise SystemExit(exit_code)
