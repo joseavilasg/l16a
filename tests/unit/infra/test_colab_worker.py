@@ -175,3 +175,78 @@ def test_write_exit_records_status(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     worker.write_exit(0)
 
     assert exit_file.read_text(encoding="utf-8") == "0"
+
+
+def test_rclone_command_quiet_hides_progress() -> None:
+    """Periodic checkpoints avoid printing rclone stats into the job log."""
+    command = worker.rclone_command(["copy", "src", "dst"], 4, 2, quiet=True)
+    assert "--quiet" in command
+    assert "--stats" not in command
+
+
+def test_upload_directory_reports_rclone_failures(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A failed upload returns False instead of raising inside a checkpoint."""
+    local = tmp_path / "output"
+    _touch(local / "a.wav")
+    commands: list[list[str]] = []
+
+    def fake_run(_label: str, command: list[str], **_kwargs: object) -> int:
+        commands.append(command)
+        return 1
+
+    def fake_log(_message: str) -> None:
+        return None
+
+    monkeypatch.setattr(worker, "run", fake_run)
+    monkeypatch.setattr(worker, "log", fake_log)
+
+    assert worker.upload_directory(local, "teldrive:out", "upload", 4, 2) is False
+    assert commands[0][1:4] == ["copy", str(local), "teldrive:out"]
+
+
+def test_checkpoint_uploader_skips_unchanged_snapshot(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Model checkpoints upload changed files and verify only after copying."""
+    local = tmp_path / "output" / "song" / "model"
+    _touch(local / "a.wav", b"one")
+    calls: list[list[str]] = []
+    verified: list[str] = []
+
+    def fake_run(_label: str, command: list[str], **_kwargs: object) -> int:
+        calls.append(command)
+        return 0
+
+    def fake_verify(remote: str, _local: Path) -> None:
+        verified.append(remote)
+
+    monkeypatch.setattr(worker, "run", fake_run)
+    monkeypatch.setattr(worker, "verify_remote", fake_verify)
+    uploader = worker.CheckpointUploader(
+        tmp_path / "output",
+        "teldrive:out/song",
+        4,
+        2,
+        120,
+    )
+
+    assert uploader.upload(local, "teldrive:out/song/model", "upload", verify=True) is True
+    assert len(calls) == 1
+    assert verified == ["teldrive:out/song/model"]
+
+    assert uploader.upload(local, "teldrive:out/song/model", "upload", verify=True) is True
+    assert len(calls) == 1
+
+    _touch(local / "a.wav", b"updated")
+    assert uploader.upload(local, "teldrive:out/song/model", "upload", verify=True) is True
+    assert len(calls) == 2
+
+
+def test_checkpoint_uploader_interval_disabled_does_not_start_thread(tmp_path: Path) -> None:
+    """An interval of zero disables periodic uploads but keeps model checkpoints."""
+    uploader = worker.CheckpointUploader(tmp_path, "teldrive:out", 4, 2, 0)
+    uploader.start()
+    uploader.stop()
+    assert uploader._thread is None  # pyright: ignore[reportPrivateUsage]

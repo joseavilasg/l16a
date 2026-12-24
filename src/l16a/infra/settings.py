@@ -49,6 +49,7 @@ class ColabSettings(BaseModel):
     refresh_token: SecretStr | None = None
     gh_token: SecretStr | None = None
     gpu: str = "t4"
+    checkpoint_interval: int = 120
 
 
 class Settings(BaseSettings):

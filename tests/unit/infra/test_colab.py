@@ -76,4 +76,5 @@ def test_job_payload_carries_project_models_and_transfer_settings() -> None:
         "remote": "teldriveovh:audiost",
         "transfers": 4,
         "retries": 2,
+        "checkpoint_interval": 120,
     }

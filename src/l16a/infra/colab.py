@@ -125,6 +125,7 @@ class ColabSeparator:
             "remote": self._rclone.remote,
             "transfers": self._rclone.transfers,
             "retries": self._rclone.retries,
+            "checkpoint_interval": self._colab.checkpoint_interval,
         }
 
     async def _upload_job(

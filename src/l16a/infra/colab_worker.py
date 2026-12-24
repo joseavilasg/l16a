@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 from contextlib import suppress
 from pathlib import Path
@@ -184,17 +185,15 @@ def install_audiost() -> None:
         )
 
 
-def rclone_command(subcommand: list[str], transfers: int, retries: int) -> list[str]:
+def rclone_command(
+    subcommand: list[str], transfers: int, retries: int, *, quiet: bool = False
+) -> list[str]:
     """Build one rclone invocation against the uploaded configuration."""
-    return [
+    command = [
         str(RCLONE_BIN),
         *subcommand,
         "--config",
         str(RCLONE_CONFIG),
-        "--stats",
-        "1s",
-        "--stats-one-line",
-        "-v",
         "--transfers",
         str(transfers),
         "--checkers",
@@ -202,6 +201,11 @@ def rclone_command(subcommand: list[str], transfers: int, retries: int) -> list[
         "--retries",
         str(retries),
     ]
+    if quiet:
+        command.append("--quiet")
+    else:
+        command.extend(["--stats", "1s", "--stats-one-line", "-v"])
+    return command
 
 
 def list_remote(remote: str) -> dict[str, int]:
@@ -271,6 +275,118 @@ def verify_remote(remote: str, local: Path) -> None:
             raise RuntimeError(msg)
         log(f"waiting for remote verification: {missing[0]}")
         time.sleep(VERIFY_POLL_SECONDS)
+
+
+def upload_directory(  # noqa: PLR0913
+    local_dir: Path,
+    remote: str,
+    label: str,
+    transfers: int,
+    retries: int,
+    *,
+    quiet: bool = False,
+) -> bool:
+    """Copy a local directory to the remote and report whether rclone succeeded."""
+    if not local_dir.is_dir():
+        return False
+    command = rclone_command(
+        ["copy", str(local_dir), remote, "--size-only"],
+        transfers,
+        retries,
+        quiet=quiet,
+    )
+    code = run(label, command, check=False, stream=not quiet)
+    if code != 0:
+        log(f"{label} failed with exit code {code}")
+        return False
+    return True
+
+
+class CheckpointUploader:
+    """Upload completed work after models and periodically during inference."""
+
+    def __init__(
+        self,
+        output_dir: Path,
+        remote_output: str,
+        transfers: int,
+        retries: int,
+        interval: float,
+    ) -> None:
+        """Store upload settings and prepare the periodic thread state."""
+        self.output_dir = output_dir
+        self.remote_output = remote_output
+        self.transfers = transfers
+        self.retries = retries
+        self.interval = interval
+        self._lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._last_snapshots: dict[tuple[str, str], dict[str, int]] = {}
+
+    def upload(  # noqa: PLR0913
+        self,
+        local_dir: Path,
+        remote: str,
+        label: str,
+        *,
+        quiet: bool = True,
+        verify: bool = False,
+        force: bool = False,
+    ) -> bool:
+        """Upload one directory unless its local snapshot is unchanged."""
+        with self._lock:
+            if not local_dir.is_dir():
+                return False
+            snapshot = local_files(local_dir)
+            key = (str(local_dir), remote)
+            if not force and self._last_snapshots.get(key) == snapshot:
+                return True
+            ok = upload_directory(
+                local_dir,
+                remote,
+                label,
+                self.transfers,
+                self.retries,
+                quiet=quiet,
+            )
+            if not ok:
+                return False
+            if verify:
+                verify_remote(remote, local_dir)
+            self._last_snapshots[key] = snapshot
+            return True
+
+    def start(self) -> None:
+        """Start periodic uploads when a positive interval is configured."""
+        if self.interval <= 0:
+            return
+        log(f"checkpoint upload every {self.interval:g}s")
+        self._thread = threading.Thread(target=self._loop, name="l16a-checkpoint", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        """Stop the periodic upload thread and wait briefly for an active upload."""
+        self._stop_event.set()
+        if self._thread is not None:
+            self._thread.join(timeout=30.0)
+
+    def _loop(self) -> None:
+        while not self._stop_event.wait(self.interval):
+            if not self.output_dir.is_dir():
+                continue
+            try:
+                uploaded = self.upload(
+                    self.output_dir,
+                    self.remote_output,
+                    "checkpoint upload",
+                    quiet=True,
+                )
+            except Exception as error:
+                log(f"checkpoint upload failed: {error}")
+                continue
+            if uploaded:
+                log("checkpoint uploaded current output")
 
 
 def matching_files(root: Path, includes: list[str]) -> list[str]:
@@ -348,10 +464,8 @@ def write_exit(exit_code: int) -> None:
     EXIT_FILE.write_text(str(exit_code), encoding="utf-8")
 
 
-def main() -> int:
-    """Run the remote job plan and return its exit code."""
-    job = json.loads(JOB_FILE.read_text(encoding="utf-8"))
-    project: str = job["project"]
+def parse_models(job: dict[str, object]) -> list[tuple[str, list[str], list[str]]]:
+    """Parse each model entry from the uploaded job payload."""
     raw_models = cast(list[dict[str, object]], job["models"])
     models: list[tuple[str, list[str], list[str]]] = []
     for entry in raw_models:
@@ -368,42 +482,48 @@ def main() -> int:
             msg = f"model {name!r} has no input includes"
             raise ValueError(msg)
         models.append((name, includes, stages))
-    all_includes = [str(item) for item in cast(list[object], job["includes"])]
-    token: str = job["gh_token"]
-    remote_root: str = str(job["remote"]).rstrip("/")
-    transfers = int(job.get("transfers", 12))
-    retries = int(job.get("retries", 3))
+    return models
 
-    if not RCLONE_CONFIG.is_file():
-        msg = "rclone.conf was not uploaded to /content/rclone.conf"
-        raise FileNotFoundError(msg)
 
-    clone_repo(AUDIOST, "joseavilasg/audiost", token)
-    clone_repo(
-        AUDIOST / "Music-Source-Separation-Training",
-        "joseavilasg/Music-Source-Separation-Training",
-        token,
-    )
-    install_rclone()
-    install_audiost()
+def checkpoint_model(  # noqa: PLR0913, PLR0917
+    model: str,
+    index: int,
+    total: int,
+    output_dir: Path,
+    remote_output: str,
+    uploader: CheckpointUploader,
+) -> None:
+    """Upload and verify one finished model after inference returns."""
+    model_dir = output_dir / model
+    if not model_dir.is_dir():
+        return
+    log(f"checkpoint uploading {model} ({index}/{total})")
+    try:
+        uploaded = uploader.upload(
+            model_dir,
+            f"{remote_output}/{model}",
+            f"upload {model}",
+            quiet=False,
+            verify=True,
+        )
+    except Exception as error:
+        log(f"checkpoint upload failed for {model}: {error}")
+        return
+    if uploaded:
+        log(f"checkpoint uploaded {model} ({index}/{total})")
+    else:
+        log(f"checkpoint upload failed for {model}; continuing")
 
-    copy_to(
-        f"{remote_root}/config.toml",
-        AUDIOST,
-        "copy config.toml",
-        transfers,
-        retries,
-    )
-    copy_to(f"{remote_root}/ckpts", AUDIOST / "ckpts", "copy ckpts", transfers, retries)
-    staging = CONTENT / "l16a_inputs" / project
-    copy_required_inputs(
-        f"{remote_root}/input/{project}",
-        staging,
-        all_includes,
-        transfers,
-        retries,
-    )
 
+def run_models(  # noqa: PLR0913, PLR0917
+    project: str,
+    models: list[tuple[str, list[str], list[str]]],
+    staging: Path,
+    output_dir: Path,
+    remote_output: str,
+    uploader: CheckpointUploader,
+) -> None:
+    """Run audiost for every planned model and checkpoint each finished model."""
     input_project = AUDIOST / "input" / project
     for index, (model, includes, stages) in enumerate(models, start=1):
         materialize_model_input(staging, input_project, includes)
@@ -422,20 +542,87 @@ def main() -> int:
             cwd=AUDIOST,
             env={"MPLBACKEND": "Agg"},
         )
+        checkpoint_model(model, index, len(models), output_dir, remote_output, uploader)
 
-    output_dir = AUDIOST / "output" / project
+
+def finalize_output(
+    project: str, output_dir: Path, remote_output: str, uploader: CheckpointUploader
+) -> None:
+    """Upload and verify the complete project output after every model ends."""
     if not output_dir.is_dir():
         msg = f"audiost produced no output folder for {project}"
         raise FileNotFoundError(msg)
     log(f"uploading output {project}")
-    remote_output = f"{remote_root}/output/{project}"
-    run(
+    uploaded = uploader.upload(
+        output_dir,
+        remote_output,
         "upload output",
-        rclone_command(["copy", str(output_dir), remote_output, "--size-only"], transfers, retries),
+        quiet=False,
+        force=True,
     )
+    if not uploaded:
+        msg = f"upload output failed for {project}"
+        raise RuntimeError(msg)
     log(f"verifying output {project}")
     verify_remote(remote_output, output_dir)
     log(f"done {project}")
+
+
+def job_int(job: dict[str, object], key: str, default: int) -> int:
+    """Read an integer setting from the job payload."""
+    value = job.get(key, default)
+    return int(value) if isinstance(value, int | float) else default
+
+
+def job_float(job: dict[str, object], key: str, default: float) -> float:
+    """Read a numeric setting from the job payload."""
+    value = job.get(key, default)
+    return float(value) if isinstance(value, int | float) else default
+
+
+def main() -> int:
+    """Run the remote job plan and return its exit code."""
+    job = cast(dict[str, object], json.loads(JOB_FILE.read_text(encoding="utf-8")))
+    project = str(job["project"])
+    models = parse_models(job)
+    all_includes = [str(item) for item in cast(list[object], job["includes"])]
+    token = str(job["gh_token"])
+    remote_root = str(job["remote"]).rstrip("/")
+    transfers = job_int(job, "transfers", 12)
+    retries = job_int(job, "retries", 3)
+    checkpoint_interval = job_float(job, "checkpoint_interval", 120.0)
+
+    if not RCLONE_CONFIG.is_file():
+        msg = "rclone.conf was not uploaded to /content/rclone.conf"
+        raise FileNotFoundError(msg)
+
+    clone_repo(AUDIOST, "joseavilasg/audiost", token)
+    clone_repo(
+        AUDIOST / "Music-Source-Separation-Training",
+        "joseavilasg/Music-Source-Separation-Training",
+        token,
+    )
+    install_rclone()
+    install_audiost()
+
+    copy_to(f"{remote_root}/config.toml", AUDIOST, "copy config.toml", transfers, retries)
+    copy_to(f"{remote_root}/ckpts", AUDIOST / "ckpts", "copy ckpts", transfers, retries)
+    staging = CONTENT / "l16a_inputs" / project
+    copy_required_inputs(
+        f"{remote_root}/input/{project}", staging, all_includes, transfers, retries
+    )
+
+    output_dir = AUDIOST / "output" / project
+    remote_output = f"{remote_root}/output/{project}"
+    uploader = CheckpointUploader(
+        output_dir, remote_output, transfers, retries, checkpoint_interval
+    )
+    try:
+        uploader.start()
+        run_models(project, models, staging, output_dir, remote_output, uploader)
+    finally:
+        uploader.stop()
+    finalize_output(project, output_dir, remote_output, uploader)
     return 0
 
 
