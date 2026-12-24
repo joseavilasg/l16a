@@ -40,6 +40,7 @@ LABEL_COLORS: Final[dict[ThumbnailLabel, tuple[Rgb, Rgb]]] = {
     ThumbnailLabel.DOLBY_ATMOS: ((180, 75, 210), (255, 255, 255)),
     ThumbnailLabel.DOLBY_ATMOS_MIX: ((180, 75, 210), (255, 255, 255)),
     ThumbnailLabel.DOLBY_ATMOS_STEMS: ((180, 75, 210), (255, 255, 255)),
+    ThumbnailLabel.REALITY_AUDIO_MIX: ((0, 200, 83), (255, 255, 255)),
     ThumbnailLabel.REMIX: ((255, 130, 0), (255, 255, 255)),
     ThumbnailLabel.SLOWED: ((0, 180, 255), (255, 255, 255)),
     ThumbnailLabel.REVERB: ((255, 215, 0), (30, 30, 30)),
