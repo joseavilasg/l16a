@@ -34,5 +34,5 @@ class LocalAudiostPreparer:
         self._run(project, flags)
 
     def prepare_360ra(self, project: str) -> None:
-        """Run audiost's 360RA channel and profile generation for `project`."""
+        """Run audiost's 360RA channel, pair and local profile assembly for `project`."""
         self._run(project, ["--360ra-generation-only"])

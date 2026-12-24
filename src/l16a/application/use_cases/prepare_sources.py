@@ -7,7 +7,7 @@ from l16a.application.ports.source_preparer import SourcePreparer
 from l16a.application.selection import select_tracks
 from l16a.application.separation import local_stages, reality_audio_profiles
 from l16a.domain.album import Album
-from l16a.domain.separation import Stage
+from l16a.domain.separation import REALITY_AUDIO_PAIRS, Stage
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,13 +74,9 @@ class PrepareSources:
         if not (work / "360ra_stereo.wav").is_file():
             msg = f"audiost did not produce 360ra_stereo.wav for project {project!r}"
             raise RuntimeError(msg)
-        profiles = reality_audio_profiles(project_dir)
-        for profile in profiles:
-            for variant in ("primary", "rest"):
-                expected = work / f"360ra_{profile}_{variant}.wav"
-                if not expected.is_file():
-                    msg = (
-                        f"audiost did not produce 360RA variant {expected.name} "
-                        f"for project {project!r}"
-                    )
-                    raise RuntimeError(msg)
+        reality_audio_profiles(project_dir)
+        for pair in REALITY_AUDIO_PAIRS:
+            expected = work / f"360ra_pair_{pair}.wav"
+            if not expected.is_file():
+                msg = f"audiost did not produce 360RA pair {expected.name} for project {project!r}"
+                raise RuntimeError(msg)

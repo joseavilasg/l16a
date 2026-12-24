@@ -76,10 +76,21 @@ def reality_audio_profiles(project_dir: Path) -> tuple[str, ...]:
     return tuple(names)
 
 
-def stage_outputs(
-    project: str, model: str, stage: Stage, profiles: Sequence[str]
-) -> tuple[str, ...]:
-    """Return the expected final remote paths for one project, model and stage."""
+STAGE_MARKER_FILENAME = "stage_complete.json"
+STAGE_DIRS = {
+    Stage.STUDIO: "studio",
+    Stage.ATMOS: "atmos",
+    Stage.REALITY_AUDIO: "360ra/pairs",
+}
+
+
+def stage_marker_path(model: str, stage: Stage) -> str:
+    """Return the remote completion marker path for one model and stage."""
+    return f"{model}/{STAGE_DIRS[stage]}/{STAGE_MARKER_FILENAME}"
+
+
+def stage_outputs(project: str, model: str, stage: Stage) -> tuple[str, ...]:
+    """Return the expected final remote paths for a studio or Atmos stage."""
     suffix = f"{project}_{model}.wav"
     outputs: list[str] = []
     if stage is Stage.STUDIO:
@@ -100,17 +111,28 @@ def stage_outputs(
             )
         )
     else:
-        if not profiles:
-            msg = "360RA stage requires at least one profile in 360ra.toml"
-            raise ValueError(msg)
-        for profile in profiles:
-            base = f"{model}/360ra/{profile}/postprocessed"
-            outputs.extend(
-                (
-                    f"{base}/all_variants_instrumental_mix_{suffix}",
-                    f"{base}/all_variants_vocals_mix_{suffix}",
-                )
+        msg = "360RA completion is measured by the stage marker or legacy profiles"
+        raise ValueError(msg)
+    return tuple(outputs)
+
+
+def _legacy_outputs(
+    project: str, model: str, stage: Stage, profiles: Sequence[str]
+) -> tuple[str, ...]:
+    if stage is not Stage.REALITY_AUDIO:
+        return stage_outputs(project, model, stage)
+    if not profiles:
+        return ()
+    suffix = f"{project}_{model}.wav"
+    outputs: list[str] = []
+    for profile in profiles:
+        base = f"{model}/360ra/{profile}/postprocessed"
+        outputs.extend(
+            (
+                f"{base}/all_variants_instrumental_mix_{suffix}",
+                f"{base}/all_variants_vocals_mix_{suffix}",
             )
+        )
     return tuple(outputs)
 
 
@@ -119,11 +141,13 @@ def stage_complete(
     project: str,
     model: str,
     stage: Stage,
-    profiles: Sequence[str],
+    profiles: Sequence[str] = (),
 ) -> bool:
-    """Return whether every final file of one stage exists on the remote."""
-    expected = stage_outputs(project, model, stage, profiles)
-    return all(remote_outputs.get(path, 0) > 0 for path in expected)
+    """Return whether one stage is complete, preferring the completion marker."""
+    if remote_outputs.get(stage_marker_path(model, stage), 0) > 0:
+        return True
+    expected = _legacy_outputs(project, model, stage, profiles)
+    return bool(expected) and all(remote_outputs.get(path, 0) > 0 for path in expected)
 
 
 def build_separation_plan(

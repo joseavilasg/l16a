@@ -11,7 +11,7 @@ from l16a.application.use_cases.pull_album import PullAlbum
 from l16a.application.use_cases.push_album import PushAlbum
 from l16a.application.use_cases.separate_album import SeparateAlbum
 from l16a.domain.album import Album, Track
-from l16a.domain.separation import ModelWork, Stage
+from l16a.domain.separation import REALITY_AUDIO_PAIRS, ModelWork, Stage
 
 
 class FakePreparer:
@@ -35,12 +35,9 @@ class FakePreparer:
             return
         work = self.input_dir / project / "_360ra_work"
         work.mkdir(parents=True, exist_ok=True)
-        for name in (
-            "360ra_channels.wav",
-            "360ra_stereo.wav",
-            "360ra_v1_primary.wav",
-            "360ra_v1_rest.wav",
-        ):
+        names = ["360ra_channels.wav", "360ra_stereo.wav"]
+        names.extend(f"360ra_pair_{pair}.wav" for pair in REALITY_AUDIO_PAIRS)
+        for name in names:
             (work / name).write_bytes(b"channels")
 
 

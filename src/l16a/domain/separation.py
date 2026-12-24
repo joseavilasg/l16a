@@ -5,6 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
+REALITY_AUDIO_PAIRS: tuple[str, ...] = tuple(
+    f"{channel}-{channel + 1}" for channel in range(1, 24, 2)
+)
+
 
 class Stage(StrEnum):
     """Source stages processed by audiost."""
