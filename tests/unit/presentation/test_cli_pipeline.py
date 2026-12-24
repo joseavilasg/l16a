@@ -6,7 +6,7 @@ import pytest
 from typer.testing import CliRunner
 
 from l16a.application.use_cases.acquire_album import AcquireResult
-from l16a.application.use_cases.prepare_dolby import PrepareResult
+from l16a.application.use_cases.prepare_sources import PrepareResult
 from l16a.application.use_cases.pull_album import PullResult
 from l16a.domain.album import Album
 from l16a.infra.settings import Settings
@@ -137,7 +137,7 @@ def test_prepare_command_runs_and_reports(monkeypatch: pytest.MonkeyPatch, tmp_p
     assert result.exit_code == 0, result.output
     assert use_case.calls[0][1:] == (1, True)
     assert "Prepared: 01. LISA - Leave With Me" in result.output
-    assert "Skipped (no dolby.m4a): other" in result.output
+    assert "Skipped (no Dolby or 360RA source): other" in result.output
     assert "Done: 1 project(s)" in result.output
 
 

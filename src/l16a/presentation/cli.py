@@ -332,10 +332,10 @@ def prepare(
         help="Regenerate the Dolby work artifacts even when they exist.",
     ),
 ) -> None:
-    """Generate audiost Dolby work artifacts locally with the Windows DRP."""
+    """Generate audiost Dolby and 360RA work artifacts locally."""
     album = _load_album(manifest)
     settings = build_settings()
-    typer.echo(f"Preparing {album.artist} - {album.title} with the local DRP")
+    typer.echo(f"Preparing {album.artist} - {album.title} locally")
     try:
         result = build_prepare_use_case(settings).execute(album, track, force=force)
     except (RuntimeError, ValueError, FileNotFoundError) as error:
@@ -344,7 +344,7 @@ def prepare(
     for project in result.prepared:
         typer.echo(f"Prepared: {project}")
     for project in result.skipped:
-        typer.echo(f"Skipped (no dolby.m4a): {project}")
+        typer.echo(f"Skipped (no Dolby or 360RA source): {project}")
     typer.echo(f"Done: {len(result.prepared)} project(s)")
 
 
@@ -501,10 +501,10 @@ def run(
             typer.echo(f"Track {number:02d}: no resolved sources; skipped")
         typer.echo(f"Done: {len(acquired.files)} files")
         album = build_manifest_loader().load(manifest)
-        typer.echo(f"Preparing {album.artist} - {album.title} with the local DRP")
+        typer.echo(f"Preparing {album.artist} - {album.title} locally")
         prepared = build_prepare_use_case(settings).execute(album, track, force=force_prepare)
         for project in prepared.skipped:
-            typer.echo(f"Skipped (no dolby.m4a): {project}")
+            typer.echo(f"Skipped (no Dolby or 360RA source): {project}")
         typer.echo(f"Done: {len(prepared.prepared)} project(s)")
         upload = TransferProgress("Uploading")
         pushed = build_push_use_case(settings).execute(album, track, on_stats=upload)

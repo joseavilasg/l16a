@@ -42,7 +42,7 @@ def test_prepare_runs_audiost_with_dolby_generation_only(tmp_path: Path) -> None
     root = tmp_path / "audiost"
     preparer = _preparer(tmp_path, runner)
 
-    preparer.prepare("01. LISA - Leave With Me")
+    preparer.prepare_dolby("01. LISA - Leave With Me")
 
     arguments, cwd = runner.calls[0]
     assert arguments == [
@@ -60,7 +60,7 @@ def test_prepare_passes_force_atmos_when_requested(tmp_path: Path) -> None:
     runner = FakeRunner()
     preparer = _preparer(tmp_path, runner)
 
-    preparer.prepare("project", force=True)
+    preparer.prepare_dolby("project", force=True)
 
     assert runner.calls[0][0][-1] == "--force-atmos"
 
@@ -73,7 +73,7 @@ def test_prepare_requires_the_audiost_checkout(tmp_path: Path) -> None:
     preparer = LocalAudiostPreparer(root, tmp_path / "python.exe", runner)
 
     with pytest.raises(FileNotFoundError, match=r"index\.py"):
-        preparer.prepare("project")
+        preparer.prepare_dolby("project")
 
 
 def test_prepare_propagates_audiost_failures(tmp_path: Path) -> None:
@@ -82,4 +82,22 @@ def test_prepare_propagates_audiost_failures(tmp_path: Path) -> None:
     preparer = _preparer(tmp_path, runner)
 
     with pytest.raises(CommandError, match="boom"):
-        preparer.prepare("project")
+        preparer.prepare_dolby("project")
+
+
+def test_prepare_360ra_runs_audiost_with_360ra_generation_only(tmp_path: Path) -> None:
+    """The 360RA preparation uses the standalone generation flag."""
+    runner = FakeRunner()
+    preparer = _preparer(tmp_path, runner)
+
+    preparer.prepare_360ra("01. LISA - Leave With Me")
+
+    arguments, cwd = runner.calls[0]
+    assert arguments == [
+        str(tmp_path / "python.exe"),
+        "index.py",
+        "--project",
+        "01. LISA - Leave With Me",
+        "--360ra-generation-only",
+    ]
+    assert cwd == tmp_path / "audiost"

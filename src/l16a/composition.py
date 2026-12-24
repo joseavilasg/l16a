@@ -8,7 +8,7 @@ from l16a.application.ports.track_matcher import TrackMatcher
 from l16a.application.use_cases.acquire_album import AcquireAlbum
 from l16a.application.use_cases.build_album import BuildAlbum
 from l16a.application.use_cases.match_album import MatchAlbum
-from l16a.application.use_cases.prepare_dolby import PrepareDolby
+from l16a.application.use_cases.prepare_sources import PrepareSources
 from l16a.application.use_cases.pull_album import PullAlbum
 from l16a.application.use_cases.push_album import PushAlbum
 from l16a.application.use_cases.render_thumbnail import RenderThumbnail
@@ -89,13 +89,13 @@ def build_rclone_storage(settings: Settings) -> RcloneStorage:
     return RcloneStorage(settings.rclone)
 
 
-def build_prepare_use_case(settings: Settings) -> PrepareDolby:
-    """Build the local Dolby preparation use case."""
+def build_prepare_use_case(settings: Settings) -> PrepareSources:
+    """Build the local source preparation use case."""
     root = _required_path(settings.paths.audiost_root, "paths.audiost_root")
     python = _required_path(settings.paths.audiost_python, "paths.audiost_python")
     input_dir = _required_path(settings.paths.audiost_input, AUDIOST_INPUT_SETTING)
     preparer = LocalAudiostPreparer(root, python, SubprocessRunner())
-    return PrepareDolby(preparer, input_dir)
+    return PrepareSources(preparer, input_dir)
 
 
 def build_push_use_case(settings: Settings) -> PushAlbum:

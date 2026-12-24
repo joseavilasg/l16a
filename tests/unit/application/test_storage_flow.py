@@ -6,26 +6,42 @@ from pathlib import Path
 import pytest
 
 from l16a.application.ports.remote_storage import StatsCallback
-from l16a.application.use_cases.prepare_dolby import PrepareDolby
+from l16a.application.use_cases.prepare_sources import PrepareSources
 from l16a.application.use_cases.pull_album import PullAlbum
 from l16a.application.use_cases.push_album import PushAlbum
 from l16a.application.use_cases.separate_album import SeparateAlbum
 from l16a.domain.album import Album, Track
+from l16a.domain.separation import ModelWork, Stage
 
 
 class FakePreparer:
     def __init__(self, create_work: bool = True) -> None:
         self.create_work = create_work
-        self.calls: list[tuple[str, bool]] = []
+        self.calls: list[tuple[str, str, bool]] = []
         self.input_dir: Path | None = None
 
-    def prepare(self, project: str, *, force: bool = False) -> None:
-        self.calls.append((project, force))
+    def prepare_dolby(self, project: str, *, force: bool = False) -> None:
+        self.calls.append(("dolby", project, force))
         assert self.input_dir is not None
         if self.create_work:
             work = self.input_dir / project / "_atmos_work"
             work.mkdir(parents=True, exist_ok=True)
             (work / "dolby_channel.wav").write_bytes(b"channels")
+
+    def prepare_360ra(self, project: str) -> None:
+        self.calls.append(("360ra", project, False))
+        assert self.input_dir is not None
+        if not self.create_work:
+            return
+        work = self.input_dir / project / "_360ra_work"
+        work.mkdir(parents=True, exist_ok=True)
+        for name in (
+            "360ra_channels.wav",
+            "360ra_stereo.wav",
+            "360ra_v1_primary.wav",
+            "360ra_v1_rest.wav",
+        ):
+            (work / name).write_bytes(b"channels")
 
 
 class FakeStorage:
@@ -65,12 +81,12 @@ class FakeStorage:
 
 class FakeSeparator:
     def __init__(self) -> None:
-        self.calls: list[tuple[str, tuple[str, ...], object]] = []
+        self.calls: list[tuple[str, tuple[ModelWork, ...], object]] = []
 
     def separate(
         self,
         project: str,
-        models: Sequence[str],
+        models: Sequence[ModelWork],
         on_log: object = None,
     ) -> None:
         self.calls.append((project, tuple(models), on_log))
@@ -107,9 +123,9 @@ def test_prepare_runs_only_projects_with_dolby_and_checks_work(tmp_path: Path) -
     preparer = FakePreparer()
     preparer.input_dir = input_dir
 
-    result = PrepareDolby(preparer, input_dir).execute(album)
+    result = PrepareSources(preparer, input_dir).execute(album)
 
-    assert preparer.calls == [("one", False)]
+    assert preparer.calls == [("dolby", "one", False)]
     assert result.prepared == ("one",)
     assert result.skipped == ("two",)
 
@@ -122,9 +138,58 @@ def test_prepare_passes_force_and_selects_one_track(tmp_path: Path) -> None:
     preparer = FakePreparer()
     preparer.input_dir = input_dir
 
-    PrepareDolby(preparer, input_dir).execute(album, 1, force=True)
+    PrepareSources(preparer, input_dir).execute(album, 1, force=True)
 
-    assert preparer.calls == [("one", True)]
+    assert preparer.calls == [("dolby", "one", True)]
+
+
+def test_prepare_runs_dolby_and_360ra_for_a_project_with_both(tmp_path: Path) -> None:
+    """Both local preparations run for a project that carries both sources."""
+    album = _album(Track(number=1, title="One", project="one"))
+    input_dir = tmp_path / "input"
+    folder = _project_dir(input_dir, "one")
+    (folder / "360ra.mp4").write_bytes(b"a")
+    (folder / "360ra.toml").write_text(
+        "[[profiles]]\nname = 'v1'\nprimary = ['1-2']\n", encoding="utf-8"
+    )
+    preparer = FakePreparer()
+    preparer.input_dir = input_dir
+
+    result = PrepareSources(preparer, input_dir).execute(album)
+
+    assert preparer.calls == [("dolby", "one", False), ("360ra", "one", False)]
+    assert result.prepared == ("one",)
+
+
+def test_prepare_requires_360ra_variant_artifacts(tmp_path: Path) -> None:
+    """A missing profile variant is reported instead of continuing silently."""
+    album = _album(Track(number=1, title="One", project="one"))
+    input_dir = tmp_path / "input"
+    folder = _project_dir(input_dir, "one", with_dolby=False)
+    (folder / "360ra.mp4").write_bytes(b"a")
+    (folder / "360ra.toml").write_text(
+        "[[profiles]]\nname = 'v1'\nprimary = ['1-2']\n", encoding="utf-8"
+    )
+    preparer = FakePreparer(create_work=False)
+    preparer.input_dir = input_dir
+
+    with pytest.raises(RuntimeError, match="360ra_channels"):
+        PrepareSources(preparer, input_dir).execute(album)
+
+
+def test_prepare_skips_projects_without_dolby_or_360ra(tmp_path: Path) -> None:
+    """A studio-only project needs no local source preparation."""
+    album = _album(Track(number=1, title="One", project="one"))
+    input_dir = tmp_path / "input"
+    _project_dir(input_dir, "one", with_dolby=False)
+    preparer = FakePreparer()
+    preparer.input_dir = input_dir
+
+    result = PrepareSources(preparer, input_dir).execute(album)
+
+    assert preparer.calls == []
+    assert result.prepared == ()
+    assert result.skipped == ("one",)
 
 
 def test_prepare_requires_an_acquired_project(tmp_path: Path) -> None:
@@ -133,7 +198,7 @@ def test_prepare_requires_an_acquired_project(tmp_path: Path) -> None:
     preparer = FakePreparer()
 
     with pytest.raises(FileNotFoundError, match="run l16a acquire first"):
-        PrepareDolby(preparer, tmp_path / "input").execute(album)
+        PrepareSources(preparer, tmp_path / "input").execute(album)
 
 
 def test_prepare_fails_when_audiost_writes_no_work_folder(tmp_path: Path) -> None:
@@ -145,7 +210,7 @@ def test_prepare_fails_when_audiost_writes_no_work_folder(tmp_path: Path) -> Non
     preparer.input_dir = input_dir
 
     with pytest.raises(RuntimeError, match="_atmos_work"):
-        PrepareDolby(preparer, input_dir).execute(album)
+        PrepareSources(preparer, input_dir).execute(album)
 
 
 def test_push_copies_the_complete_project_input(tmp_path: Path) -> None:
@@ -234,7 +299,9 @@ def test_separate_runs_model_list_after_verifying_every_project(tmp_path: Path) 
     )
 
     assert projects == ("one", "two")
-    assert [(project, models) for project, models, _ in separator.calls] == [
+    assert [
+        (project, tuple(work.model for work in models)) for project, models, _ in separator.calls
+    ] == [
         ("one", ("a", "b")),
         ("two", ("a", "b")),
     ]
@@ -251,7 +318,8 @@ def test_separate_uses_default_models_and_rejects_empty_list(tmp_path: Path) -> 
     use_case = SeparateAlbum(storage, separator, input_dir, "teldrive:audiost", ("default-model",))
 
     use_case.execute(album)
-    assert separator.calls[0][1] == ("default-model",)
+    work = separator.calls[0][1][0]
+    assert work.model == "default-model"
 
     with pytest.raises(ValueError, match="no models selected"):
         use_case.execute(album, models=())
@@ -299,3 +367,54 @@ def test_pull_requires_remote_output_and_known_model(tmp_path: Path) -> None:
     storage.remote["teldrive:audiost/output/one"] = {"ModelA/a.wav": 1}
     with pytest.raises(ValueError, match="not found"):
         use_case.execute(album, model="ModelZ")
+
+
+def test_separate_skips_a_project_whose_outputs_are_complete(tmp_path: Path) -> None:
+    """Complete remote outputs skip the runtime entirely."""
+    album = _album(Track(number=1, title="One", project="one"))
+    input_dir = tmp_path / "input"
+    _project_dir(input_dir, "one")
+    storage = FakeStorage()
+    storage.remote["teldrive:audiost/input/one"] = {"dolby.m4a": 10, "studio.m4a": 20}
+    storage.remote["teldrive:audiost/output/one"] = {
+        "model/studio/postprocessed/studio_instrumental_mix_one_model.wav": 1,
+        "model/studio/postprocessed/studio_vocals_mix_one_model.wav": 1,
+        "model/studio/postprocessed/minus_vocals_composed/studio_minus_all_vocals_one_model.wav": 1,
+        "model/atmos/postprocessed/all_variants_instrumental_mix_one_model.wav": 1,
+        "model/atmos/postprocessed/all_variants_vocals_mix_one_model.wav": 1,
+    }
+    separator = FakeSeparator()
+    logs: list[str] = []
+
+    projects = SeparateAlbum(storage, separator, input_dir, "teldrive:audiost", ("model",)).execute(
+        album, on_log=logs.append
+    )
+
+    assert projects == ()
+    assert separator.calls == []
+    assert any("outputs complete; skipping" in line for line in logs)
+
+
+def test_separate_plans_only_missing_stages(tmp_path: Path) -> None:
+    """When studio is complete, only the Atmos stage and its inputs are scheduled."""
+    album = _album(Track(number=1, title="One", project="one"))
+    input_dir = tmp_path / "input"
+    _project_dir(input_dir, "one")
+    storage = FakeStorage()
+    storage.remote["teldrive:audiost/input/one"] = {"dolby.m4a": 10, "studio.m4a": 20}
+    storage.remote["teldrive:audiost/output/one"] = {
+        "model/studio/postprocessed/studio_instrumental_mix_one_model.wav": 1,
+        "model/studio/postprocessed/studio_vocals_mix_one_model.wav": 1,
+        "model/studio/postprocessed/minus_vocals_composed/studio_minus_all_vocals_one_model.wav": 1,
+    }
+    separator = FakeSeparator()
+
+    projects = SeparateAlbum(storage, separator, input_dir, "teldrive:audiost", ("model",)).execute(
+        album
+    )
+
+    assert projects == ("one",)
+    plan = separator.calls[0][1]
+    assert len(plan) == 1
+    assert plan[0] == ModelWork("model", (Stage.ATMOS,))
+    assert plan[0].input_patterns == ("dolby.*", "_atmos_work/**")

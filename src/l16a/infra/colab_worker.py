@@ -7,13 +7,15 @@ a fresh Colab GPU runtime.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import shutil
 import subprocess
-import sys
 import time
+from contextlib import suppress
 from pathlib import Path
+from typing import cast
 
 MISSING_FOLDER_CODE = 3
 CONTENT = Path("/content")
@@ -260,11 +262,93 @@ def verify_remote(remote: str, local: Path) -> None:
         time.sleep(VERIFY_POLL_SECONDS)
 
 
+def matching_files(root: Path, includes: list[str]) -> list[str]:
+    """Return relative paths under `root` that match one of `includes`."""
+    names: list[str] = []
+    for path in root.rglob("*"):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(root).as_posix()
+        if any(fnmatch.fnmatch(relative, pattern) for pattern in includes):
+            names.append(relative)
+    return sorted(names)
+
+
+def copy_required_inputs(
+    remote_source: str,
+    staging: Path,
+    includes: list[str],
+    transfers: int,
+    retries: int,
+) -> None:
+    """Download only the remote input files needed by the model work plan."""
+    if staging.exists():
+        shutil.rmtree(staging)
+    staging.mkdir(parents=True)
+    remote_files = list_remote(remote_source)
+    expected = {
+        name: size
+        for name, size in remote_files.items()
+        if any(fnmatch.fnmatch(name, pattern) for pattern in includes)
+    }
+    if not expected:
+        msg = f"no remote input files match {includes} under {remote_source}"
+        raise FileNotFoundError(msg)
+    log(f"copy required input {staging.name}")
+    subcommand = ["copy", remote_source, str(staging), "--size-only"]
+    for pattern in includes:
+        subcommand.extend(["--include", pattern])
+    run(
+        f"copy required input {staging.name}",
+        rclone_command(subcommand, transfers, retries),
+    )
+    held = local_files(staging)
+    missing = [name for name, size in expected.items() if held.get(name) != size]
+    if missing:
+        msg = f"remote input verification failed: {missing[0]} is missing or differs"
+        raise RuntimeError(msg)
+    for name in held:
+        if name.startswith(("_atmos_work/", "_360ra_work/")):
+            with suppress(OSError):
+                os.utime(staging / name, None)
+
+
+def materialize_model_input(staging: Path, destination: Path, includes: list[str]) -> None:
+    """Expose only the staged input files needed by one model to audiost."""
+    if destination.exists():
+        shutil.rmtree(destination)
+    destination.mkdir(parents=True)
+    files = matching_files(staging, includes)
+    if not files:
+        msg = f"no staged input files match {includes}"
+        raise FileNotFoundError(msg)
+    for relative in files:
+        source = staging / relative
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            target.symlink_to(source)
+        except OSError:
+            shutil.copy2(source, target)
+
+
 def main() -> int:
-    """Run the full remote job and return its exit code."""
+    """Run the remote job plan and return its exit code."""
     job = json.loads(JOB_FILE.read_text(encoding="utf-8"))
     project: str = job["project"]
-    models: list[str] = list(job["models"])
+    raw_models = cast(list[dict[str, object]], job["models"])
+    models: list[tuple[str, list[str]]] = []
+    for entry in raw_models:
+        name = str(entry["name"])
+        raw_includes = entry["includes"]
+        includes: list[str] = []
+        if isinstance(raw_includes, list):
+            includes = [str(item) for item in cast(list[object], raw_includes)]
+        if not includes:
+            msg = f"model {name!r} has no input includes"
+            raise ValueError(msg)
+        models.append((name, includes))
+    all_includes = [str(item) for item in cast(list[object], job["includes"])]
     token: str = job["gh_token"]
     remote_root: str = str(job["remote"]).rstrip("/")
     transfers = int(job.get("transfers", 12))
@@ -291,45 +375,37 @@ def main() -> int:
         retries,
     )
     copy_to(f"{remote_root}/ckpts", AUDIOST / "ckpts", "copy ckpts", transfers, retries)
-    copy_to(
+    staging = CONTENT / "l16a_inputs" / project
+    copy_required_inputs(
         f"{remote_root}/input/{project}",
-        AUDIOST / "input" / project,
-        f"copy input {project}",
+        staging,
+        all_includes,
         transfers,
         retries,
     )
-    log("copy existing output")
-    run(
-        "copy existing output",
-        rclone_command(
-            [
-                "copy",
-                f"{remote_root}/output/{project}",
-                str(AUDIOST / "output" / project),
-                "--size-only",
-            ],
-            transfers,
-            retries,
-        ),
-        check=False,
-    )
 
-    log(f"running audiost for {project}")
-    run(
-        f"audiost {project}",
-        [
-            str(AUDIOST / VENV_PYTHON),
-            "index.py",
-            "--project",
-            project,
-            "--model-name",
-            ",".join(models),
-        ],
-        cwd=AUDIOST,
-        env={"MPLBACKEND": "Agg"},
-    )
+    input_project = AUDIOST / "input" / project
+    for model, includes in models:
+        materialize_model_input(staging, input_project, includes)
+        log(f"running audiost for {project} model {model}")
+        run(
+            f"audiost {project} {model}",
+            [
+                str(AUDIOST / VENV_PYTHON),
+                "index.py",
+                "--project",
+                project,
+                "--model-name",
+                model,
+            ],
+            cwd=AUDIOST,
+            env={"MPLBACKEND": "Agg"},
+        )
 
     output_dir = AUDIOST / "output" / project
+    if not output_dir.is_dir():
+        msg = f"audiost produced no output folder for {project}"
+        raise FileNotFoundError(msg)
     log(f"uploading output {project}")
     remote_output = f"{remote_root}/output/{project}"
     run(
@@ -348,5 +424,3 @@ if __name__ == "__main__":
     except Exception as error:
         print(f"[l16a] ERROR: {error}", flush=True)  # noqa: T201
         exit_code = 1
-    EXIT_FILE.write_text(str(exit_code), encoding="utf-8")
-    sys.exit(exit_code)

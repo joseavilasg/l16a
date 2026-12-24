@@ -3,6 +3,8 @@
 from collections.abc import Callable, Sequence
 from typing import Protocol
 
+from l16a.domain.separation import ModelWork
+
 LogCallback = Callable[[str], None]
 
 
@@ -12,8 +14,8 @@ class Separator(Protocol):
     def separate(
         self,
         project: str,
-        models: Sequence[str],
+        models: Sequence[ModelWork],
         on_log: LogCallback | None = None,
     ) -> None:
-        """Separate `project` with `models`, streaming the remote log to `on_log`."""
+        """Run the `models` work plan and stream the remote log to `on_log`."""
         ...

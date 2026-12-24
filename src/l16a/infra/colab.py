@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -15,6 +15,8 @@ from fastcolab import Colab, outs_text  # pyright: ignore[reportMissingTypeStubs
 from google.auth.transport.requests import Request  # pyright: ignore[reportMissingTypeStubs]
 from google.oauth2.credentials import Credentials  # pyright: ignore[reportMissingTypeStubs]
 
+from l16a.application.ports.separator import LogCallback
+from l16a.domain.separation import ModelWork, SeparationPlan
 from l16a.infra.settings import ColabSettings, RcloneSettings
 
 COLAB_SCOPE = "https://www.googleapis.com/auth/colaboratory"
@@ -50,8 +52,8 @@ class ColabSeparator:
     def separate(
         self,
         project: str,
-        models: Sequence[str],
-        on_log: Callable[[str], None] | None = None,
+        models: Sequence[ModelWork],
+        on_log: LogCallback | None = None,
     ) -> None:
         """Run `project` on Colab and upload its output to the remote storage."""
         token = self._gh_token()
@@ -95,10 +97,21 @@ class ColabSeparator:
             creds.refresh(Request())
         return creds
 
-    def _job_payload(self, project: str, models: Sequence[str], token: str) -> dict[str, object]:
+    def _job_payload(
+        self, project: str, models: Sequence[ModelWork], token: str
+    ) -> dict[str, object]:
+        plan = SeparationPlan(project=project, models=tuple(models))
         return {
             "project": project,
-            "models": list(models),
+            "models": [
+                {
+                    "name": work.model,
+                    "stages": [stage.value for stage in work.stages],
+                    "includes": list(work.input_patterns),
+                }
+                for work in models
+            ],
+            "includes": list(plan.input_patterns),
             "gh_token": token,
             "remote": self._rclone.remote,
             "transfers": self._rclone.transfers,
@@ -109,7 +122,7 @@ class ColabSeparator:
         self,
         runtime: Any,  # noqa: ANN401
         project: str,
-        models: Sequence[str],
+        models: Sequence[ModelWork],
         token: str,
         rclone_config: Path,
     ) -> None:
@@ -123,7 +136,7 @@ class ColabSeparator:
         self,
         runtime: Any,  # noqa: ANN401
         offset: int,
-        on_log: Callable[[str], None] | None,
+        on_log: LogCallback | None,
         tail: str,
     ) -> tuple[str, int]:
         try:
@@ -157,7 +170,7 @@ class ColabSeparator:
         runtime: Any,  # noqa: ANN401
         creds: Any,  # noqa: ANN401
         project: str,
-        on_log: Callable[[str], None] | None,
+        on_log: LogCallback | None,
     ) -> None:
         endpoint = str(runtime.endpoint)
         await runtime.exec(LAUNCH_CODE, timeout=30)
@@ -195,10 +208,10 @@ class ColabSeparator:
     async def _run(
         self,
         project: str,
-        models: Sequence[str],
+        models: Sequence[ModelWork],
         token: str,
         rclone_config: Path,
-        on_log: Callable[[str], None] | None,
+        on_log: LogCallback | None,
     ) -> None:
         colab_any: Any = cast(Any, Colab)
         creds = self._credentials()

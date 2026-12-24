@@ -1,4 +1,4 @@
-"""Run audiost separation on Colab for projects already pushed to Teldrive."""
+"""Run audiost separation on Colab for stages pushed to Teldrive."""
 
 from collections.abc import Sequence
 from pathlib import Path
@@ -7,11 +7,13 @@ from l16a.application.files import relative_sizes, unmatched_remote
 from l16a.application.ports.remote_storage import RemoteStorage
 from l16a.application.ports.separator import LogCallback, Separator
 from l16a.application.selection import select_tracks
+from l16a.application.separation import build_separation_plan
 from l16a.domain.album import Album
+from l16a.domain.separation import SeparationPlan
 
 
 class SeparateAlbum:
-    """Verify pushed inputs and run remote separation for the selected tracks."""
+    """Verify pushed inputs and run only the missing stages on Colab."""
 
     def __init__(
         self,
@@ -35,14 +37,13 @@ class SeparateAlbum:
         models: Sequence[str] | None = None,
         on_log: LogCallback | None = None,
     ) -> tuple[str, ...]:
-        """Verify every selected project was pushed, then separate each one."""
+        """Verify every selected project was pushed, then separate what is missing."""
         selected_models = tuple(models) if models is not None else self._default_models
         if not selected_models:
             msg = "no models selected"
             raise ValueError(msg)
-        tracks = select_tracks(album, track_number)
-        plans: list[tuple[str, Sequence[str]]] = []
-        for track in tracks:
+        plans: list[SeparationPlan] = []
+        for track in select_tracks(album, track_number):
             project = album.project_name(track)
             local_files = relative_sizes(self._input_dir / project)
             remote = f"{self._remote_root}/input/{project}"
@@ -57,9 +58,20 @@ class SeparateAlbum:
                     "run l16a push again"
                 )
                 raise ValueError(msg)
-            plans.append((project, selected_models))
+            remote_outputs = self._storage.list_files(f"{self._remote_root}/output/{project}")
+            plan = build_separation_plan(
+                project,
+                self._input_dir / project,
+                selected_models,
+                remote_outputs,
+            )
+            if plan is None:
+                if on_log is not None:
+                    on_log(f"[l16a] {project}: outputs complete; skipping\n")
+                continue
+            plans.append(plan)
         separated: list[str] = []
-        for project, plan_models in plans:
-            self._separator.separate(project, plan_models, on_log)
-            separated.append(project)
+        for plan in plans:
+            self._separator.separate(plan.project, plan.models, on_log)
+            separated.append(plan.project)
         return tuple(separated)
