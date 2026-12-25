@@ -41,6 +41,9 @@ class MatchAlbum:
                     sources=TrackSources(
                         studio=_pick_source(track.sources.studio, track_match.studio, force),
                         atmos=_pick_source(track.sources.atmos, track_match.atmos, force),
+                        sony_360ra=_pick_source(
+                            track.sources.sony_360ra, track_match.sony_360ra, force
+                        ),
                     ),
                 )
             )

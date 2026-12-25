@@ -70,6 +70,12 @@ def _match_response() -> str:
                         "id": "584792237",
                         "quality": "Dolby Atmos",
                     },
+                    "360ra": {
+                        "status": "matched",
+                        "provider": "amazon",
+                        "id": "B0HTGSD8FG",
+                        "quality": "360RA",
+                    },
                 },
                 {
                     "number": 2,
@@ -94,13 +100,14 @@ def _match_response() -> str:
                         ],
                     },
                     "atmos": {"status": "missing"},
+                    "360ra": {"status": "missing"},
                 },
             ],
         }
     )
 
 
-def test_matcher_sends_the_album_request_and_parses_both_roles() -> None:
+def test_matcher_sends_the_album_request_and_parses_all_roles() -> None:
     """The adapter sends the album metadata over stdin and maps every outcome."""
     runner = FakeRunner(CommandOutput(stdout=_match_response(), stderr="", returncode=0))
     config_file = Path("cfg") / "config.toml"
@@ -141,6 +148,10 @@ def test_matcher_sends_the_album_request_and_parses_both_roles() -> None:
     assert first.studio.quality == "FLAC 48 kHz 24-bit"
     assert first.atmos.id == "584792237"
     assert first.atmos.quality == "Dolby Atmos"
+    assert first.sony_360ra.status is MatchStatus.MATCHED
+    assert first.sony_360ra.provider == "amazon"
+    assert first.sony_360ra.id == "B0HTGSD8FG"
+    assert first.sony_360ra.quality == "360RA"
 
     second = report.tracks[1]
     assert second.studio.status is MatchStatus.AMBIGUOUS
@@ -148,6 +159,7 @@ def test_matcher_sends_the_album_request_and_parses_both_roles() -> None:
     assert second.studio.candidates[0].album == "Always Lalisa"
     assert second.atmos.status is MatchStatus.MISSING
     assert second.atmos.candidates == ()
+    assert second.sony_360ra.status is MatchStatus.MISSING
 
 
 def test_matcher_omits_config_flag_when_no_config_is_configured() -> None:
@@ -167,6 +179,18 @@ def test_matcher_raises_a_command_error_with_stderr() -> None:
 
     with pytest.raises(CommandError, match="boom"):
         GomusicMatcher(runner=runner).match(_album(), ("tidal",))
+
+
+def test_matcher_defaults_360ra_to_missing_for_older_responses() -> None:
+    """A response without the 360ra key keeps the other roles usable."""
+    payload = json.loads(_match_response())
+    del payload["tracks"][0]["360ra"]
+    runner = FakeRunner(CommandOutput(stdout=json.dumps(payload), stderr="", returncode=0))
+
+    report = GomusicMatcher(runner=runner).match(_album(), ("tidal",))
+
+    assert report.tracks[0].studio.id == "584791181"
+    assert report.tracks[0].sony_360ra.status is MatchStatus.MISSING
 
 
 def test_matcher_raises_when_gomusic_prints_invalid_json() -> None:

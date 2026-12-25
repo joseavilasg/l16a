@@ -60,8 +60,21 @@ def _matched(provider: str, track_id: str) -> MatchResolution:
     )
 
 
-def _track_match(number: int, studio: MatchResolution, atmos: MatchResolution) -> TrackMatch:
-    return TrackMatch(number=number, title="Song", studio=studio, atmos=atmos)
+def _track_match(
+    number: int,
+    studio: MatchResolution,
+    atmos: MatchResolution,
+    sony_360ra: MatchResolution | None = None,
+) -> TrackMatch:
+    return TrackMatch(
+        number=number,
+        title="Song",
+        studio=studio,
+        atmos=atmos,
+        sony_360ra=sony_360ra
+        if sony_360ra is not None
+        else MatchResolution(status=MatchStatus.MISSING),
+    )
 
 
 def _pipeline(
@@ -73,7 +86,7 @@ def _pipeline(
 
 
 def test_match_stores_matched_sources_and_resolves_the_project_name() -> None:
-    """Matched ids and the default project name are written to the manifest."""
+    """Matched ids, including 360RA, and the default project name are saved."""
     album = _album(Track(number=1, title="Christmas Came Early"))
     pipeline, matcher, writer = _pipeline(
         (
@@ -81,13 +94,14 @@ def test_match_stores_matched_sources_and_resolves_the_project_name() -> None:
                 1,
                 _matched("tidal", "584791181"),
                 _matched("tidal", "584792237"),
+                _matched("amazon", "B0HTGSD8FG"),
             ),
         )
     )
 
-    report = pipeline.execute(album, Path("album.yaml"), ("tidal", "qobuz"))
+    report = pipeline.execute(album, Path("album.yaml"), ("tidal", "qobuz", "amazon"))
 
-    assert matcher.calls == [(album, ("tidal", "qobuz"))]
+    assert matcher.calls == [(album, ("tidal", "qobuz", "amazon"))]
     assert report.tracks[0].studio.id == "584791181"
     assert len(writer.saves) == 1
     path, saved = writer.saves[0]
@@ -96,6 +110,7 @@ def test_match_stores_matched_sources_and_resolves_the_project_name() -> None:
     assert saved.tracks[0].sources == TrackSources(
         studio=TrackSource(provider="tidal", id="584791181"),
         atmos=TrackSource(provider="tidal", id="584792237"),
+        sony_360ra=TrackSource(provider="amazon", id="B0HTGSD8FG"),
     )
 
 
@@ -179,7 +194,7 @@ def test_match_stores_nothing_for_ambiguous_or_missing_roles() -> None:
 
 
 def test_match_stores_only_the_resolved_role() -> None:
-    """A studio-only match leaves Atmos absent."""
+    """A studio-only match leaves Atmos and 360RA absent."""
     album = _album(Track(number=1, title="Song"))
     pipeline, _, writer = _pipeline(
         (_track_match(1, _matched("tidal", "1"), MatchResolution(status=MatchStatus.MISSING)),)
@@ -190,6 +205,48 @@ def test_match_stores_only_the_resolved_role() -> None:
     sources = writer.saves[0][1].tracks[0].sources
     assert sources.studio == TrackSource("tidal", "1")
     assert sources.atmos is None
+    assert sources.sony_360ra is None
+
+
+def test_match_preserves_existing_sony_360ra_source_without_force() -> None:
+    """A stored 360RA id is kept until --force replaces it."""
+    existing = TrackSources(sony_360ra=TrackSource(provider="amazon", id="old"))
+    album = _album(Track(number=1, title="Song", project="p", sources=existing))
+    pipeline, _, writer = _pipeline(
+        (
+            _track_match(
+                1,
+                MatchResolution(status=MatchStatus.MISSING),
+                MatchResolution(status=MatchStatus.MISSING),
+                _matched("amazon", "new"),
+            ),
+        )
+    )
+
+    pipeline.execute(album, Path("album.yaml"), ("amazon",))
+
+    assert writer.saves == []
+    assert album.tracks[0].sources.sony_360ra == TrackSource("amazon", "old")
+
+
+def test_match_overwrites_existing_sony_360ra_source_with_force() -> None:
+    """Force replaces a matched 360RA id."""
+    existing = TrackSources(sony_360ra=TrackSource(provider="amazon", id="old"))
+    album = _album(Track(number=1, title="Song", project="p", sources=existing))
+    pipeline, _, writer = _pipeline(
+        (
+            _track_match(
+                1,
+                MatchResolution(status=MatchStatus.MISSING),
+                MatchResolution(status=MatchStatus.MISSING),
+                _matched("amazon", "new"),
+            ),
+        )
+    )
+
+    pipeline.execute(album, Path("album.yaml"), ("amazon",), force=True)
+
+    assert writer.saves[0][1].tracks[0].sources.sony_360ra == TrackSource("amazon", "new")
 
 
 def test_match_does_not_save_when_nothing_changed() -> None:

@@ -42,6 +42,9 @@ tracks:
       atmos:
         provider: tidal
         id: "584792237"
+      360ra:
+        provider: amazon
+        id: B0HTGSD8FG
 """
 
 
@@ -86,24 +89,29 @@ def test_load_accepts_a_manifest_without_versions(tmp_path: Path) -> None:
 
 
 def test_load_reads_project_and_sources_and_coerces_numeric_ids(tmp_path: Path) -> None:
-    """Both source roles load from YAML, including an unquoted numeric id."""
+    """All source roles load from YAML, including an unquoted id."""
     album = YamlManifestLoader().load(_write(tmp_path, SOURCED, names=("cover.jpg",)))
 
     track = album.tracks[0]
     assert track.sources.studio == TrackSource(provider="tidal", id="584791181")
     assert track.sources.atmos == TrackSource(provider="tidal", id="584792237")
+    assert track.sources.sony_360ra == TrackSource(provider="amazon", id="B0HTGSD8FG")
 
 
 def test_load_accepts_a_track_with_only_one_source(tmp_path: Path) -> None:
-    """A missing Atmos entry leaves the studio source alone."""
+    """A missing Atmos and 360RA entry leaves the studio source alone."""
     text = SOURCED.replace(
         '      atmos:\n        provider: tidal\n        id: "584792237"\n',
+        "",
+    ).replace(
+        "      360ra:\n        provider: amazon\n        id: B0HTGSD8FG\n",
         "",
     )
     album = YamlManifestLoader().load(_write(tmp_path, text, names=("cover.jpg",)))
 
     assert album.tracks[0].sources.studio is not None
     assert album.tracks[0].sources.atmos is None
+    assert album.tracks[0].sources.sony_360ra is None
 
 
 def test_load_rejects_an_unknown_label(tmp_path: Path) -> None:
@@ -163,6 +171,7 @@ def _album(tmp_path: Path) -> Album:
                 sources=TrackSources(
                     studio=TrackSource(provider="tidal", id="584791181"),
                     atmos=TrackSource(provider="tidal", id="584792237"),
+                    sony_360ra=TrackSource(provider="amazon", id="B0HTGSD8FG"),
                 ),
                 versions=(
                     TrackVersion(label=ThumbnailLabel.VOCALS_ONLY, audio=tmp_path / "vocals.wav"),

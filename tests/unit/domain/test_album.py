@@ -183,15 +183,21 @@ def test_track_source_requires_provider_and_id() -> None:
 
 
 def test_track_sources_exposes_roles_in_order() -> None:
-    """Studio comes before Atmos and each role is retrievable."""
+    """Studio, Atmos and 360RA are retrievable in role order."""
     studio = TrackSource(provider="tidal", id="1")
     atmos = TrackSource(provider="tidal", id="2")
-    sources = TrackSources(studio=studio, atmos=atmos)
+    sony = TrackSource(provider="amazon", id="3")
+    sources = TrackSources(studio=studio, atmos=atmos, sony_360ra=sony)
 
     assert not sources.is_empty()
-    assert list(sources.items()) == [(SourceRole.STUDIO, studio), (SourceRole.ATMOS, atmos)]
+    assert list(sources.items()) == [
+        (SourceRole.STUDIO, studio),
+        (SourceRole.ATMOS, atmos),
+        (SourceRole.SONY_360RA, sony),
+    ]
     assert sources.for_role(SourceRole.STUDIO) == studio
     assert sources.for_role(SourceRole.ATMOS) == atmos
+    assert sources.for_role(SourceRole.SONY_360RA) == sony
 
 
 def test_track_sources_can_hold_only_atmos() -> None:
@@ -209,6 +215,11 @@ def test_empty_track_sources_reports_empty() -> None:
 
 
 def test_source_roles_map_to_the_audiost_file_stems() -> None:
-    """Studio keeps its name and Atmos is delivered as dolby.m4a."""
+    """Studio keeps its name, Atmos is dolby.m4a and 360RA is 360ra.*."""
     assert SourceRole.STUDIO.project_stem == "studio"
     assert SourceRole.ATMOS.project_stem == "dolby"
+    assert SourceRole.SONY_360RA.project_stem == "360ra"
+    assert SourceRole.SONY_360RA.value == "360ra"
+    assert SourceRole.STUDIO.source_extensions == frozenset({".flac", ".wav", ".mp3", ".m4a"})
+    assert SourceRole.ATMOS.source_extensions == frozenset({".m4a"})
+    assert SourceRole.SONY_360RA.source_extensions == frozenset({".mp4", ".m4a", ".mhas"})

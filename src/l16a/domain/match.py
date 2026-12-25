@@ -1,12 +1,12 @@
 """Provider match results for an album."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Final
 
 from l16a.domain.album import TrackSource
 
-DEFAULT_PROVIDERS: Final = ("tidal", "qobuz")
+DEFAULT_PROVIDERS: Final = ("tidal", "qobuz", "amazon")
 
 
 class MatchStatus(StrEnum):
@@ -55,6 +55,10 @@ class MatchResolution:
         return TrackSource(provider=self.provider, id=self.id)
 
 
+def _missing_resolution() -> MatchResolution:
+    return MatchResolution(status=MatchStatus.MISSING)
+
+
 @dataclass(frozen=True, slots=True)
 class TrackMatch:
     """Match outcome for one requested track."""
@@ -63,6 +67,7 @@ class TrackMatch:
     title: str
     studio: MatchResolution
     atmos: MatchResolution
+    sony_360ra: MatchResolution = field(default_factory=_missing_resolution)
 
 
 @dataclass(frozen=True, slots=True)

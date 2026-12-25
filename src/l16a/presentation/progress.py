@@ -141,3 +141,8 @@ class AcquireProgress:
         """Print the path written for the downloaded role."""
         self._stream.write(f"Done [{role.value}]: {path}\n")
         self._stream.flush()
+
+    def file_reused(self, project: str, role: SourceRole, path: Path) -> None:
+        """Print the existing source file reused for the project and role."""
+        self._stream.write(f"Found existing {project} [{role.value}]: {path}\n")
+        self._stream.flush()

@@ -19,11 +19,25 @@ class SourceRole(StrEnum):
 
     STUDIO = "studio"
     ATMOS = "atmos"
+    SONY_360RA = "360ra"
 
     @property
     def project_stem(self) -> str:
         """Return the base filename gomusic writes for this role."""
-        return "dolby" if self is SourceRole.ATMOS else "studio"
+        if self is SourceRole.ATMOS:
+            return "dolby"
+        if self is SourceRole.SONY_360RA:
+            return "360ra"
+        return "studio"
+
+    @property
+    def source_extensions(self) -> frozenset[str]:
+        """Return the file extensions accepted for this role's source file."""
+        if self is SourceRole.STUDIO:
+            return frozenset({".flac", ".wav", ".mp3", ".m4a"})
+        if self is SourceRole.ATMOS:
+            return frozenset({".m4a"})
+        return frozenset({".mp4", ".m4a", ".mhas"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,16 +63,19 @@ class TrackSource:
 
 @dataclass(frozen=True, slots=True)
 class TrackSources:
-    """Resolved provider ids for the two source roles of a track."""
+    """Resolved provider ids for the source roles of a track."""
 
     studio: TrackSource | None = None
     atmos: TrackSource | None = None
+    sony_360ra: TrackSource | None = None
 
     def for_role(self, role: SourceRole) -> TrackSource | None:
         """Return the source for `role`, if present."""
         if role is SourceRole.STUDIO:
             return self.studio
-        return self.atmos
+        if role is SourceRole.ATMOS:
+            return self.atmos
+        return self.sony_360ra
 
     def items(self) -> tuple[tuple[SourceRole, TrackSource], ...]:
         """Return the present sources in role order."""
@@ -67,11 +84,13 @@ class TrackSources:
             entries.append((SourceRole.STUDIO, self.studio))
         if self.atmos is not None:
             entries.append((SourceRole.ATMOS, self.atmos))
+        if self.sony_360ra is not None:
+            entries.append((SourceRole.SONY_360RA, self.sony_360ra))
         return tuple(entries)
 
     def is_empty(self) -> bool:
         """Report whether no role has a resolved source."""
-        return self.studio is None and self.atmos is None
+        return self.studio is None and self.atmos is None and self.sony_360ra is None
 
 
 @dataclass(frozen=True, slots=True)

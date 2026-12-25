@@ -65,6 +65,10 @@ class _ResolutionSchema(BaseModel):
     candidates: list[_CandidateSchema] = Field(default_factory=_empty_candidates)
 
 
+def _missing_resolution() -> _ResolutionSchema:
+    return _ResolutionSchema(status=MatchStatus.MISSING)
+
+
 class _TrackSchema(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -72,6 +76,7 @@ class _TrackSchema(BaseModel):
     title: str
     studio: _ResolutionSchema
     atmos: _ResolutionSchema
+    sony_360ra: _ResolutionSchema = Field(default_factory=_missing_resolution, alias="360ra")
 
 
 class _ProviderSchema(BaseModel):
@@ -141,6 +146,7 @@ class GomusicMatcher:
                     title=item.title,
                     studio=_to_resolution(item.studio),
                     atmos=_to_resolution(item.atmos),
+                    sony_360ra=_to_resolution(item.sony_360ra),
                 )
                 for item in schema.tracks
             ),

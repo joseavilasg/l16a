@@ -16,3 +16,7 @@ class AcquireObserver(Protocol):
     def file_finished(self, role: SourceRole, path: Path) -> None:
         """Report that the file for `role` was written at `path`."""
         ...
+
+    def file_reused(self, project: str, role: SourceRole, path: Path) -> None:
+        """Report that an existing source file was reused for `project` and `role`."""
+        ...

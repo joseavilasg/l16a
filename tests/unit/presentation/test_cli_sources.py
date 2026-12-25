@@ -108,6 +108,12 @@ def _report() -> MatchReport:
                     quality="FLAC 48 kHz 24-bit",
                 ),
                 atmos=MatchResolution(status=MatchStatus.MISSING),
+                sony_360ra=MatchResolution(
+                    status=MatchStatus.MATCHED,
+                    provider="amazon",
+                    id="B0HTGSD8FG",
+                    quality="360RA",
+                ),
             ),
             TrackMatch(
                 number=2,
@@ -180,10 +186,27 @@ def test_match_command_prints_report_and_passes_providers(
     assert "qobuz: unavailable (qobuz login failed)" in result.output
     assert "studio  matched    tidal 584791181  FLAC 48 kHz 24-bit" in result.output
     assert "atmos   missing" in result.output
+    assert "360ra   matched    amazon B0HTGSD8FG  360RA" in result.output
     assert "studio  ambiguous (2 candidates)" in result.output
     assert "tidal 1  Leave With Me [Always Lalisa]" in result.output
     assert "atmos   matched    tidal 580391882  Dolby Atmos" in result.output
+    assert "360ra   missing" in result.output
     assert f"Manifest updated: {manifest}" in result.output
+
+
+def test_match_command_defaults_to_tidal_qobuz_and_amazon(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The default provider list includes Amazon so 360RA resolves."""
+    monkeypatch.chdir(tmp_path)
+    manifest = _manifest(tmp_path)
+    use_case = FakeMatchUseCase(_report())
+    _install_match(monkeypatch, use_case)
+
+    result = CliRunner().invoke(cli.app, ["match", "--manifest", str(manifest)])
+
+    assert result.exit_code == 0, result.output
+    assert use_case.calls[0][2] == ("tidal", "qobuz", "amazon")
 
 
 def test_match_command_rejects_an_empty_provider_list(

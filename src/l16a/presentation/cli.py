@@ -7,6 +7,7 @@ from typing import Final
 import typer
 
 from l16a import __version__
+from l16a.application.use_cases.acquire_album import AcquireResult
 from l16a.composition import (
     build_acquire_use_case,
     build_album_use_case,
@@ -235,6 +236,7 @@ def echo_match_report(report: MatchReport) -> None:
         typer.echo(f"{track.number:02d}. {track.title}")
         echo_resolution("studio", track.studio)
         echo_resolution("atmos", track.atmos)
+        echo_resolution("360ra", track.sony_360ra)
 
 
 def echo_resolution(label: str, resolution: MatchResolution) -> None:
@@ -298,7 +300,15 @@ def acquire(
         raise typer.Exit(code=1) from error
     for number in result.skipped:
         typer.echo(f"Track {number:02d}: no resolved sources; skipped")
+    _echo_acquire_summary(result)
+
+
+def _echo_acquire_summary(result: AcquireResult) -> None:
+    """Print the acquired file count and the reused existing files."""
     typer.echo(f"Done: {len(result.files)} files")
+    reused = sum(1 for item in result.files if item.reused)
+    if reused:
+        typer.echo(f"Reused: {reused} existing file(s)")
 
 
 def _echo_prep_line(line: str) -> None:
@@ -506,7 +516,7 @@ def run(
         )
         for number in acquired.skipped:
             typer.echo(f"Track {number:02d}: no resolved sources; skipped")
-        typer.echo(f"Done: {len(acquired.files)} files")
+        _echo_acquire_summary(acquired)
         album = build_manifest_loader().load(manifest)
         typer.echo(f"Preparing {album.artist} - {album.title} locally")
         prepared = build_prepare_use_case(settings).execute(

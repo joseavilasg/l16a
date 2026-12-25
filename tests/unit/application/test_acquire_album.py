@@ -48,6 +48,9 @@ class FakeObserver:
     def file_finished(self, role: SourceRole, path: Path) -> None:
         self.events.append(("finished", f"{role.value}: {path.name}"))
 
+    def file_reused(self, project: str, role: SourceRole, path: Path) -> None:
+        self.events.append(("reused", f"{project} [{role.value}]: {path.name}"))
+
 
 def _album(*tracks: Track) -> Album:
     return Album(
@@ -62,10 +65,12 @@ def _album(*tracks: Track) -> Album:
 def _sources(
     studio: tuple[str, str] | None = None,
     atmos: tuple[str, str] | None = None,
+    sony_360ra: tuple[str, str] | None = None,
 ) -> TrackSources:
     return TrackSources(
         studio=TrackSource(provider=studio[0], id=studio[1]) if studio else None,
         atmos=TrackSource(provider=atmos[0], id=atmos[1]) if atmos else None,
+        sony_360ra=(TrackSource(provider=sony_360ra[0], id=sony_360ra[1]) if sony_360ra else None),
     )
 
 
@@ -132,6 +137,99 @@ def test_acquire_creates_the_project_directory(tmp_path: Path) -> None:
     AcquireAlbum(FakeDownloader(), FakeWriter()).execute(album, Path("album.yaml"), input_dir)
 
     assert (input_dir / "p" / "studio.m4a").is_file()
+
+
+def test_acquire_downloads_sony_360ra_with_its_role_name(tmp_path: Path) -> None:
+    """A resolved 360RA source downloads to 360ra.* in the project folder."""
+    album = _album(
+        Track(
+            number=1,
+            title="Christmas Came Early",
+            project="p",
+            sources=_sources(sony_360ra=("amazon", "B0HTGSD8FG")),
+        )
+    )
+    downloader = FakeDownloader()
+
+    result = AcquireAlbum(downloader, FakeWriter()).execute(
+        album, Path("album.yaml"), tmp_path / "input"
+    )
+
+    assert downloader.requests == [
+        DownloadRequest(
+            provider="amazon",
+            track_id="B0HTGSD8FG",
+            output_dir=tmp_path / "input" / "p",
+            name="360ra",
+        )
+    ]
+    assert [(item.role, item.path.name, item.reused) for item in result.files] == [
+        (SourceRole.SONY_360RA, "360ra.m4a", False)
+    ]
+
+
+def test_acquire_reuses_an_existing_source_without_downloading(tmp_path: Path) -> None:
+    """A file already present in the project folder is returned as-is."""
+    album = _album(
+        Track(
+            number=1,
+            title="Christmas Came Early",
+            project="p",
+            sources=_sources(
+                studio=("tidal", "1"),
+                atmos=("tidal", "2"),
+                sony_360ra=("amazon", "B0HTGSD8FG"),
+            ),
+        )
+    )
+    input_dir = tmp_path / "input"
+    project_dir = input_dir / "p"
+    project_dir.mkdir(parents=True)
+    studio = project_dir / "studio.m4a"
+    dolby = project_dir / "dolby.m4a"
+    sony = project_dir / "360ra.mp4"
+    for path in (studio, dolby, sony):
+        path.write_bytes(b"audio")
+    (project_dir / "360ra.toml").write_text("profiles = []\n", encoding="utf-8")
+    downloader = FakeDownloader()
+    observer = FakeObserver()
+
+    result = AcquireAlbum(downloader, FakeWriter()).execute(
+        album, Path("album.yaml"), input_dir, observer
+    )
+
+    assert downloader.requests == []
+    assert [(item.role, item.path, item.reused) for item in result.files] == [
+        (SourceRole.STUDIO, studio, True),
+        (SourceRole.ATMOS, dolby, True),
+        (SourceRole.SONY_360RA, sony, True),
+    ]
+    assert observer.events == [
+        ("reused", "p [studio]: studio.m4a"),
+        ("reused", "p [atmos]: dolby.m4a"),
+        ("reused", "p [360ra]: 360ra.mp4"),
+    ]
+
+
+def test_acquire_rejects_ambiguous_existing_sources(tmp_path: Path) -> None:
+    """Two files for the same role are reported instead of picking one."""
+    album = _album(
+        Track(
+            number=1,
+            title="Song",
+            project="p",
+            sources=_sources(studio=("tidal", "1")),
+        )
+    )
+    project_dir = tmp_path / "input" / "p"
+    project_dir.mkdir(parents=True)
+    (project_dir / "studio.m4a").write_bytes(b"a")
+    (project_dir / "studio.flac").write_bytes(b"a")
+
+    with pytest.raises(ValueError, match="multiple source files"):
+        AcquireAlbum(FakeDownloader(), FakeWriter()).execute(
+            album, Path("album.yaml"), tmp_path / "input"
+        )
 
 
 def test_acquire_downloads_only_the_available_role(tmp_path: Path) -> None:

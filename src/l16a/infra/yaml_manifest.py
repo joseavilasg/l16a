@@ -29,6 +29,7 @@ class _SourcesSchema(BaseModel):
 
     studio: _SourceSchema | None = None
     atmos: _SourceSchema | None = None
+    sony_360ra: _SourceSchema | None = Field(default=None, alias="360ra")
 
 
 def _empty_versions() -> list[_VersionSchema]:
@@ -103,6 +104,7 @@ def _sources_from_schema(schema: _SourcesSchema | None) -> TrackSources:
     return TrackSources(
         studio=_source_from_schema(schema.studio),
         atmos=_source_from_schema(schema.atmos),
+        sony_360ra=_source_from_schema(schema.sony_360ra),
     )
 
 
@@ -162,6 +164,8 @@ def _sources_to_dict(sources: TrackSources) -> dict[str, object]:
         data["studio"] = _source_to_dict(sources.studio)
     if sources.atmos is not None:
         data["atmos"] = _source_to_dict(sources.atmos)
+    if sources.sony_360ra is not None:
+        data["360ra"] = _source_to_dict(sources.sony_360ra)
     return data
 
 
