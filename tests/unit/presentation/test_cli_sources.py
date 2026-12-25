@@ -19,6 +19,8 @@ from l16a.domain.match import (
 from l16a.infra.settings import Settings
 from l16a.presentation import cli
 
+ALBUM = "christmas-came-early"
+
 MANIFEST = """\
 artist: LISA
 album: Christmas Came Early
@@ -37,8 +39,10 @@ tracks:
 
 
 def _manifest(tmp_path: Path) -> Path:
-    (tmp_path / "cover.jpg").write_bytes(b"")
-    path = tmp_path / "album.yaml"
+    folder = tmp_path / "in" / ALBUM
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "cover.jpg").write_bytes(b"")
+    path = folder / "album.yaml"
     path.write_text(MANIFEST, encoding="utf-8")
     return path
 
@@ -172,7 +176,7 @@ def test_match_command_prints_report_and_passes_providers(
 
     result = CliRunner().invoke(
         cli.app,
-        ["match", "--manifest", str(manifest), "--providers", "Tidal, QOBUZ,", "--force"],
+        ["match", ALBUM, "--providers", "Tidal, QOBUZ,", "--force"],
     )
 
     assert result.exit_code == 0, result.output
@@ -199,11 +203,11 @@ def test_match_command_defaults_to_tidal_qobuz_and_amazon(
 ) -> None:
     """The default provider list includes Amazon so 360RA resolves."""
     monkeypatch.chdir(tmp_path)
-    manifest = _manifest(tmp_path)
+    _manifest(tmp_path)
     use_case = FakeMatchUseCase(_report())
     _install_match(monkeypatch, use_case)
 
-    result = CliRunner().invoke(cli.app, ["match", "--manifest", str(manifest)])
+    result = CliRunner().invoke(cli.app, ["match", ALBUM])
 
     assert result.exit_code == 0, result.output
     assert use_case.calls[0][2] == ("tidal", "qobuz", "amazon")
@@ -214,13 +218,13 @@ def test_match_command_rejects_an_empty_provider_list(
 ) -> None:
     """An empty --providers value is a usage error."""
     monkeypatch.chdir(tmp_path)
-    manifest = _manifest(tmp_path)
+    _manifest(tmp_path)
     use_case = FakeMatchUseCase(_report())
     _install_match(monkeypatch, use_case)
 
     result = CliRunner().invoke(
         cli.app,
-        ["match", "--manifest", str(manifest), "--providers", " , "],
+        ["match", ALBUM, "--providers", " , "],
     )
 
     assert result.exit_code == 1
@@ -233,15 +237,45 @@ def test_match_command_reports_use_case_errors(
 ) -> None:
     """A matcher failure exits with code 1 and prints the message."""
     monkeypatch.chdir(tmp_path)
-    manifest = _manifest(tmp_path)
+    _manifest(tmp_path)
 
     failing = FakeMatchUseCase(_report(), error="gomusic exited with code 1: boom")
     _install_match(monkeypatch, failing)
 
-    result = CliRunner().invoke(cli.app, ["match", "--manifest", str(manifest)])
+    result = CliRunner().invoke(cli.app, ["match", ALBUM])
 
     assert result.exit_code == 1
     assert "gomusic exited with code 1: boom" in result.output
+
+
+def test_match_command_rejects_an_invalid_album_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Album names cannot contain path separators or traversal components."""
+    monkeypatch.chdir(tmp_path)
+    use_case = FakeMatchUseCase(_report())
+    _install_match(monkeypatch, use_case)
+
+    result = CliRunner().invoke(cli.app, ["match", "../outside"])
+
+    assert result.exit_code == 1
+    assert "invalid album name" in result.output
+    assert use_case.calls == []
+
+
+def test_match_command_reports_a_missing_album_manifest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A missing in/<album>/album.yaml is reported before matching."""
+    monkeypatch.chdir(tmp_path)
+    use_case = FakeMatchUseCase(_report())
+    _install_match(monkeypatch, use_case)
+
+    result = CliRunner().invoke(cli.app, ["match", ALBUM])
+
+    assert result.exit_code == 1
+    assert "album manifest not found" in result.output
+    assert use_case.calls == []
 
 
 def test_match_command_rejects_an_invalid_manifest(
@@ -249,13 +283,12 @@ def test_match_command_rejects_an_invalid_manifest(
 ) -> None:
     """Manifest validation errors are shown without running the matcher."""
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "cover.jpg").write_bytes(b"")
-    manifest = tmp_path / "album.yaml"
+    manifest = _manifest(tmp_path)
     manifest.write_text("artist: LISA\ntracks: []\n", encoding="utf-8")
     use_case = FakeMatchUseCase(_report())
     _install_match(monkeypatch, use_case)
 
-    result = CliRunner().invoke(cli.app, ["match", "--manifest", str(manifest)])
+    result = CliRunner().invoke(cli.app, ["match", ALBUM])
 
     assert result.exit_code == 1
     assert "invalid album manifest" in result.output
@@ -279,7 +312,7 @@ def test_acquire_command_uses_the_input_option(
 
     result = CliRunner().invoke(
         cli.app,
-        ["acquire", "--manifest", str(manifest), "--input", str(input_dir)],
+        ["acquire", ALBUM, "--input", str(input_dir)],
     )
 
     assert result.exit_code == 0, result.output
@@ -297,7 +330,7 @@ def test_acquire_command_reads_the_input_directory_from_the_config_file(
 ) -> None:
     """paths.audiost_input in l16a.toml supplies the default input directory."""
     monkeypatch.chdir(tmp_path)
-    manifest = _manifest(tmp_path)
+    _manifest(tmp_path)
     input_dir = tmp_path / "from-config"
     toml_path = input_dir.as_posix()
     (tmp_path / "l16a.toml").write_text(
@@ -307,7 +340,7 @@ def test_acquire_command_reads_the_input_directory_from_the_config_file(
     use_case = FakeAcquireUseCase()
     _install_acquire(monkeypatch, use_case)
 
-    result = CliRunner().invoke(cli.app, ["acquire", "--manifest", str(manifest)])
+    result = CliRunner().invoke(cli.app, ["acquire", ALBUM])
 
     assert result.exit_code == 0, result.output
     assert use_case.calls[0][2] == input_dir
@@ -319,11 +352,11 @@ def test_acquire_command_requires_an_input_directory(
     """Without --input or the environment variable the command explains the fix."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("L16A_PATHS__AUDIOST_INPUT", raising=False)
-    manifest = _manifest(tmp_path)
+    _manifest(tmp_path)
     use_case = FakeAcquireUseCase()
     _install_acquire(monkeypatch, use_case)
 
-    result = CliRunner().invoke(cli.app, ["acquire", "--manifest", str(manifest)])
+    result = CliRunner().invoke(cli.app, ["acquire", ALBUM])
 
     assert result.exit_code == 1
     assert "paths.audiost_input in l16a.toml" in result.output
@@ -335,13 +368,13 @@ def test_acquire_command_reports_use_case_errors(
 ) -> None:
     """A download failure exits with code 1 and prints the message."""
     monkeypatch.chdir(tmp_path)
-    manifest = _manifest(tmp_path)
+    _manifest(tmp_path)
     use_case = FakeAcquireUseCase(error="download failed")
     _install_acquire(monkeypatch, use_case)
 
     result = CliRunner().invoke(
         cli.app,
-        ["acquire", "--manifest", str(manifest), "--input", str(tmp_path / "input")],
+        ["acquire", ALBUM, "--input", str(tmp_path / "input")],
     )
 
     assert result.exit_code == 1

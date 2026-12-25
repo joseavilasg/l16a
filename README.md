@@ -8,6 +8,22 @@ L16A orchestrates the separation of a track into vocals, instrumental and Dolby 
 
 Discover what you missed. Experience what you heard.
 
+## Usage
+
+Each album lives under `in/<album>/` with its `album.yaml` and cover; builds are written to `out/<album>/`.
+
+```bash
+uv run --extra dev l16a match christmas-came-early
+uv run --extra dev l16a acquire christmas-came-early
+uv run --extra dev l16a prepare christmas-came-early
+uv run --extra dev l16a push christmas-came-early
+uv run --extra dev l16a separate christmas-came-early
+uv run --extra dev l16a pull christmas-came-early
+uv run --extra dev l16a build christmas-came-early
+```
+
+The input and output roots default to `in` and `out`; override them with `albums_in` and `albums_out` under `[paths]` in `l16a.toml`.
+
 ## Development
 
 The project uses `uv` for its local environment and dependencies, and `cspell` for spelling checks:

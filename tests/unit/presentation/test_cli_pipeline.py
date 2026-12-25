@@ -44,12 +44,16 @@ remote = 'teldriveovh:audiost'
 """
 
 
+ALBUM = "always-lalisa"
+
+
 def _workspace(tmp_path: Path) -> Path:
-    (tmp_path / "cover.jpg").write_bytes(b"")
+    folder = tmp_path / "in" / ALBUM
+    folder.mkdir(parents=True)
+    (folder / "cover.jpg").write_bytes(b"")
+    (folder / "album.yaml").write_text(MANIFEST, encoding="utf-8")
     (tmp_path / "l16a.toml").write_text(CONFIG, encoding="utf-8")
-    manifest = tmp_path / "album.yaml"
-    manifest.write_text(MANIFEST, encoding="utf-8")
-    return manifest
+    return folder / "album.yaml"
 
 
 def _install(monkeypatch: pytest.MonkeyPatch, name: str, use_case: object) -> None:
@@ -133,9 +137,10 @@ def test_prepare_command_runs_and_reports(monkeypatch: pytest.MonkeyPatch, tmp_p
     use_case = FakePrepare()
     _install(monkeypatch, "build_prepare_use_case", use_case)
 
+    _ = manifest
     result = CliRunner().invoke(
         cli.app,
-        ["prepare", "--manifest", str(manifest), "--track", "1", "--force"],
+        ["prepare", ALBUM, "--track", "1", "--force"],
     )
 
     assert result.exit_code == 0, result.output
@@ -155,7 +160,8 @@ def test_push_command_streams_stats_and_finishes(
     use_case = FakePush()
     _install(monkeypatch, "build_push_use_case", use_case)
 
-    result = CliRunner().invoke(cli.app, ["push", "--manifest", str(manifest)])
+    _ = manifest
+    result = CliRunner().invoke(cli.app, ["push", ALBUM])
 
     assert result.exit_code == 0, result.output
     assert use_case.calls[0][1] is None
@@ -171,9 +177,10 @@ def test_separate_command_prints_the_remote_log(
     use_case = FakeSeparate()
     _install(monkeypatch, "build_separate_use_case", use_case)
 
+    _ = manifest
     result = CliRunner().invoke(
         cli.app,
-        ["separate", "--manifest", str(manifest), "--models", "ModelA, ModelB"],
+        ["separate", ALBUM, "--models", "ModelA, ModelB"],
     )
 
     assert result.exit_code == 0, result.output
@@ -191,9 +198,10 @@ def test_pull_command_reports_files_and_errors(
     use_case = FakePull()
     _install(monkeypatch, "build_pull_use_case", use_case)
 
+    _ = manifest
     result = CliRunner().invoke(
         cli.app,
-        ["pull", "--manifest", str(manifest), "--model", "ModelA"],
+        ["pull", ALBUM, "--model", "ModelA"],
     )
 
     assert result.exit_code == 0, result.output
@@ -222,7 +230,8 @@ def test_pull_command_reports_use_case_errors(
     manifest = _workspace(tmp_path)
     _install(monkeypatch, "build_pull_use_case", FailingPull())
 
-    result = CliRunner().invoke(cli.app, ["pull", "--manifest", str(manifest)])
+    _ = manifest
+    result = CliRunner().invoke(cli.app, ["pull", ALBUM])
 
     assert result.exit_code == 1
     assert "no separated output found" in result.output
@@ -306,7 +315,8 @@ def test_run_executes_the_pipeline_stages_in_order(
     _install(monkeypatch, "build_separate_use_case", OrderedSeparate())
     _install(monkeypatch, "build_pull_use_case", OrderedPull())
 
-    result = CliRunner().invoke(cli.app, ["run", "--manifest", str(manifest)])
+    _ = manifest
+    result = CliRunner().invoke(cli.app, ["run", ALBUM])
 
     assert result.exit_code == 0, result.output
     assert order == ["acquire", "prepare", "push", "separate", "pull"]

@@ -14,6 +14,8 @@ from pydantic_settings import (
 class PathsSettings(BaseModel):
     """Machine-local paths used by the external tools."""
 
+    albums_in: Path = Path("in")
+    albums_out: Path = Path("out")
     gomusic: str = "gomusic"
     gomusic_config: Path | None = None
     gomusic_dir: Path | None = None

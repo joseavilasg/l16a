@@ -31,6 +31,8 @@ def _write_config(tmp_path: Path) -> None:
     (tmp_path / "l16a.toml").write_text(
         """\
 [paths]
+albums_in = 'albums-in'
+albums_out = 'albums-out'
 gomusic = 'gomusic.exe'
 gomusic_config = 'gomusic.toml'
 gomusic_dir = 'gomusic-dir'
@@ -54,6 +56,8 @@ def test_settings_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
 
     settings = Settings()
 
+    assert settings.paths.albums_in == Path("in")
+    assert settings.paths.albums_out == Path("out")
     assert settings.paths.gomusic == "gomusic"
     assert settings.paths.gomusic_config is None
     assert settings.paths.gomusic_dir is None
@@ -73,6 +77,8 @@ def test_settings_read_l16a_toml(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 
     settings = Settings()
 
+    assert settings.paths.albums_in == Path("albums-in")
+    assert settings.paths.albums_out == Path("albums-out")
     assert settings.paths.gomusic == "gomusic.exe"
     assert settings.paths.gomusic_config == Path("gomusic.toml")
     assert settings.paths.gomusic_dir == Path("gomusic-dir")
