@@ -39,6 +39,13 @@ export interface ReviewArtifact {
   recipe: ArtifactRecipe | null;
 }
 
+export interface ReviewChannelRef {
+  channel: number;
+  channelCount: number;
+  sourceFileId: string;
+  sourceName: string;
+}
+
 export interface ReviewFile {
   id: string;
   name: string;
@@ -46,6 +53,7 @@ export interface ReviewFile {
   area: ReviewArea;
   size_bytes: number;
   channels: number | null;
+  channel?: ReviewChannelRef | null;
   artifact?: ReviewArtifact | null;
 }
 
@@ -177,6 +185,25 @@ export async function saveFinalVersion(
   return (await response.json()) as ReviewAlbum;
 }
 
+const CHANNEL_ROW_SEPARATOR = "::ch";
+
+export function channelRowId(fileId: string, channel: number): string {
+  return `${fileId}${CHANNEL_ROW_SEPARATOR}${channel.toString()}`;
+}
+
+export function parseChannelRowId(rowId: string): { fileId: string; channel: number | null } {
+  const index = rowId.lastIndexOf(CHANNEL_ROW_SEPARATOR);
+  if (index < 0) {
+    return { channel: null, fileId: rowId };
+  }
+  const channel = Number(rowId.slice(index + CHANNEL_ROW_SEPARATOR.length));
+  if (!Number.isInteger(channel) || channel < 1) {
+    return { channel: null, fileId: rowId };
+  }
+  return { channel, fileId: rowId.slice(0, index) };
+}
+
 export function audioUrl(fileId: string): string {
-  return `/api/files/${encodeURIComponent(fileId)}/audio`;
+  const source = parseChannelRowId(fileId).fileId;
+  return `/api/files/${encodeURIComponent(source)}/audio`;
 }

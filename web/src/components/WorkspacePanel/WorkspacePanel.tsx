@@ -1,4 +1,6 @@
 import {
+  ChevronDown,
+  ChevronRight,
   FastForward,
   Maximize2,
   Minus,
@@ -62,6 +64,7 @@ interface WorkspacePanelProps {
   savedMix?: TrackMixMap;
   onMixChange?: (mix: TrackMixMap) => void;
   onRemoveFile: (fileId: string) => void;
+  onRemoveGroup?: (sourceFileId: string) => void;
   onDropFileId: (fileId: string) => void;
   onSelectionTimeChange?: (timeSeconds: number) => void;
   seekRequest?: { time: number; token: number } | null;
@@ -238,7 +241,14 @@ function TrackRow({
 }: TrackRowProps) {
   const info = modelInfo(file);
   const label = trackDisplayLabel(file);
-  const clipLabel = info.tag ? `${info.tag} · ${file.name}` : file.name;
+  const controlName = file.channel
+    ? `${file.name} Ch ${file.channel.channel.toString()}`
+    : file.name;
+  const clipLabel = info.tag
+    ? `${info.tag} · ${file.name}`
+    : file.channel
+      ? `${file.name} · Ch ${file.channel.channel.toString()}`
+      : file.name;
   const rowElementOf = (handle: HTMLElement): HTMLElement | null =>
     handle.parentElement instanceof HTMLElement ? handle.parentElement : null;
   const handleResizeStart = (event: ReactPointerEvent<HTMLButtonElement>) => {
@@ -306,7 +316,7 @@ function TrackRow({
       <div className={styles.rowPanel}>
         <div className={styles.rowLine}>
           <button
-            aria-label={`Remove ${file.name}`}
+            aria-label={`Remove ${controlName}`}
             className={styles.rowTinyButton}
             onClick={(event) => {
               event.stopPropagation();
@@ -321,7 +331,9 @@ function TrackRow({
           </span>
           <button
             aria-label={
-              starred ? `Remove ${file.name} as final version` : `Set ${file.name} as final version`
+              starred
+                ? `Remove ${controlName} as final version`
+                : `Set ${controlName} as final version`
             }
             className={styles.rowTinyButton}
             onClick={(event) => {
@@ -362,7 +374,7 @@ function TrackRow({
             <Icon icon={Minus} size="xs" />
           </span>
           <input
-            aria-label={`Gain ${file.name}`}
+            aria-label={`Gain ${controlName}`}
             className={styles.slider}
             max={36}
             min={-36}
@@ -380,7 +392,7 @@ function TrackRow({
         <label className={styles.sliderLine}>
           <span className={styles.sliderEdge}>L</span>
           <input
-            aria-label={`Balance ${file.name}`}
+            aria-label={`Balance ${controlName}`}
             className={styles.slider}
             max={100}
             min={-100}
@@ -394,14 +406,14 @@ function TrackRow({
           <span className={styles.sliderEdge}>R</span>
         </label>
         <button
-          aria-label={`Select ${file.name}`}
+          aria-label={`Select ${controlName}`}
           className={styles.rowSelectArea}
           onClick={onSelect}
           type="button"
         />
       </div>
       <div
-        aria-label={`Seek and select ${file.name}`}
+        aria-label={`Seek and select ${controlName}`}
         aria-valuemax={visibleStart + visibleSpan}
         aria-valuemin={visibleStart}
         aria-valuenow={clamp(currentTime, visibleStart, visibleStart + visibleSpan)}
@@ -449,7 +461,7 @@ function TrackRow({
         </div>
       </div>
       <button
-        aria-label={`Resize ${file.name} timeline`}
+        aria-label={`Resize ${controlName} timeline`}
         className={styles.rowResize}
         onDoubleClick={(event) => {
           event.preventDefault();
@@ -479,6 +491,7 @@ export function WorkspacePanel({
   finalFileId = null,
   files,
   onRemoveFile,
+  onRemoveGroup,
   onDropFileId,
   onSelectionTimeChange,
   seekRequest = null,
@@ -501,6 +514,7 @@ export function WorkspacePanel({
   const [scrollbarWidth, setScrollbarWidth] = useState(0);
   const [rulerWidth, setRulerWidth] = useState(0);
   const [rowHeights, setRowHeights] = useState<Record<string, number>>({});
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [mixer] = useState(() => new WorkspaceMixer());
   const {
     hydrate,
@@ -597,7 +611,7 @@ export function WorkspacePanel({
       const errors: Record<string, string> = {};
       for (const file of files) {
         const buffer = mixer.getBuffer(file.id);
-        next[file.id] = buffer ? waveformFromBuffer(buffer) : null;
+        next[file.id] = buffer ? waveformFromBuffer(buffer, file.channel?.channel ?? null) : null;
         const error = mixer.getLoadError(file.id);
         if (error) {
           errors[file.id] = error;
@@ -1066,6 +1080,60 @@ export function WorkspacePanel({
     setEditingWorkspaceId(null);
   };
 
+  const renderTrackRow = (file: ReviewFile) => {
+    const waveform = waveformsByFile[file.id] ?? null;
+    const waveformError = waveformErrorsByFile[file.id] ?? null;
+    const state = mixStates[file.id] ?? DEFAULT_TRACK_MIX_STATE;
+    return (
+      <TrackRow
+        anchorPercent={selectedFileId === file.id ? anchorPercent : null}
+        balanced={state.balance}
+        currentTime={currentTime}
+        displayScale={waveformScale}
+        file={file}
+        gained={state.gain}
+        key={file.id}
+        loopStyle={loopStyle}
+        muted={state.mute}
+        onBalance={(value) => setBalance(file.id, value)}
+        onGain={(value) => setGain(file.id, value)}
+        onRemove={() => onRemoveFile(file.id)}
+        onResetHeight={() =>
+          setRowHeights((current) =>
+            Object.fromEntries(Object.entries(current).filter(([id]) => id !== file.id)),
+          )
+        }
+        onResize={(height) =>
+          setRowHeights((current) =>
+            current[file.id] === height ? current : { ...current, [file.id]: height },
+          )
+        }
+        onSelect={() => setSelectedFileId(file.id)}
+        onSelectTime={selectTime}
+        onToggleMute={() => toggleMute(file.id)}
+        onToggleSolo={() => toggleSolo(file.id)}
+        onToggleStar={() => {
+          const next = starredId === file.id ? null : file.id;
+          if (onSetFinal) {
+            onSetFinal(next);
+          } else {
+            setStarredId(next);
+          }
+        }}
+        rowHeight={rowHeights[file.id] ?? null}
+        selected={file.id === selectedFileId}
+        solo={state.solo}
+        starred={starredId === file.id}
+        visibleSpan={visibleSpan}
+        visibleStart={visibleStart}
+        waveform={waveform}
+        waveformError={waveformError}
+      />
+    );
+  };
+
+  const renderedGroups = new Set<string>();
+
   return (
     <section className={styles.root}>
       <div className={styles.workspaceBar}>
@@ -1308,57 +1376,52 @@ export function WorkspacePanel({
                 onDrop={handleDrop}
               >
                 {files.map((file) => {
-                  const waveform = waveformsByFile[file.id] ?? null;
-                  const waveformError = waveformErrorsByFile[file.id] ?? null;
-                  const state = mixStates[file.id] ?? DEFAULT_TRACK_MIX_STATE;
-                  const muted = state.mute;
+                  const group = file.channel;
+                  if (!group) {
+                    return renderTrackRow(file);
+                  }
+                  if (renderedGroups.has(group.sourceFileId)) {
+                    return null;
+                  }
+                  renderedGroups.add(group.sourceFileId);
+                  const groupFiles = files.filter(
+                    (item) => item.channel?.sourceFileId === group.sourceFileId,
+                  );
+                  const groupKey = `${activeWorkspaceId}:${group.sourceFileId}`;
+                  const collapsed = collapsedGroups[groupKey] === true;
                   return (
-                    <TrackRow
-                      anchorPercent={selectedFileId === file.id ? anchorPercent : null}
-                      balanced={state.balance}
-                      currentTime={currentTime}
-                      displayScale={waveformScale}
-                      file={file}
-                      gained={state.gain}
-                      key={file.id}
-                      loopStyle={loopStyle}
-                      muted={muted}
-                      onBalance={(value) => setBalance(file.id, value)}
-                      onGain={(value) => setGain(file.id, value)}
-                      onRemove={() => onRemoveFile(file.id)}
-                      onResetHeight={() =>
-                        setRowHeights((current) =>
-                          Object.fromEntries(
-                            Object.entries(current).filter(([id]) => id !== file.id),
-                          ),
-                        )
-                      }
-                      onResize={(height) =>
-                        setRowHeights((current) =>
-                          current[file.id] === height ? current : { ...current, [file.id]: height },
-                        )
-                      }
-                      onSelect={() => setSelectedFileId(file.id)}
-                      onSelectTime={selectTime}
-                      onToggleMute={() => toggleMute(file.id)}
-                      onToggleSolo={() => toggleSolo(file.id)}
-                      onToggleStar={() => {
-                        const next = starredId === file.id ? null : file.id;
-                        if (onSetFinal) {
-                          onSetFinal(next);
-                        } else {
-                          setStarredId(next);
-                        }
-                      }}
-                      rowHeight={rowHeights[file.id] ?? null}
-                      selected={file.id === selectedFileId}
-                      solo={state.solo}
-                      starred={starredId === file.id}
-                      visibleSpan={visibleSpan}
-                      visibleStart={visibleStart}
-                      waveform={waveform}
-                      waveformError={waveformError}
-                    />
+                    <div className={styles.channelGroup} key={groupKey}>
+                      <div className={styles.channelGroupHeader}>
+                        <button
+                          aria-expanded={!collapsed}
+                          aria-label={`Toggle ${group.sourceName} channels`}
+                          className={styles.channelGroupToggle}
+                          onClick={() =>
+                            setCollapsedGroups((current) => ({
+                              ...current,
+                              [groupKey]: !collapsed,
+                            }))
+                          }
+                          type="button"
+                        >
+                          <Icon icon={collapsed ? ChevronRight : ChevronDown} size="xs" />
+                          <span>{group.sourceName}</span>
+                          <small>{groupFiles.length.toString()} channels</small>
+                        </button>
+                        {onRemoveGroup ? (
+                          <button
+                            aria-label={`Remove ${group.sourceName} group`}
+                            className={styles.channelGroupRemove}
+                            onClick={() => onRemoveGroup(group.sourceFileId)}
+                            title="Remove group"
+                            type="button"
+                          >
+                            <Icon icon={X} size="xs" />
+                          </button>
+                        ) : null}
+                      </div>
+                      {collapsed ? null : groupFiles.map(renderTrackRow)}
+                    </div>
                   );
                 })}
               </section>

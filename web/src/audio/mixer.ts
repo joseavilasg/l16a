@@ -1,4 +1,4 @@
-import { audioUrl } from "../api/review";
+import { audioUrl, parseChannelRowId } from "../api/review";
 
 export interface TrackMixState {
   muted: boolean;
@@ -16,6 +16,7 @@ interface TrackNodes {
   source: AudioBufferSourceNode;
   gain: GainNode;
   panner: StereoPannerNode;
+  splitter: ChannelSplitterNode | null;
 }
 
 const DEFAULT_STATE: TrackMixState = {
@@ -74,45 +75,46 @@ export class WorkspaceMixer {
   }
 
   load(fileIds: string[]): void {
-    for (const fileId of fileIds) {
-      if (this.decoded.has(fileId) || this.bufferPromises.has(fileId)) {
+    for (const rowId of fileIds) {
+      const sourceId = parseChannelRowId(rowId).fileId;
+      if (this.decoded.has(sourceId) || this.bufferPromises.has(sourceId)) {
         continue;
       }
-      if (this.loadErrors.delete(fileId)) {
+      if (this.loadErrors.delete(sourceId)) {
         this.notify();
       }
-      const promise = this.fetchBuffer(fileId)
+      const promise = this.fetchBuffer(sourceId)
         .then((buffer) => {
-          this.decoded.set(fileId, buffer);
-          this.loadErrors.delete(fileId);
+          this.decoded.set(sourceId, buffer);
+          this.loadErrors.delete(sourceId);
           this.notify();
           return buffer;
         })
         .catch((error: unknown) => {
           this.loadErrors.set(
-            fileId,
+            sourceId,
             error instanceof Error ? error.message : "Could not load audio",
           );
-          this.bufferPromises.delete(fileId);
+          this.bufferPromises.delete(sourceId);
           this.notify();
           return null;
         });
-      this.bufferPromises.set(fileId, promise);
+      this.bufferPromises.set(sourceId, promise);
     }
   }
 
   getBuffer(fileId: string): AudioBuffer | null {
-    return this.decoded.get(fileId) ?? null;
+    return this.decoded.get(parseChannelRowId(fileId).fileId) ?? null;
   }
 
   getLoadError(fileId: string): string | null {
-    return this.loadErrors.get(fileId) ?? null;
+    return this.loadErrors.get(parseChannelRowId(fileId).fileId) ?? null;
   }
 
   async ensureLoaded(fileIds: string[]): Promise<void> {
     this.load(fileIds);
     const pending = fileIds
-      .map((fileId) => this.bufferPromises.get(fileId))
+      .map((fileId) => this.bufferPromises.get(parseChannelRowId(fileId).fileId))
       .filter((promise): promise is Promise<AudioBuffer | null> => promise !== undefined);
     await Promise.all(pending);
   }
@@ -165,7 +167,7 @@ export class WorkspaceMixer {
     }
   }
 
-  private applyState(nodes: TrackNodes, state: TrackMixState): void {
+  private applyState(nodes: Pick<TrackNodes, "gain" | "panner">, state: TrackMixState): void {
     nodes.gain.gain.value = gainValue(state);
     nodes.panner.pan.value = clamp(state.balance / 100, -1, 1);
   }
@@ -175,7 +177,8 @@ export class WorkspaceMixer {
   }
 
   private startTrack(fileId: string, startTime: number, offset: number): boolean {
-    const buffer = this.decoded.get(fileId);
+    const { channel, fileId: sourceId } = parseChannelRowId(fileId);
+    const buffer = this.decoded.get(sourceId);
     if (!buffer || offset >= buffer.duration) {
       return false;
     }
@@ -184,12 +187,22 @@ export class WorkspaceMixer {
     source.buffer = buffer;
     const gain = context.createGain();
     const panner = context.createStereoPanner();
-    source.connect(gain);
+    let splitter: ChannelSplitterNode | null = null;
+    if (channel !== null) {
+      if (channel > buffer.numberOfChannels) {
+        return false;
+      }
+      splitter = context.createChannelSplitter(buffer.numberOfChannels);
+      source.connect(splitter);
+      splitter.connect(gain, channel - 1);
+    } else {
+      source.connect(gain);
+    }
     gain.connect(panner);
     panner.connect(context.destination);
-    this.applyState({ gain, panner, source }, this.stateFor(fileId));
+    this.applyState({ gain, panner }, this.stateFor(fileId));
     source.start(startTime, offset);
-    this.nodes.set(fileId, { gain, panner, source });
+    this.nodes.set(fileId, { gain, panner, source, splitter });
     return true;
   }
 
@@ -214,6 +227,7 @@ export class WorkspaceMixer {
       // A source that already ended cannot be stopped again.
     }
     nodes.source.disconnect();
+    nodes.splitter?.disconnect();
     nodes.gain.disconnect();
     nodes.panner.disconnect();
   }
@@ -250,7 +264,7 @@ export class WorkspaceMixer {
     this.activeIds = [...fileIds];
     this.addMissingSources();
     const pending = fileIds
-      .map((fileId) => this.bufferPromises.get(fileId))
+      .map((fileId) => this.bufferPromises.get(parseChannelRowId(fileId).fileId))
       .filter((promise): promise is Promise<AudioBuffer | null> => promise !== undefined);
     if (pending.length > 0) {
       await Promise.all(pending);
@@ -265,7 +279,7 @@ export class WorkspaceMixer {
     this.load(fileIds);
     const resumePromise = context.resume();
     const pending = fileIds
-      .map((fileId) => this.bufferPromises.get(fileId))
+      .map((fileId) => this.bufferPromises.get(parseChannelRowId(fileId).fileId))
       .filter((promise): promise is Promise<AudioBuffer | null> => promise !== undefined);
     await Promise.all([resumePromise, ...pending]);
     this.activeIds = [...fileIds];

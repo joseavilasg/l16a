@@ -21,6 +21,21 @@ export class FakePannerNode extends FakeAudioNode {
   pan = new FakeAudioParam();
 }
 
+export class FakeSplitterNode extends FakeAudioNode {
+  connections: { outputIndex: number; target: unknown }[] = [];
+  outputs: number;
+  override connect = vi.fn((target: unknown, outputIndex = 0) => {
+    this.connections.push({ outputIndex, target });
+    this.connects.push(target);
+    return target;
+  });
+
+  constructor(outputs: number) {
+    super();
+    this.outputs = outputs;
+  }
+}
+
 export class FakeBufferSource extends FakeAudioNode {
   buffer: AudioBuffer | null = null;
   started: { when: number; offset: number }[] = [];
@@ -45,6 +60,7 @@ export class FakeAudioContext {
   sources: FakeBufferSource[] = [];
   gains: FakeGainNode[] = [];
   panners: FakePannerNode[] = [];
+  splitters: FakeSplitterNode[] = [];
   resume = vi.fn(() => Promise.resolve());
   decodeAudioData = vi.fn((data: ArrayBuffer): Promise<AudioBuffer> => {
     let payload: DecodedPayload = {};
@@ -91,6 +107,12 @@ export class FakeAudioContext {
     const panner = new FakePannerNode();
     this.panners.push(panner);
     return panner;
+  });
+
+  createChannelSplitter = vi.fn((outputs = 6) => {
+    const splitter = new FakeSplitterNode(outputs);
+    this.splitters.push(splitter);
+    return splitter;
   });
 
   constructor() {

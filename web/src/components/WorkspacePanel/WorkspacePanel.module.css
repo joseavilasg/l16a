@@ -304,6 +304,57 @@
   padding-top: var(--space-2);
 }
 
+.channelGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.channelGroupHeader {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-1) var(--space-2);
+  background: var(--color-surface-subtle);
+  border: var(--timeline-row-border);
+  border-left: var(--border-strong-width) solid var(--track-input);
+}
+
+.channelGroupToggle {
+  display: flex;
+  flex: 1;
+  gap: var(--space-1);
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  font: inherit;
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
+
+.channelGroupToggle small {
+  font-weight: var(--font-weight-regular);
+  color: var(--color-text-muted);
+}
+
+.channelGroupRemove {
+  display: inline-flex;
+  padding: 0;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
+
+.channelGroupRemove:hover {
+  color: var(--color-text);
+}
+
 .emptyTracks {
   padding: var(--space-4);
   color: var(--color-text-muted);

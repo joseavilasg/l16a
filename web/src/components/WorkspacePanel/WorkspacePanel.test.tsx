@@ -68,6 +68,53 @@ describe("WorkspacePanel", () => {
     vi.restoreAllMocks();
   });
 
+  it("groups multichannel inputs with collapsible and removable channel rows", async () => {
+    const user = userEvent.setup();
+    const onRemoveGroup = vi.fn();
+    const sourceChannel = {
+      channel: 1,
+      channelCount: 4,
+      sourceFileId: "multi",
+      sourceName: "dolby_channel.wav",
+    };
+    const sourceFile: ReviewFile = {
+      area: "input",
+      channel: sourceChannel,
+      channels: 1,
+      id: "multi::ch1",
+      name: "dolby_channel.wav",
+      relative_path: "_atmos_work/dolby_channel.wav",
+      size_bytes: 100,
+    };
+    const channelFiles = [1, 2, 3, 4].map((channel) => ({
+      ...sourceFile,
+      channel: { ...sourceChannel, channel },
+      id: `multi::ch${channel.toString()}`,
+    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(jsonResponse({ channels: 4, duration: 2, id: "multi" }))),
+    );
+    renderPanel({ files: channelFiles, onRemoveGroup });
+
+    const toggle = await screen.findByRole("button", {
+      name: "Toggle dolby_channel.wav channels",
+    });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("4 channels")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Solo" })).toHaveLength(4);
+    expect(screen.getByLabelText("Gain dolby_channel.wav Ch 2")).toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByLabelText("Gain dolby_channel.wav Ch 2")).not.toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(screen.getByLabelText("Gain dolby_channel.wav Ch 4")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Remove dolby_channel.wav group" }));
+    expect(onRemoveGroup).toHaveBeenCalledWith("multi");
+  });
+
   it("shows empty drop zones when there are no files", () => {
     renderPanel({ files: [] });
 

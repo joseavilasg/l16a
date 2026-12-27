@@ -86,6 +86,14 @@ const catalog = {
       relative_path: "dolby.m4a",
       size_bytes: 100,
     },
+    {
+      area: "input",
+      channels: 4,
+      id: "input-360-channels",
+      name: "360ra_channels.wav",
+      relative_path: "_360ra_work/360ra_channels.wav",
+      size_bytes: 100,
+    },
   ],
   outputs: [
     outputFile(
@@ -393,6 +401,60 @@ describe("App", () => {
     expect(screen.getByLabelText("Gain studio_instrumental_mix_SW.wav")).toHaveValue("5");
     expect(screen.getByLabelText("Balance studio_instrumental_mix_SW.wav")).toHaveValue("10");
     expect(screen.queryByText("Studio instrumentals")).not.toBeInTheDocument();
+  });
+
+  it("expands a multichannel input into a removable channel group", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findAllByText("studio_instrumental_mix_SW.wav");
+
+    await user.click(screen.getByRole("button", { name: "Add 360ra_channels.wav to workspace" }));
+    expect(
+      await screen.findByRole("button", { name: "Toggle 360ra_channels.wav channels" }),
+    ).toBeInTheDocument();
+    for (let channel = 1; channel <= 4; channel += 1) {
+      expect(
+        screen.getByLabelText(`Gain 360ra_channels.wav Ch ${channel.toString()}`),
+      ).toBeInTheDocument();
+    }
+
+    const secondRow = screen.getByTestId("track-row-input-360-channels::ch2");
+    fireEvent.change(within(secondRow).getByLabelText("Gain 360ra_channels.wav Ch 2"), {
+      target: { value: "3" },
+    });
+    await user.click(within(secondRow).getByRole("button", { name: "Solo" }));
+    await waitFor(() => {
+      const rows =
+        serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.workspaces?.[0]?.rows;
+      expect(rows?.find((row) => row.file_id === "input-360-channels::ch2")).toMatchObject({
+        file_id: "input-360-channels::ch2",
+        gain: 3,
+        mute: false,
+        solo: true,
+      });
+      expect(rows?.find((row) => row.file_id === "input-360-channels::ch1")).toMatchObject({
+        mute: true,
+        solo: false,
+      });
+    });
+
+    await user.click(screen.getByRole("button", { name: "Remove 360ra_channels.wav group" }));
+    await waitFor(() => {
+      const rows =
+        serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.workspaces?.[0]?.rows;
+      expect(rows?.some((row) => row.file_id.startsWith("input-360-channels::ch"))).toBe(false);
+    });
+    expect(
+      screen.queryByRole("button", { name: "Toggle 360ra_channels.wav channels" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Gain 360ra_channels.wav Ch 1")).not.toBeInTheDocument();
+
+    fireEvent.drop(screen.getByLabelText("Tracks"), {
+      dataTransfer: { getData: () => "input-360-channels" },
+    });
+    expect(
+      await screen.findByRole("button", { name: "Toggle 360ra_channels.wav channels" }),
+    ).toBeInTheDocument();
   });
 
   it("persists the final version in album.yaml and clears it", async () => {

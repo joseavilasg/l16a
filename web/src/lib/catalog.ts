@@ -281,6 +281,9 @@ function outputDescriptor(file: ReviewFile): OutputDescriptor {
 }
 
 export function trackDisplayLabel(file: ReviewFile): string {
+  if (file.channel) {
+    return `Ch ${file.channel.channel.toString()}`;
+  }
   if (file.area === "input") {
     return inputItem(file).label;
   }

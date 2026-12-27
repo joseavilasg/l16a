@@ -54,6 +54,34 @@ describe("WorkspaceMixer", () => {
     expect(context?.sources.every((source) => source.stop.mock.calls.length > 0)).toBe(true);
   });
 
+  it("decodes a multichannel source once and routes each channel row", async () => {
+    const fetchImpl = makeFetch(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ channels: 4, duration: 5, id: "multi" }), {
+          headers: { "Content-Type": "application/json" },
+          status: 200,
+        }),
+      ),
+    );
+    const { mixer } = makeMixer(fetchImpl);
+    await expect(mixer.play(["multi::ch1", "multi::ch3"], 0)).resolves.toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(String(fetchImpl.mock.calls[0]?.[0])).toContain("/api/files/multi/audio");
+    expect(mixer.getBuffer("multi::ch1")).toBe(mixer.getBuffer("multi::ch4"));
+    const context = FakeAudioContext.instances[0];
+    expect(context?.sources).toHaveLength(2);
+    expect(context?.splitters).toHaveLength(2);
+    expect(context?.splitters[0]?.outputs).toBe(4);
+    expect(context?.splitters[0]?.connections[0]).toEqual({
+      outputIndex: 0,
+      target: context?.gains[0],
+    });
+    expect(context?.splitters[1]?.connections[0]).toEqual({
+      outputIndex: 2,
+      target: context?.gains[1],
+    });
+  });
+
   it("applies gain, balance and mute live and to new sources", async () => {
     const { mixer } = makeMixer();
     mixer.setTrackState("sw", { balance: 50, gain: 6, muted: false });

@@ -31,7 +31,16 @@ export interface WaveformDrawOptions {
   separatorColor?: string;
 }
 
-const waveformCache = new WeakMap<AudioBuffer, WaveformSource | null>();
+const waveformCache = new WeakMap<AudioBuffer, Map<number | null, WaveformSource | null>>();
+
+function waveformCacheFor(buffer: AudioBuffer): Map<number | null, WaveformSource | null> {
+  let cache = waveformCache.get(buffer);
+  if (!cache) {
+    cache = new Map<number | null, WaveformSource | null>();
+    waveformCache.set(buffer, cache);
+  }
+  return cache;
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -118,23 +127,32 @@ function buildLevels(channels: readonly Float32Array[], frameCount: number): Wav
   return levels;
 }
 
-export function waveformFromBuffer(buffer: AudioBuffer): WaveformSource | null {
-  const cached = waveformCache.get(buffer);
-  if (cached !== undefined) {
-    return cached;
+export function waveformFromBuffer(
+  buffer: AudioBuffer,
+  channelIndex: number | null = null,
+): WaveformSource | null {
+  const cache = waveformCacheFor(buffer);
+  if (cache.has(channelIndex)) {
+    return cache.get(channelIndex) ?? null;
   }
   if (
     typeof buffer.getChannelData !== "function" ||
     typeof buffer.sampleRate !== "number" ||
     buffer.sampleRate <= 0
   ) {
-    waveformCache.set(buffer, null);
+    cache.set(channelIndex, null);
     return null;
   }
-  const channelCount = Math.min(MAX_CHANNELS, Math.max(1, buffer.numberOfChannels || 1));
   const channels: Float32Array[] = [];
-  for (let index = 0; index < channelCount; index += 1) {
-    channels.push(buffer.getChannelData(index));
+  if (channelIndex !== null) {
+    const channelCount = Math.max(1, buffer.numberOfChannels || 1);
+    const selected = Math.min(Math.max(1, Math.floor(channelIndex)), channelCount);
+    channels.push(buffer.getChannelData(selected - 1));
+  } else {
+    const channelCount = Math.min(MAX_CHANNELS, Math.max(1, buffer.numberOfChannels || 1));
+    for (let index = 0; index < channelCount; index += 1) {
+      channels.push(buffer.getChannelData(index));
+    }
   }
   const frameCount = Math.max(0, buffer.length || channels[0]?.length || 0);
   const levels = buildLevels(channels, frameCount);
@@ -161,7 +179,7 @@ export function waveformFromBuffer(buffer: AudioBuffer): WaveformSource | null {
     maxAmplitude: clamp(maxAmplitude, 0, 1),
     sampleRate: buffer.sampleRate,
   };
-  waveformCache.set(buffer, source);
+  cache.set(channelIndex, source);
   return source;
 }
 

@@ -3,10 +3,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import styles from "./App.module.css";
 import {
   type AlbumSummary,
+  channelRowId,
   fetchAlbum,
   fetchAlbums,
   fetchCatalog,
   fetchReview,
+  parseChannelRowId,
   type ReviewAlbum,
   type ReviewCatalog,
   type ReviewComment,
@@ -123,6 +125,48 @@ function reviewWorkspacesToTabs(
   }));
 }
 
+function isMultichannelInput(file: ReviewFile): boolean {
+  return (
+    file.area === "input" &&
+    !file.channel &&
+    file.channels !== null &&
+    file.channels !== undefined &&
+    file.channels > 2
+  );
+}
+
+function expandChannelInput(file: ReviewFile): ReviewFile[] {
+  if (!isMultichannelInput(file)) {
+    return [file];
+  }
+  const channelCount = file.channels ?? 0;
+  return Array.from({ length: channelCount }, (_, index) => {
+    const channel = index + 1;
+    return {
+      ...file,
+      channel: {
+        channel,
+        channelCount,
+        sourceFileId: file.id,
+        sourceName: file.name,
+      },
+      channels: 1,
+      id: channelRowId(file.id, channel),
+    };
+  });
+}
+
+function catalogFiles(catalog: ReviewCatalog): ReviewFile[] {
+  const inputs: ReviewFile[] = [];
+  for (const file of catalog.inputs) {
+    inputs.push(file);
+    if (isMultichannelInput(file)) {
+      inputs.push(...expandChannelInput(file));
+    }
+  }
+  return [...inputs, ...catalog.outputs];
+}
+
 function hydrateWorkspaces(
   catalog: ReviewCatalog,
   state: ReviewState,
@@ -131,10 +175,7 @@ function hydrateWorkspaces(
   workspaces: Record<ReviewVariant, WorkspaceTab[]>;
   activeIds: Record<ReviewVariant, string>;
 } {
-  const knownFileIds = new Set<string>([
-    ...catalog.inputs.map((file) => file.id),
-    ...catalog.outputs.map((file) => file.id),
-  ]);
+  const knownFileIds = new Set(catalogFiles(catalog).map((file) => file.id));
   const defaults = createInitialWorkspaces(catalog);
   const workspaces = {} as Record<ReviewVariant, WorkspaceTab[]>;
   const activeIds = {} as Record<ReviewVariant, string>;
@@ -455,10 +496,7 @@ function ReviewShell() {
   const filesById = useMemo(() => {
     const map = new Map<string, ReviewFile>();
     if (catalog) {
-      for (const file of catalog.inputs) {
-        map.set(file.id, file);
-      }
-      for (const file of catalog.outputs) {
+      for (const file of catalogFiles(catalog)) {
         map.set(file.id, file);
       }
     }
@@ -479,6 +517,17 @@ function ReviewShell() {
   );
 
   const activeMix = useMemo(() => activeMixFromWorkspace(activeWorkspace), [activeWorkspace]);
+
+  const activeWorkspaceFileIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const file of activeFiles) {
+      ids.add(file.id);
+      if (file.channel) {
+        ids.add(file.channel.sourceFileId);
+      }
+    }
+    return ids;
+  }, [activeFiles]);
 
   const filteredCatalog = useMemo(
     () => (catalog ? filterCatalog(catalog, filter) : null),
@@ -573,7 +622,13 @@ function ReviewShell() {
         list.findIndex((workspace) => workspace.id === activeId),
       );
       const workspace = list[index];
-      if (!workspace || workspace.rows.some((row) => row.fileId === file.id)) {
+      if (!workspace) {
+        return current;
+      }
+      const additions = expandChannelInput(file).filter(
+        (item) => !workspace.rows.some((row) => row.fileId === item.id),
+      );
+      if (additions.length === 0) {
         return current;
       }
       const nextList = [...list];
@@ -581,13 +636,13 @@ function ReviewShell() {
         ...workspace,
         rows: [
           ...workspace.rows,
-          {
+          ...additions.map((item) => ({
             balance: 0,
-            fileId: file.id,
+            fileId: item.id,
             gain: 0,
             mute: false,
             solo: false,
-          },
+          })),
         ],
       };
       return { ...current, [activeVariant]: nextList };
@@ -599,6 +654,30 @@ function ReviewShell() {
     if (file) {
       addFileToWorkspace(file);
     }
+  };
+
+  const removeChannelGroup = (sourceFileId: string) => {
+    setWorkspacesByVariant((current) => {
+      const list = current[activeVariant];
+      const activeId = activeWorkspaceByVariant[activeVariant];
+      const index = Math.max(
+        0,
+        list.findIndex((workspace) => workspace.id === activeId),
+      );
+      const workspace = list[index];
+      if (!workspace) {
+        return current;
+      }
+      const rows = workspace.rows.filter(
+        (row) => parseChannelRowId(row.fileId).fileId !== sourceFileId,
+      );
+      if (rows.length === workspace.rows.length) {
+        return current;
+      }
+      const nextList = [...list];
+      nextList[index] = { ...workspace, rows };
+      return { ...current, [activeVariant]: nextList };
+    });
   };
 
   const removeFileFromWorkspace = (fileId: string) => {
@@ -830,7 +909,7 @@ function ReviewShell() {
               onAddFile={addFileToWorkspace}
               onFilterChange={setFilter}
               outputs={filteredCatalog.outputs}
-              workspaceIds={new Set(activeFiles.map((file) => file.id))}
+              workspaceIds={activeWorkspaceFileIds}
             />
           ) : (
             <div className={styles.panelNote}>Loading library...</div>
@@ -844,6 +923,7 @@ function ReviewShell() {
           onMixChange={updateActiveMix}
           onNewWorkspace={newWorkspace}
           onRemoveFile={removeFileFromWorkspace}
+          onRemoveGroup={removeChannelGroup}
           onRemoveWorkspace={removeWorkspace}
           onRenameWorkspace={renameWorkspace}
           onSelectionTimeChange={setSelectedTime}

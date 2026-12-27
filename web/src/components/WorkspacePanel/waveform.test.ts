@@ -66,6 +66,25 @@ describe("waveform helpers", () => {
     expect(waveformFromBuffer(buffer)).toBe(source);
   });
 
+  it("extracts one mono waveform from a multichannel buffer", () => {
+    const buffer = fakeBuffer(
+      [
+        [0.5, -0.5, 0.5, -0.5],
+        [0.1, 0.2, 0.3, 0.4],
+        [-0.25, -0.25, 0.25, 0.25],
+      ],
+      1000,
+    );
+    const third = waveformFromBuffer(buffer, 3);
+    expect(third?.channels).toHaveLength(1);
+    expect(third?.channels[0]?.[0]).toBeCloseTo(-0.25);
+    expect(third?.channels[0]?.[2]).toBeCloseTo(0.25);
+    expect(third?.maxAmplitude).toBeCloseTo(0.25);
+    expect(waveformFromBuffer(buffer, 3)).toBe(third);
+    expect(waveformFromBuffer(buffer, 1)).not.toBe(third);
+    expect(waveformFromBuffer(buffer)?.channels).toHaveLength(2);
+  });
+
   it("rejects a buffer without decoded channel data", () => {
     const invalid = { duration: 1, sampleRate: 48000 } as unknown as AudioBuffer;
     expect(waveformFromBuffer(invalid)).toBeNull();
