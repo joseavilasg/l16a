@@ -1,0 +1,51 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  min-width: 320px;
+  font-family: var(--font-sans);
+  font-synthesis: none;
+  color: var(--color-text);
+  background-color: var(--color-bg);
+  background-image: var(--app-bg-image);
+  background-attachment: fixed;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  padding: var(--space-1) var(--space-2);
+  font-weight: var(--button-font-weight);
+  color: var(--button-color);
+  cursor: pointer;
+  background: var(--button-bg);
+  border: var(--button-border);
+  border-radius: var(--button-radius);
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}

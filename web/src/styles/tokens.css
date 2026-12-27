@@ -1,0 +1,27 @@
+/*
+ * Static tokens shared by every theme.
+ * Components must consume these semantic tokens through CSS Modules instead of
+ * referencing colors, radii or shadows directly.
+ */
+:root {
+  --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --text-xs: 0.72rem;
+  --text-sm: 0.82rem;
+  --text-md: 1rem;
+  --text-lg: 1.25rem;
+  --text-xl: 2rem;
+
+  --variant-instrumental: #0095ff;
+  --variant-vocals-only: #ff2d8c;
+  --variant-dolby-atmos-mix: #b44bd2;
+  --variant-360ra-mix: #00c853;
+
+  --transition-fast: 120ms ease;
+}

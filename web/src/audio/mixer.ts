@@ -1,0 +1,321 @@
+import { audioUrl } from "../api/review";
+
+export interface TrackMixState {
+  muted: boolean;
+  gain: number;
+  balance: number;
+}
+
+export interface MixerOptions {
+  audioUrlFor?: (fileId: string) => string;
+  contextFactory?: () => AudioContext;
+  fetchImpl?: typeof fetch;
+}
+
+interface TrackNodes {
+  source: AudioBufferSourceNode;
+  gain: GainNode;
+  panner: StereoPannerNode;
+}
+
+const DEFAULT_STATE: TrackMixState = {
+  balance: 0,
+  gain: 0,
+  muted: false,
+};
+
+const AUDIO_LOAD_ATTEMPTS = 3;
+const AUDIO_RETRY_DELAY_MS = 150;
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function gainValue(state: TrackMixState): number {
+  if (state.muted) {
+    return 0;
+  }
+  return 10 ** (state.gain / 20);
+}
+
+export class WorkspaceMixer {
+  private readonly audioUrlFor: (fileId: string) => string;
+  private readonly contextFactory: () => AudioContext;
+  private readonly fetchImpl: typeof fetch;
+  private context: AudioContext | null = null;
+  private readonly bufferPromises = new Map<string, Promise<AudioBuffer | null>>();
+  private readonly decoded = new Map<string, AudioBuffer>();
+  private readonly loadErrors = new Map<string, string>();
+  private readonly listeners = new Set<() => void>();
+  private readonly nodes = new Map<string, TrackNodes>();
+  private readonly states = new Map<string, TrackMixState>();
+  private playing = false;
+  private offset = 0;
+  private startedAt = 0;
+  private activeIds: string[] = [];
+
+  constructor(options: MixerOptions = {}) {
+    this.audioUrlFor = options.audioUrlFor ?? audioUrl;
+    this.contextFactory = options.contextFactory ?? (() => new AudioContext());
+    this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) {
+      listener();
+    }
+  }
+
+  load(fileIds: string[]): void {
+    for (const fileId of fileIds) {
+      if (this.decoded.has(fileId) || this.bufferPromises.has(fileId)) {
+        continue;
+      }
+      if (this.loadErrors.delete(fileId)) {
+        this.notify();
+      }
+      const promise = this.fetchBuffer(fileId)
+        .then((buffer) => {
+          this.decoded.set(fileId, buffer);
+          this.loadErrors.delete(fileId);
+          this.notify();
+          return buffer;
+        })
+        .catch((error: unknown) => {
+          this.loadErrors.set(
+            fileId,
+            error instanceof Error ? error.message : "Could not load audio",
+          );
+          this.bufferPromises.delete(fileId);
+          this.notify();
+          return null;
+        });
+      this.bufferPromises.set(fileId, promise);
+    }
+  }
+
+  getBuffer(fileId: string): AudioBuffer | null {
+    return this.decoded.get(fileId) ?? null;
+  }
+
+  getLoadError(fileId: string): string | null {
+    return this.loadErrors.get(fileId) ?? null;
+  }
+
+  async ensureLoaded(fileIds: string[]): Promise<void> {
+    this.load(fileIds);
+    const pending = fileIds
+      .map((fileId) => this.bufferPromises.get(fileId))
+      .filter((promise): promise is Promise<AudioBuffer | null> => promise !== undefined);
+    await Promise.all(pending);
+  }
+
+  private getContext(): AudioContext {
+    if (this.context === null) {
+      this.context = this.contextFactory();
+    }
+    return this.context;
+  }
+
+  private async fetchBuffer(fileId: string): Promise<AudioBuffer> {
+    let lastError: unknown = new Error("Could not load audio");
+    for (let attempt = 1; attempt <= AUDIO_LOAD_ATTEMPTS; attempt += 1) {
+      try {
+        return await this.fetchBufferOnce(fileId);
+      } catch (error: unknown) {
+        lastError = error;
+        if (attempt < AUDIO_LOAD_ATTEMPTS) {
+          await new Promise((resolve) => {
+            setTimeout(resolve, AUDIO_RETRY_DELAY_MS * attempt);
+          });
+        }
+      }
+    }
+    throw lastError;
+  }
+
+  private async fetchBufferOnce(fileId: string): Promise<AudioBuffer> {
+    const response = await this.fetchImpl(this.audioUrlFor(fileId));
+    if (!response.ok) {
+      throw new Error(`Could not load audio: ${response.status.toString()}`);
+    }
+    const data = await response.arrayBuffer();
+    const lengthHeader = response.headers?.get("Content-Length");
+    if (lengthHeader) {
+      const expected = Number(lengthHeader);
+      if (Number.isFinite(expected) && data.byteLength !== expected) {
+        throw new Error("Incomplete audio download");
+      }
+    }
+    return this.getContext().decodeAudioData(data);
+  }
+
+  setTrackState(fileId: string, state: TrackMixState): void {
+    this.states.set(fileId, state);
+    const nodes = this.nodes.get(fileId);
+    if (nodes) {
+      this.applyState(nodes, state);
+    }
+  }
+
+  private applyState(nodes: TrackNodes, state: TrackMixState): void {
+    nodes.gain.gain.value = gainValue(state);
+    nodes.panner.pan.value = clamp(state.balance / 100, -1, 1);
+  }
+
+  private stateFor(fileId: string): TrackMixState {
+    return this.states.get(fileId) ?? DEFAULT_STATE;
+  }
+
+  private startTrack(fileId: string, startTime: number, offset: number): boolean {
+    const buffer = this.decoded.get(fileId);
+    if (!buffer || offset >= buffer.duration) {
+      return false;
+    }
+    const context = this.getContext();
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    const gain = context.createGain();
+    const panner = context.createStereoPanner();
+    source.connect(gain);
+    gain.connect(panner);
+    panner.connect(context.destination);
+    this.applyState({ gain, panner, source }, this.stateFor(fileId));
+    source.start(startTime, offset);
+    this.nodes.set(fileId, { gain, panner, source });
+    return true;
+  }
+
+  private startSources(fileIds: string[], offset: number): number {
+    this.stopSources();
+    const context = this.getContext();
+    const startTime = context.currentTime;
+    let started = 0;
+    for (const fileId of fileIds) {
+      if (this.startTrack(fileId, startTime, offset)) {
+        started += 1;
+      }
+    }
+    this.startedAt = startTime;
+    return started;
+  }
+
+  private stopNode(nodes: TrackNodes): void {
+    try {
+      nodes.source.stop();
+    } catch {
+      // A source that already ended cannot be stopped again.
+    }
+    nodes.source.disconnect();
+    nodes.gain.disconnect();
+    nodes.panner.disconnect();
+  }
+
+  private stopSources(): void {
+    for (const nodes of this.nodes.values()) {
+      this.stopNode(nodes);
+    }
+    this.nodes.clear();
+  }
+
+  private addMissingSources(): void {
+    const position = this.getPosition();
+    const startTime = this.getContext().currentTime;
+    for (const fileId of this.activeIds) {
+      if (!this.nodes.has(fileId)) {
+        this.startTrack(fileId, startTime, position);
+      }
+    }
+  }
+
+  async syncTracks(fileIds: string[]): Promise<void> {
+    this.load(fileIds);
+    if (!this.playing) {
+      return;
+    }
+    const active = new Set(fileIds);
+    for (const [fileId, nodes] of [...this.nodes.entries()]) {
+      if (!active.has(fileId)) {
+        this.stopNode(nodes);
+        this.nodes.delete(fileId);
+      }
+    }
+    this.activeIds = [...fileIds];
+    this.addMissingSources();
+    const pending = fileIds
+      .map((fileId) => this.bufferPromises.get(fileId))
+      .filter((promise): promise is Promise<AudioBuffer | null> => promise !== undefined);
+    if (pending.length > 0) {
+      await Promise.all(pending);
+    }
+    if (this.playing) {
+      this.addMissingSources();
+    }
+  }
+
+  async play(fileIds: string[], startAt: number): Promise<boolean> {
+    const context = this.getContext();
+    this.load(fileIds);
+    const resumePromise = context.resume();
+    const pending = fileIds
+      .map((fileId) => this.bufferPromises.get(fileId))
+      .filter((promise): promise is Promise<AudioBuffer | null> => promise !== undefined);
+    await Promise.all([resumePromise, ...pending]);
+    this.activeIds = [...fileIds];
+    this.offset = startAt;
+    const started = this.startSources(fileIds, startAt);
+    if (started === 0) {
+      return false;
+    }
+    this.playing = true;
+    return true;
+  }
+
+  pause(): number {
+    if (!this.playing) {
+      return this.offset;
+    }
+    const position = this.getPosition();
+    this.stopSources();
+    this.offset = position;
+    this.playing = false;
+    return position;
+  }
+
+  seek(time: number): void {
+    const next = Math.max(0, time);
+    if (this.playing) {
+      this.offset = next;
+      const started = this.startSources(this.activeIds, next);
+      if (started === 0) {
+        this.stopSources();
+        this.playing = false;
+        this.offset = next;
+      }
+      return;
+    }
+    this.offset = next;
+  }
+
+  getPosition(): number {
+    if (!this.playing || this.context === null) {
+      return this.offset;
+    }
+    return this.offset + Math.max(0, this.context.currentTime - this.startedAt);
+  }
+
+  reset(): void {
+    this.stopSources();
+    this.playing = false;
+    this.offset = 0;
+    this.startedAt = 0;
+    this.activeIds = [];
+  }
+}

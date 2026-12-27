@@ -1,0 +1,182 @@
+export type ReviewArea = "input" | "postprocessed" | "inference";
+
+export interface ArtifactTerm {
+  role?: string;
+  model?: string;
+  stage?: string;
+  profile?: string;
+  set?: string;
+  variant?: string;
+  pairs?: string[];
+}
+
+export interface ArtifactInput {
+  kind?: string;
+  name?: string;
+  source?: string;
+  variant?: string;
+  channels?: string[];
+}
+
+export interface ArtifactRecipe {
+  op?: string;
+  stem?: string;
+  scope?: string;
+  base?: { source?: string };
+  terms?: ArtifactTerm[];
+  input?: ArtifactInput;
+  model?: string;
+  stage?: string;
+}
+
+export interface ReviewArtifact {
+  stage: string | null;
+  op: string | null;
+  source: string | null;
+  channels: string[];
+  channel_count: number | null;
+  model: string | null;
+  recipe: ArtifactRecipe | null;
+}
+
+export interface ReviewFile {
+  id: string;
+  name: string;
+  relative_path: string;
+  area: ReviewArea;
+  size_bytes: number;
+  channels: number | null;
+  artifact?: ReviewArtifact | null;
+}
+
+export interface ReviewCatalog {
+  project: string;
+  inputs: ReviewFile[];
+  outputs: ReviewFile[];
+}
+
+export interface ReviewComment {
+  id: string;
+  time_seconds: number;
+  text: string;
+}
+
+export interface ReviewMixState {
+  mute: boolean;
+  solo: boolean;
+  gain: number;
+  balance: number;
+}
+
+export interface ReviewWorkspaceRow extends ReviewMixState {
+  file_id: string;
+}
+
+export interface ReviewWorkspace {
+  id: string;
+  name: string;
+  rows: ReviewWorkspaceRow[];
+}
+
+export interface ReviewVariantState {
+  comments: ReviewComment[];
+  workspaces?: ReviewWorkspace[];
+}
+
+export interface ReviewTrackState {
+  variants: Record<string, ReviewVariantState>;
+}
+
+export interface ReviewState {
+  version: number;
+  tracks: Record<string, ReviewTrackState>;
+}
+
+export interface AlbumSummary {
+  slug: string;
+  artist: string;
+  album: string;
+  year: number;
+  track_count: number;
+}
+
+export interface TrackVersion {
+  label: string;
+  audio: string;
+}
+
+export interface ReviewTrack {
+  number: number;
+  title: string;
+  project: string;
+  versions: TrackVersion[];
+}
+
+export interface ReviewAlbum {
+  slug: string;
+  artist: string;
+  album: string;
+  year: number;
+  cover: string;
+  tracks: ReviewTrack[];
+}
+
+async function getJson<T>(path: string): Promise<T> {
+  const response = await fetch(path);
+  if (!response.ok) {
+    throw new Error(`Request failed (${response.status}): ${path}`);
+  }
+  return (await response.json()) as T;
+}
+
+export function fetchAlbums(): Promise<AlbumSummary[]> {
+  return getJson<AlbumSummary[]>("/api/albums");
+}
+
+export function fetchAlbum(slug: string): Promise<ReviewAlbum> {
+  return getJson<ReviewAlbum>(`/api/albums/${encodeURIComponent(slug)}`);
+}
+
+export function fetchCatalog(project: string): Promise<ReviewCatalog> {
+  return getJson<ReviewCatalog>(`/api/projects/${encodeURIComponent(project)}/catalog`);
+}
+
+export function fetchReview(albumSlug: string): Promise<ReviewState> {
+  return getJson<ReviewState>(`/api/albums/${encodeURIComponent(albumSlug)}/review`);
+}
+
+export async function saveReview(albumSlug: string, state: ReviewState): Promise<ReviewState> {
+  const response = await fetch(`/api/albums/${encodeURIComponent(albumSlug)}/review`, {
+    body: JSON.stringify(state),
+    headers: { "Content-Type": "application/json" },
+    method: "PUT",
+  });
+  if (!response.ok) {
+    throw new Error(`Request failed (${response.status.toString()}): review`);
+  }
+  return (await response.json()) as ReviewState;
+}
+
+export async function saveFinalVersion(
+  albumSlug: string,
+  trackNumber: number,
+  variant: string,
+  fileId: string | null,
+): Promise<ReviewAlbum> {
+  const response = await fetch(
+    `/api/albums/${encodeURIComponent(albumSlug)}/tracks/${trackNumber.toString()}/final`,
+    {
+      body: JSON.stringify({ file_id: fileId, variant }),
+      headers: { "Content-Type": "application/json" },
+      method: "PUT",
+    },
+  );
+  if (!response.ok) {
+    throw new Error(`Request failed (${response.status.toString()}): final version`);
+  }
+  return (await response.json()) as ReviewAlbum;
+}
+
+export function audioUrl(fileId: string): string {
+  return `/api/files/${encodeURIComponent(fileId)}/audio`;
+}

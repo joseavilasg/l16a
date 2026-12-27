@@ -1,0 +1,188 @@
+/*
+ * Swiss poster v3: the reference theme.
+ * A new theme overrides semantic variables under :root[data-theme="<id>"];
+ * components only consume these tokens.
+ */
+:root,
+:root[data-theme="swiss-poster-v3"] {
+  --color-bg: #fff;
+  --app-bg-image: none;
+  --color-text: #111;
+  --color-text-muted: #555;
+  --color-surface: #fff;
+  --color-surface-subtle: #f2f2f2;
+  --color-surface-glass: #fff;
+  --color-border: #111;
+  --color-border-subtle: #111;
+  --color-accent: #e30613;
+  --color-accent-contrast: #fff;
+  --color-focus: #e30613;
+  --color-playhead: #e30613;
+  --color-selection: #f2f2f2;
+  --color-success: #066a4b;
+  --color-danger: #e30613;
+  --color-warning: #b45309;
+  --color-info: #0b57d0;
+
+  --track-model-primary: #0b57d0;
+  --track-model-secondary: #c2410c;
+  --track-input: #066a4b;
+  --track-result: #7b21b8;
+
+  --font-sans: Helvetica, Arial, sans-serif;
+  --font-weight-regular: 400;
+  --font-weight-bold: 700;
+  --font-weight-heading: 900;
+
+  --icon-size-xs: 12px;
+  --icon-size-sm: 14px;
+  --icon-size-md: 16px;
+  --icon-size-lg: 20px;
+  --icon-stroke-width: 2;
+
+  --radius-card: 0px;
+  --radius-control: 0px;
+  --radius-tab: 0px;
+  --radius-pill: 0px;
+  --radius-transport: 0px;
+
+  --border-width: 1px;
+  --border-strong-width: 4px;
+  --shadow-card: none;
+  --shadow-transport: none;
+  --glass-blur: 0px;
+
+  --header-bg: #fff;
+  --header-border: 0;
+  --header-padding: 0;
+  --header-gap: 0;
+  --header-title-size: 48px;
+  --header-title-weight: 900;
+  --header-title-tracking: -0.03em;
+  --header-title-padding: 16px;
+  --header-brand-size: 22px;
+  --header-brand-padding: 6px 10px;
+  --header-controls-padding: 0 16px;
+  --header-controls-gap: 8px;
+
+  --brand-bg: #e30613;
+  --brand-color: #fff;
+  --brand-radius: 0px;
+  --brand-padding: 4px 10px;
+  --brand-font-size: 20px;
+
+  --button-bg: #fff;
+  --button-color: #111;
+  --button-border: 1px solid #111;
+  --button-radius: 0px;
+  --button-font-weight: 700;
+
+  --tab-font-size: 24px;
+  --tab-font-weight: 900;
+  --tab-padding: 10px 16px;
+  --tab-color: #111;
+  --tab-state-color: #555;
+  --tab-active-bg: #e30613;
+  --tab-active-color: #fff;
+  --tab-active-border: #e30613;
+  --tab-radius: 0px;
+  --tab-border: 1px solid #111;
+
+  --panel-padding: 12px;
+  --panel-gap: 0px;
+  --workspace-toolbar-padding: 8px 12px;
+  --library-width: 380px;
+  --notes-width: 250px;
+  --track-panel-width: 172px;
+
+  --library-summary-bg: #111;
+  --library-summary-color: #fff;
+  --library-summary-font-size: 15px;
+  --library-summary-padding: 6px 10px;
+  --library-item-bg: #fff;
+  --library-item-border: 1px solid #111;
+  --library-item-tag-size: 12px;
+  --library-panel-bg: #fff;
+  --library-panel-border: 1px solid #111;
+  --library-header-padding: 10px;
+  --library-header-border: 1px solid var(--color-border);
+  --library-title-size: 22px;
+  --library-title-margin: 0 0 8px;
+  --library-filter-padding: 7px;
+  --library-stage-margin-top: 6px;
+  --library-stage-padding: 5px;
+  --library-stage-active-bg: var(--color-accent);
+  --library-stage-active-color: var(--color-accent-contrast);
+  --library-group-bg: #f3f3f1;
+  --library-group-padding: 6px 10px;
+  --library-group-border: 1px solid var(--color-border);
+  --library-group-border-subtle: 1px solid #ddd;
+  --library-row-padding: 3px 10px 3px 24px;
+  --library-row-gap: 6px;
+  --library-row-border: 1px solid #eee;
+  --library-row-hover-bg: #fff6c2;
+  --library-row-sub-color: #666;
+  --library-row-sub-size: 11px;
+  --library-chip-min-width: 42px;
+  --library-chip-padding: 3px 7px;
+  --library-chip-border-width: 1px;
+  --library-chip-gap: 6px;
+  --library-chip-hover-color: #fff;
+  --library-info-border: 2px solid #111;
+  --library-info-padding: 8px 10px;
+  --library-info-min-height: 118px;
+  --library-info-font-size: 12px;
+  --library-info-title-size: 13px;
+  --library-info-code-size: 11px;
+  --library-info-code-color: #444;
+  --library-info-code-margin: 4px 0;
+  --library-copy-padding: 2px 6px;
+
+  --transport-bg: #111;
+  --transport-color: #fff;
+  --transport-padding: 8px 8px 8px 12px;
+  --transport-gap: 8px;
+  --transport-radius: 0px;
+  --transport-time-size: 32px;
+  --transport-time-weight: 900;
+  --transport-play-bg: #e30613;
+  --transport-play-color: #fff;
+  --transport-button-bg: #ffffff1a;
+  --transport-button-color: #fff;
+  --transport-button-border: 1px solid #ffffff40;
+
+  --slider-edge-width: 14px;
+  --slider-track-height: 2px;
+  --slider-thumb-width: 8px;
+  --slider-thumb-height: 14px;
+
+  --timeline-bg: #fff;
+  --timeline-sticky-bg: var(--timeline-bg);
+  --timeline-border: 1px solid #111;
+  --timeline-ruler-bg: #fff;
+  --timeline-ruler-border: 1px solid #111;
+  --timeline-row-bg: #fff;
+  --timeline-row-border: 1px solid #111;
+  --timeline-row-selected: #f2f2f2;
+  --timeline-playhead-width: 1px;
+  --row-toggle-solo-bg: #e5b253;
+  --row-toggle-solo-color: #111;
+  --row-toggle-mute-bg: #e30613;
+  --row-toggle-mute-color: #fff;
+  --timeline-clip-height: 24px;
+  --timeline-clip-color: #fff;
+  --timeline-wave-bg: #fff;
+  --timeline-wave-line: 1px solid #111;
+
+  --notes-border: 1px solid #111;
+  --notes-title-size: 24px;
+  --notes-title-weight: 900;
+  --final-card-bg: #e30613;
+  --final-card-color: #fff;
+  --final-card-padding: 8px;
+
+  --subtract-border: 1px dashed #111;
+  --subtract-plus-color: #111;
+  --subtract-minus-color: #e30613;
+  color-scheme: light;
+}
