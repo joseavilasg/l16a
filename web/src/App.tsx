@@ -58,6 +58,36 @@ interface WorkspaceTab {
   rows: WorkspaceRow[];
 }
 
+interface PanelVisibility {
+  library: boolean;
+  notes: boolean;
+  subtract: boolean;
+}
+
+const PANELS_STORAGE_KEY = "l16a.review.panels";
+const DEFAULT_PANELS: PanelVisibility = { library: true, notes: true, subtract: true };
+
+function readStoredPanels(): PanelVisibility {
+  try {
+    const raw = window.localStorage.getItem(PANELS_STORAGE_KEY);
+    if (!raw) {
+      return DEFAULT_PANELS;
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) {
+      return DEFAULT_PANELS;
+    }
+    const data = parsed as Record<string, unknown>;
+    return {
+      library: typeof data.library === "boolean" ? data.library : DEFAULT_PANELS.library,
+      notes: typeof data.notes === "boolean" ? data.notes : DEFAULT_PANELS.notes,
+      subtract: typeof data.subtract === "boolean" ? data.subtract : DEFAULT_PANELS.subtract,
+    };
+  } catch {
+    return DEFAULT_PANELS;
+  }
+}
+
 function baseName(path: string): string {
   return path.split(/[/]/).pop() ?? path;
 }
@@ -256,9 +286,10 @@ function ReviewShell() {
   const [filter, setFilter] = useState("");
   const [workspacesByVariant, setWorkspacesByVariant] =
     useState<Record<ReviewVariant, WorkspaceTab[]>>(createEmptyWorkspaces);
-  const [showLibrary, setShowLibrary] = useState(true);
-  const [showSubtract, setShowSubtract] = useState(true);
-  const [showNotes, setShowNotes] = useState(true);
+  const [panels, setPanels] = useState<PanelVisibility>(readStoredPanels);
+  const showLibrary = panels.library;
+  const showSubtract = panels.subtract;
+  const showNotes = panels.notes;
   const [reviewState, setReviewState] = useState<ReviewState | null>(null);
   const [reviewSaveStatus, setReviewSaveStatus] = useState<ReviewSaveStatus>("idle");
   const [selectedTime, setSelectedTime] = useState(0);
@@ -310,6 +341,18 @@ function ReviewShell() {
   );
 
   useEffect(() => {
+    try {
+      window.localStorage.setItem(PANELS_STORAGE_KEY, JSON.stringify(panels));
+    } catch {
+      // Storage can be unavailable in private or restricted contexts.
+    }
+  }, [panels]);
+
+  const togglePanel = useCallback((panel: keyof PanelVisibility) => {
+    setPanels((current) => ({ ...current, [panel]: !current[panel] }));
+  }, []);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.repeat || event.shiftKey) {
         return;
@@ -332,18 +375,18 @@ function ReviewShell() {
       event.preventDefault();
       event.stopPropagation();
       if (action === "library") {
-        setShowLibrary((value) => !value);
+        togglePanel("library");
       } else if (action === "notes") {
-        setShowNotes((value) => !value);
+        togglePanel("notes");
       } else {
-        setShowSubtract((value) => !value);
+        togglePanel("subtract");
       }
     };
     window.addEventListener("keydown", onKeyDown, { capture: true });
     return () => {
       window.removeEventListener("keydown", onKeyDown, { capture: true });
     };
-  }, []);
+  }, [togglePanel]);
 
   useEffect(() => {
     let cancelled = false;
@@ -947,7 +990,7 @@ function ReviewShell() {
             aria-label="Toggle library"
             aria-pressed={showLibrary}
             className={`${styles.panelToggle} ${showLibrary ? styles.panelToggleActive : ""}`}
-            onClick={() => setShowLibrary((value) => !value)}
+            onClick={() => togglePanel("library")}
             title="Toggle library"
             type="button"
           >
@@ -957,7 +1000,7 @@ function ReviewShell() {
             aria-label="Toggle subtract"
             aria-pressed={showSubtract}
             className={`${styles.panelToggle} ${showSubtract ? styles.panelToggleActive : ""}`}
-            onClick={() => setShowSubtract((value) => !value)}
+            onClick={() => togglePanel("subtract")}
             title="Toggle subtract"
             type="button"
           >
@@ -967,7 +1010,7 @@ function ReviewShell() {
             aria-label="Toggle notes"
             aria-pressed={showNotes}
             className={`${styles.panelToggle} ${showNotes ? styles.panelToggleActive : ""}`}
-            onClick={() => setShowNotes((value) => !value)}
+            onClick={() => togglePanel("notes")}
             title="Toggle notes"
             type="button"
           >

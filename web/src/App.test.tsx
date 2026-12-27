@@ -285,6 +285,61 @@ describe("App", () => {
     expect(screen.getByText("Create result")).toBeVisible();
   });
 
+  it("restores panel visibility from localStorage and persists toggles", async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem(
+      "l16a.review.panels",
+      JSON.stringify({ library: false, notes: true, subtract: false }),
+    );
+    const { unmount } = render(<App />);
+    await screen.findAllByText("studio_instrumental_mix_SW.wav");
+
+    expect(screen.getByLabelText("Filter files")).not.toBeVisible();
+    expect(screen.getByText("Create result")).not.toBeVisible();
+    expect(screen.getByText("Instrumental notes")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Toggle notes" }));
+    expect(JSON.parse(window.localStorage.getItem("l16a.review.panels") ?? "{}")).toEqual({
+      library: false,
+      notes: false,
+      subtract: false,
+    });
+
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          bubbles: true,
+          cancelable: true,
+          code: "KeyB",
+          ctrlKey: true,
+          key: "b",
+        }),
+      );
+    });
+    expect(JSON.parse(window.localStorage.getItem("l16a.review.panels") ?? "{}")).toEqual({
+      library: true,
+      notes: false,
+      subtract: false,
+    });
+
+    unmount();
+    render(<App />);
+    await screen.findAllByText("studio_instrumental_mix_SW.wav");
+    expect(screen.getByLabelText("Filter files")).toBeVisible();
+    expect(screen.getByText("Instrumental notes")).not.toBeVisible();
+    expect(screen.getByText("Create result")).not.toBeVisible();
+  });
+
+  it("falls back to default panels when stored visibility is invalid", async () => {
+    window.localStorage.setItem("l16a.review.panels", "not-json");
+    render(<App />);
+    await screen.findAllByText("studio_instrumental_mix_SW.wav");
+
+    expect(screen.getByLabelText("Filter files")).toBeVisible();
+    expect(screen.getByText("Instrumental notes")).toBeVisible();
+    expect(screen.getByText("Create result")).toBeVisible();
+  });
+
   it("keeps the library state when the panel is closed and reopened", async () => {
     const user = userEvent.setup();
     render(<App />);
