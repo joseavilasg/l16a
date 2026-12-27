@@ -533,6 +533,9 @@ export function WorkspacePanel({
   const loopDragStartRef = useRef<number | null>(null);
   const previousWorkspaceRef = useRef(activeWorkspaceId);
   const previousTimeRef = useRef(0);
+  const viewRef = useRef({ duration: 0, minSpan: 0, visibleSpan: 180, visibleStart: 0 });
+  const pendingViewRef = useRef<{ span: number; start: number } | null>(null);
+  const wheelFrameRef = useRef<number | null>(null);
   const transportActionsRef = useRef({
     pauseResume: () => {},
     playStop: () => {},
@@ -664,6 +667,7 @@ export function WorkspacePanel({
       return waveform ? Math.max(max, waveform.duration) : max;
     }, 0) || 180;
   const duration = Math.max(minSpan, totalDuration);
+  viewRef.current = { duration, minSpan, visibleSpan, visibleStart };
 
   useEffect(() => {
     setVisibleStart(0);
@@ -943,36 +947,68 @@ export function WorkspacePanel({
     if (!element) {
       return;
     }
+    const flushView = () => {
+      wheelFrameRef.current = null;
+      const pending = pendingViewRef.current;
+      pendingViewRef.current = null;
+      if (!pending) {
+        return;
+      }
+      setVisibleStart(pending.start);
+      setVisibleSpan(pending.span);
+    };
+    const scheduleView = (start: number, span: number) => {
+      pendingViewRef.current = { span, start };
+      if (wheelFrameRef.current !== null) {
+        return;
+      }
+      if (typeof window.requestAnimationFrame === "function") {
+        wheelFrameRef.current = window.requestAnimationFrame(flushView);
+      } else {
+        flushView();
+      }
+    };
     const onWheel = (event: WheelEvent) => {
       if (!event.altKey && !event.shiftKey) {
         return;
       }
       event.preventDefault();
       const delta = event.deltaY === 0 ? event.deltaX : event.deltaY;
+      const pending = pendingViewRef.current;
+      const baseStart = pending?.start ?? viewRef.current.visibleStart;
+      const baseSpan = pending?.span ?? viewRef.current.visibleSpan;
+      const { duration: totalDuration, minSpan: minVisibleSpan } = viewRef.current;
       if (event.altKey) {
         const rect = rulerRef.current?.getBoundingClientRect() ?? element.getBoundingClientRect();
         const fraction = clamp((event.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
         const factor = delta < 0 ? 0.8 : 1.25;
-        const nextSpan = clamp(visibleSpan * factor, minSpan, duration);
-        const anchor = clamp(
-          visibleStart + fraction * visibleSpan,
-          visibleStart,
-          visibleStart + visibleSpan,
+        const nextSpan = clamp(baseSpan * factor, minVisibleSpan, totalDuration);
+        const anchor = clamp(baseStart + fraction * baseSpan, baseStart, baseStart + baseSpan);
+        const ratio = (anchor - baseStart) / baseSpan;
+        const nextStart = clamp(
+          anchor - ratio * nextSpan,
+          0,
+          Math.max(0, totalDuration - nextSpan),
         );
-        const ratio = (anchor - visibleStart) / visibleSpan;
-        const nextStart = clamp(anchor - ratio * nextSpan, 0, Math.max(0, duration - nextSpan));
-        setVisibleSpan(nextSpan);
-        setVisibleStart(nextStart);
+        scheduleView(nextStart, nextSpan);
         return;
       }
-      const step = Math.sign(delta) * visibleSpan * 0.1;
-      setVisibleStart((start) => clamp(start + step, 0, Math.max(0, duration - visibleSpan)));
+      const step = Math.sign(delta) * baseSpan * 0.1;
+      const nextStart = clamp(baseStart + step, 0, Math.max(0, totalDuration - baseSpan));
+      scheduleView(nextStart, baseSpan);
     };
     element.addEventListener("wheel", onWheel, { passive: false });
     return () => {
       element.removeEventListener("wheel", onWheel);
+      if (wheelFrameRef.current !== null) {
+        if (typeof window.cancelAnimationFrame === "function") {
+          window.cancelAnimationFrame(wheelFrameRef.current);
+        }
+        wheelFrameRef.current = null;
+      }
+      pendingViewRef.current = null;
     };
-  }, [duration, minSpan, visibleSpan, visibleStart]);
+  }, []);
 
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();

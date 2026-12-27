@@ -725,6 +725,44 @@ describe("WorkspacePanel", () => {
     fireEvent.doubleClick(ruler);
   });
 
+  it("coalesces multiple wheel zoom events into one animation frame", async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal(
+      "requestAnimationFrame",
+      vi.fn((callback: FrameRequestCallback) => {
+        frames.push(callback);
+        return frames.length;
+      }),
+    );
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    renderPanel({ files: [swFile] });
+    await screen.findByTestId("waveform");
+    const ruler = screen.getByLabelText("Loop selection ruler");
+    Object.defineProperty(ruler, "getBoundingClientRect", {
+      value: () => ({
+        bottom: 28,
+        height: 28,
+        left: 0,
+        right: 200,
+        toJSON: () => ({}),
+        top: 0,
+        width: 200,
+        x: 0,
+        y: 0,
+      }),
+    });
+    await waitFor(() => expect(screen.getByTestId("ruler-end-label")).toHaveTextContent("00:02.0"));
+
+    const timeline = screen.getByLabelText("Timeline");
+    fireEvent.wheel(timeline, { altKey: true, clientX: 0, deltaY: -100 });
+    fireEvent.wheel(timeline, { altKey: true, clientX: 200, deltaY: -100 });
+    expect(frames).toHaveLength(1);
+    act(() => {
+      frames.shift()?.(0);
+    });
+    expect(screen.getByTestId("ruler-end-label")).toHaveTextContent("00:01.6");
+  });
+
   it("renders canvas waveforms for every workspace track", async () => {
     renderPanel();
     await waitFor(() => expect(screen.getAllByTestId("waveform")).toHaveLength(2));

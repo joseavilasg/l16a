@@ -35,6 +35,7 @@ export const WaveformCanvas = memo(function WaveformCanvas({
   const [width, setWidth] = useState(0);
   const [measuredHeight, setMeasuredHeight] = useState(0);
   const [themeVersion, setThemeVersion] = useState(0);
+  const [inViewport, setInViewport] = useState(true);
   const stereo = waveform.channels.length > 1;
   const baseHeight = stereo ? 104 : 52;
   const height = measuredHeight > 0 ? measuredHeight : baseHeight;
@@ -61,6 +62,23 @@ export const WaveformCanvas = memo(function WaveformCanvas({
   }, []);
 
   useEffect(() => {
+    const element = containerRef.current;
+    if (!element || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      const entry = entries[0];
+      if (entry) {
+        setInViewport(entry.isIntersecting);
+      }
+    });
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+
+  useEffect(() => {
     const observer =
       typeof MutationObserver === "undefined"
         ? null
@@ -78,12 +96,18 @@ export const WaveformCanvas = memo(function WaveformCanvas({
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || width <= 0) {
+    if (!canvas || width <= 0 || !inViewport) {
       return;
     }
     const dpr = window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
-    canvas.width = Math.max(1, Math.round(width * dpr));
-    canvas.height = Math.max(1, Math.round(height * dpr));
+    const backingWidth = Math.max(1, Math.round(width * dpr));
+    const backingHeight = Math.max(1, Math.round(height * dpr));
+    if (canvas.width !== backingWidth) {
+      canvas.width = backingWidth;
+    }
+    if (canvas.height !== backingHeight) {
+      canvas.height = backingHeight;
+    }
     const context = canvas.getContext("2d");
     if (!context) {
       return;
@@ -97,7 +121,17 @@ export const WaveformCanvas = memo(function WaveformCanvas({
       visibleStart,
       width,
     });
-  }, [baseHeight, displayScale, drawColor, height, visibleSpan, visibleStart, waveform, width]);
+  }, [
+    baseHeight,
+    displayScale,
+    drawColor,
+    height,
+    inViewport,
+    visibleSpan,
+    visibleStart,
+    waveform,
+    width,
+  ]);
 
   return (
     <div
