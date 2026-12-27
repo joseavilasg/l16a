@@ -184,6 +184,11 @@ describe("App", () => {
   beforeEach(() => {
     serverReviewState = { tracks: {}, version: 1 };
     serverAlbum = initialAlbum();
+    window.history.replaceState(
+      null,
+      "",
+      "/albums/demo/tracks/1/instrumental/studio-instrumentals",
+    );
     window.localStorage.clear();
     document.documentElement.dataset.theme = "";
     vi.stubGlobal("fetch", vi.fn(mockFetch));
@@ -619,5 +624,97 @@ describe("App", () => {
 
     expect(screen.getByRole("button", { name: /Instrumental/ })).toBeInTheDocument();
     expect(within(screen.getByLabelText("Album")).getByText("Artist — Demo")).toBeInTheDocument();
+  });
+
+  it("redirects the root route to the first album, track and workspace name", async () => {
+    window.history.replaceState(null, "", "/");
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Demo" })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(window.location.pathname).toBe(
+        "/albums/demo/tracks/1/instrumental/studio-instrumentals",
+      ),
+    );
+  });
+
+  it("opens a deep link to a workspace by its name", async () => {
+    serverReviewState = {
+      tracks: {
+        "01. Artist - Demo": {
+          variants: {
+            Instrumental: {
+              comments: [],
+              workspaces: [
+                { id: "ws-a", name: "My Picks", rows: [] },
+                { id: "ws-b", name: "Other", rows: [] },
+              ],
+            },
+          },
+        },
+      },
+      version: 1,
+    };
+    window.history.replaceState(null, "", "/albums/demo/tracks/1/instrumental/other");
+    render(<App />);
+
+    expect(await screen.findByRole("button", { name: "Other" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(window.location.pathname).toBe("/albums/demo/tracks/1/instrumental/other");
+  });
+
+  it("updates the URL for variant, workspace, rename and history navigation", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findAllByText("studio_instrumental_mix_SW.wav");
+
+    await user.click(screen.getByRole("button", { name: /Vocals Only/ }));
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/albums/demo/tracks/1/vocals-only/studio-vocals"),
+    );
+
+    await user.click(screen.getByRole("button", { name: "New workspace" }));
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/albums/demo/tracks/1/vocals-only/workspace-2"),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Rename Workspace 2" }));
+    const renameInput = screen.getByRole("textbox", { name: "Rename Workspace 2" });
+    await user.clear(renameInput);
+    await user.type(renameInput, "Lead vocals");
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/albums/demo/tracks/1/vocals-only/lead-vocals"),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Studio vocals" }));
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/albums/demo/tracks/1/vocals-only/studio-vocals"),
+    );
+
+    act(() => {
+      window.history.back();
+    });
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/albums/demo/tracks/1/vocals-only/lead-vocals"),
+    );
+    expect(await screen.findByRole("button", { name: "Lead vocals" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("normalizes invalid track, variant and workspace URLs", async () => {
+    window.history.replaceState(null, "", "/albums/demo/tracks/9/not-a-variant/not-a-workspace");
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Demo" })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(window.location.pathname).toBe(
+        "/albums/demo/tracks/1/instrumental/studio-instrumentals",
+      ),
+    );
   });
 });

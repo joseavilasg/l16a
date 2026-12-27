@@ -237,8 +237,29 @@ def create_review_app(
     app = FastAPI(title="l16a review", version="0.1.0")
     _register_routes(app, settings, services)
     if static_dir is not None and static_dir.is_dir():
-        app.mount("/", StaticFiles(directory=static_dir, html=True), name="web")
+        _register_frontend_routes(app, static_dir)
     return app
+
+
+def _register_frontend_routes(app: FastAPI, static_dir: Path) -> None:
+    """Serve the built frontend and its SPA deep-link fallback."""
+    index = static_dir / "index.html"
+    assets = static_dir / "assets"
+    if assets.is_dir():
+        app.mount("/assets", StaticFiles(directory=assets), name="assets")
+
+    @app.get("/", include_in_schema=False)
+    def serve_index() -> FileResponse:
+        return FileResponse(index)
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def serve_spa(path: str) -> FileResponse:
+        if path == "api" or path.startswith("api/") or path.startswith("assets/"):
+            raise HTTPException(status_code=404, detail="not found")
+        candidate = (static_dir / path).resolve()
+        if candidate.is_relative_to(static_dir.resolve()) and candidate.is_file():
+            return FileResponse(candidate)
+        return FileResponse(index)
 
 
 def _register_routes(app: FastAPI, settings: Settings, services: ReviewServices) -> None:

@@ -143,6 +143,37 @@ def test_catalog_rejects_invalid_project_names(tmp_path: Path) -> None:
         catalog.catalog("../escape")
 
 
+def test_review_api_serves_the_spa_for_deep_links(tmp_path: Path) -> None:
+    """Built frontend deep links return index.html while unknown API paths stay 404."""
+    settings = _project_tree(tmp_path)
+    static_dir = tmp_path / "dist"
+    assets = static_dir / "assets"
+    assets.mkdir(parents=True)
+    (static_dir / "index.html").write_text('<div id="root"></div>', encoding="utf-8")
+    (assets / "app.js").write_text("console.log('ok')", encoding="utf-8")
+    catalog = AudiostReviewCatalog(
+        settings.paths.audiost_input or Path(), settings.paths.audiost_output or Path()
+    )
+    loader = YamlManifestLoader()
+    app = create_review_app(
+        settings,
+        ReviewServices(
+            catalog=catalog,
+            manifest_loader=loader,
+            review_store=JsonReviewStore(settings.paths.albums_in),
+            set_final_version=SetFinalVersion(catalog, loader, YamlManifestWriter()),
+        ),
+        static_dir=static_dir,
+    )
+    with TestClient(app, raise_server_exceptions=True) as client:
+        deep_link = client.get(f"/albums/{ALBUM_SLUG}/tracks/1/instrumental/workspace-1")
+        assert deep_link.status_code == 200
+        assert "root" in deep_link.text
+        assert client.get("/assets/app.js").status_code == 200
+        assert client.get("/api/missing").status_code == 404
+        assert client.get("/assets/missing.js").status_code == 404
+
+
 def test_review_api_lists_album_catalog_and_audio(tmp_path: Path) -> None:
     """The API exposes the album, its real catalog and range-served audio."""
     settings = _project_tree(tmp_path)
