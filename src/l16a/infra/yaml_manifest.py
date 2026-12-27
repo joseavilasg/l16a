@@ -1,5 +1,7 @@
 """Load and save an album manifest in YAML."""
 
+import os
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
@@ -130,7 +132,19 @@ class YamlManifestWriter:
         data = _album_to_dict(album, path.parent)
         safe_dump: Callable[..., str] = yaml.safe_dump  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
         text = safe_dump(data, sort_keys=False, allow_unicode=True, default_flow_style=False)
-        path.write_text(text, encoding="utf-8", newline="\n")
+        descriptor, temporary = tempfile.mkstemp(
+            dir=path.parent,
+            prefix=".album-",
+            suffix=".tmp",
+        )
+        temporary_path = Path(temporary)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(text)
+            temporary_path.replace(path)
+        except OSError:
+            temporary_path.unlink(missing_ok=True)
+            raise
 
 
 def _album_to_dict(album: Album, base: Path) -> dict[str, object]:
@@ -174,6 +188,8 @@ def _source_to_dict(source: TrackSource) -> dict[str, str]:
 
 
 def _portable_path(base: Path, value: Path) -> str:
+    if not value.is_absolute():
+        return value.as_posix()
     try:
         return value.relative_to(base).as_posix()
     except ValueError:

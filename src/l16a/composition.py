@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+from fastapi import FastAPI
+
 from l16a.application.ports.manifest_loader import ManifestLoader
 from l16a.application.ports.media_probe import MediaProbe
 from l16a.application.ports.track_matcher import TrackMatcher
@@ -14,7 +16,9 @@ from l16a.application.use_cases.push_album import PushAlbum
 from l16a.application.use_cases.render_thumbnail import RenderThumbnail
 from l16a.application.use_cases.render_video import RenderVideo
 from l16a.application.use_cases.separate_album import SeparateAlbum
+from l16a.application.use_cases.set_final_version import SetFinalVersion
 from l16a.infra.audiost import LocalAudiostPreparer
+from l16a.infra.audiost_review import AudiostReviewCatalog
 from l16a.infra.colab import ColabSeparator
 from l16a.infra.ffmpeg.loudness import FfmpegLoudnessAnalyzer
 from l16a.infra.ffmpeg.probe import FfprobeMediaProbe
@@ -22,9 +26,11 @@ from l16a.infra.ffmpeg.video import FfmpegVideoRenderer
 from l16a.infra.gomusic import GomusicConfig, GomusicDownloader, GomusicMatcher
 from l16a.infra.process import SubprocessRunner
 from l16a.infra.rclone import RcloneStorage
+from l16a.infra.review_store import JsonReviewStore
 from l16a.infra.settings import Settings
 from l16a.infra.thumbnails.pillow_renderer import PillowThumbnailRenderer
 from l16a.infra.yaml_manifest import YamlManifestLoader, YamlManifestWriter
+from l16a.presentation.review_api import ReviewServices, create_review_app
 
 AUDIOST_INPUT_SETTING = "paths.audiost_input"
 
@@ -129,4 +135,34 @@ def build_album_use_case() -> BuildAlbum:
         build_thumbnail_use_case(),
         build_render_use_case(),
         build_media_probe(),
+    )
+
+
+def build_review_catalog(settings: Settings) -> AudiostReviewCatalog:
+    """Build the audiost file catalog configured from the local paths."""
+    input_dir = _required_path(settings.paths.audiost_input, AUDIOST_INPUT_SETTING)
+    output_dir = _required_path(settings.paths.audiost_output, "paths.audiost_output")
+    return AudiostReviewCatalog(input_dir, output_dir)
+
+
+def build_review_store(settings: Settings) -> JsonReviewStore:
+    """Build the JSON review store rooted at the album input folder."""
+    return JsonReviewStore(settings.paths.albums_in)
+
+
+def build_review_app(settings: Settings) -> FastAPI:
+    """Build the review API with its audiost catalog and static web build."""
+    static_dir = Path(__file__).resolve().parents[2] / "web" / "dist"
+    catalog = build_review_catalog(settings)
+    return create_review_app(
+        settings,
+        ReviewServices(
+            catalog=catalog,
+            manifest_loader=build_manifest_loader(),
+            review_store=build_review_store(settings),
+            set_final_version=SetFinalVersion(
+                catalog, build_manifest_loader(), YamlManifestWriter()
+            ),
+        ),
+        static_dir,
     )

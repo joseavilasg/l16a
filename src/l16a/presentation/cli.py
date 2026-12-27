@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Final
 
 import typer
+import uvicorn
 
 from l16a import __version__
 from l16a.application.use_cases.acquire_album import AcquireResult
@@ -18,6 +19,7 @@ from l16a.composition import (
     build_pull_use_case,
     build_push_use_case,
     build_render_use_case,
+    build_review_app,
     build_separate_use_case,
     build_settings,
     build_thumbnail_use_case,
@@ -495,6 +497,22 @@ def run(
     except (RuntimeError, ValueError, FileNotFoundError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(code=1) from error
+
+
+@app.command()
+def review(
+    host: str = typer.Option("127.0.0.1", "--host", help="Host to bind the local review server."),
+    port: int = typer.Option(8000, "--port", help="Port to bind the local review server."),
+) -> None:
+    """Serve the local review workspace API and built frontend."""
+    settings = build_settings()
+    try:
+        review_app = build_review_app(settings)
+    except (FileNotFoundError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    typer.echo(f"Review workspace: http://{host}:{port}")
+    uvicorn.run(review_app, host=host, port=port)
 
 
 def _configure_output_streams() -> None:
