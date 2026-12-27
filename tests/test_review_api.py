@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Protocol, cast
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from l16a.application.use_cases.set_final_version import SetFinalVersion
@@ -478,6 +479,33 @@ def test_review_api_rejects_invalid_workspaces(tmp_path: Path) -> None:
             assert client.put(f"/api/albums/{ALBUM_SLUG}/review", json=payload).status_code == 422
 
 
+def test_review_api_keeps_relative_paths_with_relative_album_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Saving a final version with a relative manifest does not duplicate folders."""
+    monkeypatch.chdir(tmp_path)
+    settings = _project_tree(Path())
+    with _client(settings) as client:
+        catalog_response = client.get(f"/api/projects/{PROJECT}/catalog")
+        catalog = CatalogSchema.model_validate(_json(catalog_response))
+        selected = next(
+            item for item in catalog.outputs if item.name == "studio_instrumental_mix.wav"
+        )
+        chosen = client.put(
+            f"/api/albums/{ALBUM_SLUG}/tracks/1/final",
+            json={"variant": "Instrumental", "file_id": selected.id},
+        )
+        assert chosen.status_code == 200
+
+    manifest = tmp_path / "in" / ALBUM_SLUG / "album.yaml"
+    written = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+    assert written["cover"] == "cover.png"
+    audio = written["tracks"][0]["versions"][0]["audio"]
+    assert not Path(audio).is_absolute()
+    assert not audio.startswith("in/")
+    assert (manifest.parent / audio).is_file()
+
+
 def test_review_api_sets_and_clears_final_version(tmp_path: Path) -> None:
     """The final selection is written to album.yaml and can be cleared."""
     settings = _project_tree(tmp_path)
@@ -498,9 +526,12 @@ def test_review_api_sets_and_clears_final_version(tmp_path: Path) -> None:
         manifest_text = manifest.read_text(encoding="utf-8")
         assert "INSTRUMENTAL" in manifest_text
         assert "studio_instrumental_mix.wav" in manifest_text
-        audio = album.tracks[0].versions[0].audio
+        written = yaml.safe_load(manifest_text)
+        assert written["cover"] == "cover.png"
+        audio = written["tracks"][0]["versions"][0]["audio"]
         assert not Path(audio).is_absolute()
         assert (manifest.parent / audio).is_file()
+        assert (manifest.parent / album.tracks[0].versions[0].audio).is_file()
 
         loaded = client.get(f"/api/albums/{ALBUM_SLUG}")
         assert loaded.status_code == 200

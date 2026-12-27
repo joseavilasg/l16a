@@ -286,6 +286,30 @@ def test_save_then_load_preserves_existing_versions_and_order(tmp_path: Path) ->
     assert reloaded.tracks[0].versions[1].audio == tmp_path / "vocals.wav"
 
 
+def test_save_keeps_portable_paths_when_the_manifest_path_is_relative(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A relative manifest path does not duplicate its folder prefix on save."""
+    album_dir = tmp_path / "in" / "album"
+    album_dir.mkdir(parents=True)
+    (album_dir / "cover.jpg").write_bytes(b"")
+    (album_dir / "mix.wav").write_bytes(b"")
+    (album_dir / "vocals.wav").write_bytes(b"")
+    manifest = album_dir / "album.yaml"
+    manifest.write_text(VALID, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    relative_manifest = Path("in") / "album" / "album.yaml"
+
+    album = YamlManifestLoader().load(relative_manifest)
+    assert album.cover.is_file()
+    YamlManifestWriter().save(relative_manifest, album)
+
+    data = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+    assert data["cover"] == "cover.jpg"
+    assert data["tracks"][0]["versions"][0]["audio"] == "mix.wav"
+    assert data["tracks"][0]["versions"][1]["audio"] == "vocals.wav"
+
+
 def test_save_uses_absolute_paths_for_files_outside_the_manifest_folder(tmp_path: Path) -> None:
     """Files outside the manifest folder keep an absolute path."""
     outside = tmp_path / "outside.jpg"

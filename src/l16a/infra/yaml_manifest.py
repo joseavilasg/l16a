@@ -188,9 +188,7 @@ def _source_to_dict(source: TrackSource) -> dict[str, str]:
 
 
 def _portable_path(base: Path, value: Path) -> str:
-    if not value.is_absolute():
-        return value.as_posix()
     try:
         return value.relative_to(base).as_posix()
     except ValueError:
-        return str(value)
+        return str(value) if value.is_absolute() else value.as_posix()
