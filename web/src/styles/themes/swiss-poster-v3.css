@@ -165,6 +165,7 @@
   --timeline-row-border: 1px solid #111;
   --timeline-row-selected: #f2f2f2;
   --timeline-playhead-width: 1px;
+  --timeline-ruler-height: 52px;
   --timeline-comment-marker-bg: var(--color-text);
   --timeline-comment-marker-color: var(--color-surface);
   --timeline-comment-marker-ring: color-mix(in srgb, var(--color-text) 35%, transparent);

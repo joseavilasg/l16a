@@ -89,6 +89,7 @@ def _serialize_state(state: ReviewState) -> dict[str, object]:
                         "id": comment.id,
                         "text": comment.text,
                         "time_seconds": comment.time_seconds,
+                        "track": comment.track,
                     }
                     for comment in variant_state.comments
                 ],
@@ -211,16 +212,27 @@ def _parse_comment(raw: object) -> ReviewComment:
     comment_id = data.get("id")
     text = data.get("text")
     time_seconds = data.get("time_seconds")
+    track = data.get("track")
     if not isinstance(comment_id, str) or not comment_id:
         msg = "review comment id must be a non-empty string"
         raise ValueError(msg)
     if not isinstance(text, str) or not text:
         msg = "review comment text must be a non-empty string"
         raise ValueError(msg)
-    if isinstance(time_seconds, bool) or not isinstance(time_seconds, (int, float)):
-        msg = "review comment time_seconds must be a number"
+    if time_seconds is not None and (
+        isinstance(time_seconds, bool) or not isinstance(time_seconds, (int, float))
+    ):
+        msg = "review comment time_seconds must be a number or null"
         raise TypeError(msg)
-    if time_seconds < 0:
+    if time_seconds is not None and time_seconds < 0:
         msg = "review comment time_seconds cannot be negative"
         raise ValueError(msg)
-    return ReviewComment(id=comment_id, text=text, time_seconds=float(time_seconds))
+    if track is not None and (not isinstance(track, str) or not track.strip()):
+        msg = "review comment track must be a non-empty string or null"
+        raise ValueError(msg)
+    return ReviewComment(
+        id=comment_id,
+        text=text,
+        time_seconds=None if time_seconds is None else float(time_seconds),
+        track=track if isinstance(track, str) else None,
+    )

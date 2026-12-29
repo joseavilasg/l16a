@@ -81,8 +81,9 @@ export interface ReviewCatalog {
 
 export interface ReviewComment {
   id: string;
-  time_seconds: number;
+  time_seconds: number | null;
   text: string;
+  track: string | null;
 }
 
 export interface ReviewMixState {

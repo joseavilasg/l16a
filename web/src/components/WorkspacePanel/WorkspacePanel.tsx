@@ -72,8 +72,9 @@ interface WorkspacePanelProps {
   onSelectionTimeChange?: (timeSeconds: number) => void;
   onSelectionChange?: (fileIds: string[]) => void;
   comments?: ReviewComment[];
-  onSelectComment?: (timeSeconds: number) => void;
-  onMoveComment?: (commentId: string, timeSeconds: number) => void;
+  selectedCommentIds?: string[];
+  onSelectComment?: (comments: ReviewComment[]) => void;
+  onMoveComments?: (moves: { commentId: string; timeSeconds: number }[]) => void;
   onEditVirtual?: (fileId: string) => void;
   onRenameVirtual?: (fileId: string, name: string) => void;
   audioUrls?: Record<string, string>;
@@ -98,12 +99,26 @@ interface CommentGuide {
   percent: number;
 }
 
+interface TimestampedComment extends ReviewComment {
+  time_seconds: number;
+}
+
+interface CommentCluster {
+  id: string;
+  comments: TimestampedComment[];
+  percent: number;
+  time: number;
+  x: number;
+}
+
 interface CommentDrag {
   id: string;
+  ids: string[];
   moved: boolean;
-  originalTime: number;
+  originals: Record<string, number>;
   startX: number;
-  time: number;
+  delta: number;
+  width: number;
 }
 
 const EMPTY_MIX: TrackMixMap = {};
@@ -646,7 +661,8 @@ export function WorkspacePanel({
   onRenameVirtual,
   audioUrls,
   comments = [],
-  onMoveComment,
+  selectedCommentIds = [],
+  onMoveComments,
   onSelectComment,
   seekRequest = null,
   selectFileRequest = null,
@@ -697,7 +713,7 @@ export function WorkspacePanel({
   const commentDragRef = useRef<CommentDrag | null>(null);
   const commentDragCleanupRef = useRef<(() => void) | null>(null);
   const suppressCommentClickRef = useRef<string | null>(null);
-  const [draggingComment, setDraggingComment] = useState<{ id: string; time: number } | null>(null);
+  const [draggingComments, setDraggingComments] = useState<Record<string, number> | null>(null);
   const previousWorkspaceRef = useRef(activeWorkspaceId);
   const previousTimeRef = useRef(0);
   const viewRef = useRef({ duration: 0, minSpan: 0, visibleSpan: 180, visibleStart: 0 });
@@ -1316,15 +1332,46 @@ export function WorkspacePanel({
     return ((timeSeconds - visibleStart) / visibleSpan) * 100;
   };
 
-  const commentGuides: CommentGuide[] = comments.flatMap((comment) => {
-    const effectiveTime =
-      draggingComment?.id === comment.id ? draggingComment.time : comment.time_seconds;
-    const percent = commentVisiblePercent(effectiveTime);
+  const timestampedComments = comments.filter(
+    (comment): comment is TimestampedComment => comment.time_seconds !== null,
+  );
+  const commentEffectiveTime = (comment: TimestampedComment): number =>
+    draggingComments?.[comment.id] ?? comment.time_seconds;
+  const commentGuides: CommentGuide[] = timestampedComments.flatMap((comment) => {
+    const percent = commentVisiblePercent(commentEffectiveTime(comment));
     return percent === null ? [] : [{ id: comment.id, percent }];
   });
 
+  const clusterWidth = rulerWidth > 0 ? rulerWidth : 900;
+  const commentClusters: CommentCluster[] = [];
+  const visibleComments = timestampedComments
+    .map((comment) => ({ comment, time: commentEffectiveTime(comment) }))
+    .filter((item) => commentVisiblePercent(item.time) !== null)
+    .sort((left, right) => left.time - right.time);
+  for (const item of visibleComments) {
+    const percent = commentVisiblePercent(item.time) ?? 0;
+    const x = (percent / 100) * clusterWidth;
+    const last = commentClusters[commentClusters.length - 1];
+    if (last && x - last.x < 26) {
+      last.comments.push(item.comment);
+    } else {
+      commentClusters.push({
+        comments: [item.comment],
+        id: item.comment.id,
+        percent,
+        time: item.time,
+        x,
+      });
+    }
+  }
+  for (const cluster of commentClusters) {
+    if (cluster.comments.length > 1) {
+      cluster.id = cluster.comments.map((comment) => comment.id).join("|");
+    }
+  }
+
   const startCommentDrag = (
-    comment: ReviewComment,
+    cluster: CommentCluster,
     event: ReactPointerEvent<HTMLButtonElement>,
   ) => {
     if (event.button !== 0) {
@@ -1334,20 +1381,38 @@ export function WorkspacePanel({
     event.stopPropagation();
     commentDragCleanupRef.current?.();
     const pointerId = event.pointerId;
+    const rect = rulerRef.current?.getBoundingClientRect();
+    const originals: Record<string, number> = {};
+    for (const comment of cluster.comments) {
+      originals[comment.id] = comment.time_seconds;
+    }
     const drag: CommentDrag = {
-      id: comment.id,
+      delta: 0,
+      id: cluster.id,
+      ids: cluster.comments.map((comment) => comment.id),
       moved: false,
-      originalTime: comment.time_seconds,
+      originals,
       startX: event.clientX,
-      time: comment.time_seconds,
+      width: rect && rect.width > 0 ? rect.width : 0,
     };
     commentDragRef.current = drag;
-    setDraggingComment({ id: comment.id, time: comment.time_seconds });
+    setDraggingComments({ ...originals });
     const cleanup = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerCancel);
       commentDragCleanupRef.current = null;
+    };
+    const movedTimes = (): Record<string, number> => {
+      const next: Record<string, number> = {};
+      for (const comment of cluster.comments) {
+        next[comment.id] = clamp(
+          snapTimeToSample((originals[comment.id] ?? 0) + drag.delta, sampleRate),
+          0,
+          duration,
+        );
+      }
+      return next;
     };
     const onMove = (moveEvent: PointerEvent) => {
       if (moveEvent.pointerId !== pointerId || commentDragRef.current !== drag) {
@@ -1356,8 +1421,9 @@ export function WorkspacePanel({
       if (Math.abs(moveEvent.clientX - drag.startX) > 3) {
         drag.moved = true;
       }
-      drag.time = clamp(snapTimeToSample(pointerTime(moveEvent.clientX), sampleRate), 0, duration);
-      setDraggingComment({ id: comment.id, time: drag.time });
+      drag.delta =
+        drag.width > 0 ? ((moveEvent.clientX - drag.startX) / drag.width) * visibleSpan : 0;
+      setDraggingComments(movedTimes());
     };
     const onPointerUp = (upEvent: PointerEvent) => {
       if (upEvent.pointerId !== pointerId || commentDragRef.current !== drag) {
@@ -1365,19 +1431,25 @@ export function WorkspacePanel({
       }
       cleanup();
       commentDragRef.current = null;
-      setDraggingComment(null);
+      setDraggingComments(null);
       if (!drag.moved) {
         return;
       }
-      suppressCommentClickRef.current = comment.id;
+      suppressCommentClickRef.current = cluster.id;
       window.setTimeout(() => {
-        if (suppressCommentClickRef.current === comment.id) {
+        if (suppressCommentClickRef.current === cluster.id) {
           suppressCommentClickRef.current = null;
         }
       }, 0);
-      const snapped = clamp(snapTimeToSample(drag.time, sampleRate), 0, duration);
-      if (snapped !== drag.originalTime) {
-        onMoveComment?.(comment.id, snapped);
+      const next = movedTimes();
+      const moves = cluster.comments.flatMap((comment) => {
+        const timeSeconds = next[comment.id];
+        return timeSeconds !== undefined && timeSeconds !== comment.time_seconds
+          ? [{ commentId: comment.id, timeSeconds }]
+          : [];
+      });
+      if (moves.length > 0) {
+        onMoveComments?.(moves);
       }
     };
     const onPointerCancel = (cancelEvent: PointerEvent) => {
@@ -1386,7 +1458,7 @@ export function WorkspacePanel({
       }
       cleanup();
       commentDragRef.current = null;
-      setDraggingComment(null);
+      setDraggingComments(null);
     };
     commentDragCleanupRef.current = cleanup;
     window.addEventListener("pointermove", onMove);
@@ -1394,12 +1466,12 @@ export function WorkspacePanel({
     window.addEventListener("pointercancel", onPointerCancel);
   };
 
-  const handleCommentClick = (comment: ReviewComment) => {
-    if (suppressCommentClickRef.current === comment.id) {
+  const handleCommentClick = (cluster: CommentCluster) => {
+    if (suppressCommentClickRef.current === cluster.id) {
       suppressCommentClickRef.current = null;
       return;
     }
-    onSelectComment?.(comment.time_seconds);
+    onSelectComment?.(cluster.comments);
   };
 
   const startLoopDrag = (event: ReactPointerEvent<HTMLElement>) => {
@@ -1735,31 +1807,37 @@ export function WorkspacePanel({
               {anchorPercent !== null ? (
                 <div className={styles.anchorRulerMarker} style={{ left: `${anchorPercent}%` }} />
               ) : null}
-              {comments.map((comment) => {
-                const effectiveTime =
-                  draggingComment?.id === comment.id ? draggingComment.time : comment.time_seconds;
-                const percent = commentVisiblePercent(effectiveTime);
-                if (percent === null) {
-                  return null;
-                }
-                const dragging = draggingComment?.id === comment.id;
+              {commentClusters.map((cluster) => {
+                const dragging = cluster.comments.some(
+                  (comment) => draggingComments?.[comment.id] !== undefined,
+                );
+                const active = cluster.comments.some((comment) =>
+                  selectedCommentIds.includes(comment.id),
+                );
+                const count = cluster.comments.length;
+                const summaries = cluster.comments.map((comment) => comment.text).join("\n");
                 return (
                   <button
-                    aria-label={`Comment at ${formatNoteTime(effectiveTime)}: ${comment.text}`}
-                    className={`${styles.commentMarker} ${
+                    aria-label={
+                      count > 1
+                        ? `Notes at ${formatNoteTime(cluster.time)} (${count.toString()})`
+                        : `Comment at ${formatNoteTime(cluster.time)}: ${cluster.comments[0]?.text ?? ""}`
+                    }
+                    className={`${styles.commentMarker} ${active ? styles.commentMarkerActive : ""} ${
                       dragging ? styles.commentMarkerDragging : ""
                     }`}
-                    key={comment.id}
+                    key={cluster.id}
                     onClick={(event) => {
                       event.stopPropagation();
-                      handleCommentClick(comment);
+                      handleCommentClick(cluster);
                     }}
-                    onPointerDown={(event) => startCommentDrag(comment, event)}
-                    style={{ left: `${percent}%` }}
-                    title={`${formatNoteTime(effectiveTime)} - ${comment.text}`}
+                    onPointerDown={(event) => startCommentDrag(cluster, event)}
+                    style={{ left: `${cluster.percent}%` }}
+                    title={`${formatNoteTime(cluster.time)}\n${summaries}`}
                     type="button"
                   >
                     <Icon icon={MessageSquare} size="xs" />
+                    {count > 1 ? <em>{count.toString()}</em> : null}
                   </button>
                 );
               })}

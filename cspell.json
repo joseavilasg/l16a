@@ -137,6 +137,7 @@
     "web/dist/**",
     "web/coverage/**",
     "web/pnpm-lock.yaml",
+    "l16a*.html",
     "audiost.ipynb"
   ]
 }

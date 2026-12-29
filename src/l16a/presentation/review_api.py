@@ -151,14 +151,23 @@ class ReviewCommentSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str = Field(min_length=1)
-    time_seconds: float = Field(ge=0, allow_inf_nan=False)
+    time_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     text: str = Field(min_length=1)
+    track: str | None = None
 
     @field_validator("text")
     @classmethod
     def _text_has_content(cls, value: str) -> str:
         if not value.strip():
             msg = "comment text cannot be blank"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("track")
+    @classmethod
+    def _track_has_content(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            msg = "comment track cannot be blank"
             raise ValueError(msg)
         return value
 
@@ -494,6 +503,7 @@ def _variant_schema(variant_state: ReviewVariantState) -> ReviewVariantStateSche
                 id=comment.id,
                 time_seconds=comment.time_seconds,
                 text=comment.text,
+                track=comment.track,
             )
             for comment in variant_state.comments
         ],
@@ -541,6 +551,7 @@ def _variant_state(schema: ReviewVariantStateSchema) -> ReviewVariantState:
                 id=comment.id,
                 time_seconds=comment.time_seconds,
                 text=comment.text,
+                track=comment.track,
             )
         )
     seen_workspaces: set[str] = set()

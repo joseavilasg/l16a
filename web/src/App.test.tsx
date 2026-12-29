@@ -465,7 +465,8 @@ describe("App", () => {
     render(<App />);
     await screen.findAllByText("studio_instrumental_mix_SW.wav");
 
-    fireEvent.change(screen.getByLabelText("Gain studio_instrumental_mix_SW.wav"), {
+    const gain = await screen.findByLabelText("Gain studio_instrumental_mix_SW.wav");
+    fireEvent.change(gain, {
       target: { value: "4" },
     });
     fireEvent.change(screen.getByLabelText("Balance studio_instrumental_mix_SW.wav"), {
@@ -661,7 +662,7 @@ describe("App", () => {
     render(<App />);
     await screen.findAllByText("studio_instrumental_mix_SW.wav");
     const input = screen.getByLabelText("Add note");
-    expect(input).toHaveAttribute("placeholder", "Note at 00:00.000000, then Enter");
+    expect(input).toHaveAttribute("placeholder", "Note at 00:00.000000, then Ctrl+Enter");
 
     const wave = screen.getByTestId("wave-cell-sw-inst");
     Object.defineProperty(wave, "getBoundingClientRect", {
@@ -679,10 +680,11 @@ describe("App", () => {
     });
     fireEvent.click(wave, { clientX: 50 });
     await waitFor(() =>
-      expect(input).toHaveAttribute("placeholder", "Note at 00:45.000000, then Enter"),
+      expect(input).toHaveAttribute("placeholder", "Note at 00:45.000000, then Ctrl+Enter"),
     );
 
-    await user.type(input, "Keep this detail{Enter}");
+    await user.type(input, "Keep this detail");
+    fireEvent.keyDown(input, { ctrlKey: true, key: "Enter" });
     expect(await screen.findByText("Keep this detail")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "00:45.000000" })).toBeInTheDocument();
     expect(serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.comments).toEqual([
@@ -691,13 +693,77 @@ describe("App", () => {
     expect(await screen.findByText("Saved")).toBeInTheDocument();
   });
 
+  it("highlights every note when a grouped marker is clicked", async () => {
+    serverReviewState = {
+      tracks: {
+        "01. Artist - Demo": {
+          variants: {
+            Instrumental: {
+              comments: [
+                { id: "c1", text: "First", time_seconds: 20, track: null },
+                { id: "c2", text: "Second", time_seconds: 20, track: null },
+                { id: "c3", text: "Third", time_seconds: 20, track: null },
+              ],
+            },
+          },
+        },
+      },
+      version: 1,
+    };
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText("First");
+    await user.click(screen.getByRole("button", { name: "Notes at 00:20.000000 (3)" }));
+    const activeNotes = [...document.querySelectorAll('[class*="commentActive"]')];
+    expect(activeNotes).toHaveLength(3);
+    expect(activeNotes.map((note) => note.textContent)).toEqual([
+      expect.stringContaining("First"),
+      expect.stringContaining("Second"),
+      expect.stringContaining("Third"),
+    ]);
+  });
+
+  it("creates general notes tagged with a workspace track", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findAllByText("studio_instrumental_mix_SW.wav");
+    const input = await screen.findByLabelText("Add note");
+    const trackSelect = screen.getByLabelText("Note track");
+    expect(
+      within(trackSelect).getByRole("option", { name: "studio_instrumental_mix_SW.wav" }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /At 00:00\.000000/ }));
+    await user.selectOptions(trackSelect, "studio_instrumental_mix_SW.wav");
+    await user.type(input, "Overall impression");
+    fireEvent.keyDown(input, { ctrlKey: true, key: "Enter" });
+
+    await waitFor(() => {
+      expect(
+        serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.comments,
+      ).toEqual([
+        expect.objectContaining({
+          text: "Overall impression",
+          time_seconds: null,
+          track: "studio_instrumental_mix_SW.wav",
+        }),
+      ]);
+    });
+    expect(screen.getByRole("heading", { name: "General" })).toBeInTheDocument();
+    const note = screen.getByText("Overall impression").closest("li");
+    expect(note).not.toBeNull();
+    if (note) {
+      expect(within(note).getByText("studio_instrumental_mix_SW.wav")).toBeInTheDocument();
+    }
+  });
+
   it("centers an off-screen note in the zoomed timeline when its timestamp is clicked", async () => {
     serverReviewState = {
       tracks: {
         "01. Artist - Demo": {
           variants: {
             Instrumental: {
-              comments: [{ id: "c1", text: "Far note", time_seconds: 120 }],
+              comments: [{ id: "c1", text: "Far note", time_seconds: 120, track: null }],
             },
           },
         },
@@ -749,9 +815,10 @@ describe("App", () => {
     });
     fireEvent.click(wave, { clientX: 50.0001 });
     await waitFor(() =>
-      expect(input).toHaveAttribute("placeholder", "Note at 00:45.000083, then Enter"),
+      expect(input).toHaveAttribute("placeholder", "Note at 00:45.000083, then Ctrl+Enter"),
     );
-    await user.type(input, "Sample precise note{Enter}");
+    await user.type(input, "Sample precise note");
+    fireEvent.keyDown(input, { ctrlKey: true, key: "Enter" });
     await waitFor(() =>
       expect(
         serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.comments?.[0]
@@ -790,13 +857,15 @@ describe("App", () => {
     await waitFor(() => expect(screen.queryByText("Saving...")).not.toBeInTheDocument());
     expect(pendingPuts).toHaveLength(0);
 
-    await user.type(input, "first note{Enter}");
+    await user.type(input, "first note");
+    fireEvent.keyDown(input, { ctrlKey: true, key: "Enter" });
     expect(pendingPuts).toHaveLength(1);
     expect(
       pendingPuts[0]?.body.tracks["01. Artist - Demo"]?.variants.Instrumental?.comments,
     ).toHaveLength(1);
 
-    await user.type(input, "second note{Enter}");
+    await user.type(input, "second note");
+    fireEvent.keyDown(input, { ctrlKey: true, key: "Enter" });
     expect(pendingPuts).toHaveLength(1);
 
     await act(async () => {
@@ -825,8 +894,8 @@ describe("App", () => {
           variants: {
             Instrumental: {
               comments: [
-                { id: "c1", text: "First note", time_seconds: 10 },
-                { id: "c2", text: "Second note", time_seconds: 20 },
+                { id: "c1", text: "First note", time_seconds: 10, track: null },
+                { id: "c2", text: "Second note", time_seconds: 20, track: null },
               ],
             },
           },
@@ -854,19 +923,19 @@ describe("App", () => {
     const marker = screen.getByRole("button", {
       name: "Comment at 00:20.000000: Second note",
     });
-    fireEvent.pointerDown(marker, { button: 0, clientX: 22, pointerId: 1 });
-    fireEvent.pointerMove(window, { clientX: 10, pointerId: 1 });
-    fireEvent.pointerUp(window, { clientX: 10, pointerId: 1 });
+    fireEvent.pointerDown(marker, { button: 0, clientX: (20 / 180) * 200, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: (3 / 180) * 200, pointerId: 1 });
+    fireEvent.pointerUp(window, { clientX: (3 / 180) * 200, pointerId: 1 });
 
     await waitFor(() => {
       expect(
         serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.comments?.find(
           (comment) => comment.id === "c2",
         )?.time_seconds,
-      ).toBe(9);
+      ).toBe(3);
     });
     expect(
-      screen.getByRole("button", { name: "Comment at 00:09.000000: Second note" }),
+      screen.getByRole("button", { name: "Comment at 00:03.000000: Second note" }),
     ).toBeInTheDocument();
     const firstRow = screen.getByText("First note").closest("li");
     const secondRow = screen.getByText("Second note").closest("li");
@@ -885,7 +954,7 @@ describe("App", () => {
         "01. Artist - Demo": {
           variants: {
             Instrumental: {
-              comments: [{ id: "c1", text: "Old note", time_seconds: 12.5 }],
+              comments: [{ id: "c1", text: "Old note", time_seconds: 12.5, track: null }],
             },
           },
         },
@@ -897,7 +966,8 @@ describe("App", () => {
     await user.dblClick(await screen.findByText("Old note"));
     const editor = screen.getByLabelText("Edit note 00:12.500000 text");
     await user.clear(editor);
-    await user.type(editor, "Updated note{Enter}");
+    await user.type(editor, "Updated note");
+    fireEvent.keyDown(editor, { ctrlKey: true, key: "Enter" });
     await waitFor(() => {
       expect(
         serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.comments,
@@ -920,7 +990,7 @@ describe("App", () => {
         "01. Artist - Demo": {
           variants: {
             Instrumental: {
-              comments: [{ id: "c1", text: "Restored note", time_seconds: 12.5 }],
+              comments: [{ id: "c1", text: "Restored note", time_seconds: 12.5, track: null }],
             },
           },
         },
@@ -1019,9 +1089,11 @@ describe("App", () => {
     await waitFor(() =>
       expect(window.location.pathname).toBe("/albums/demo/tracks/1/vocals-only/lead-vocals"),
     );
-    expect(await screen.findByRole("button", { name: "Lead vocals" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Lead vocals" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      ),
     );
   });
 

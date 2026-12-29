@@ -60,7 +60,7 @@ describe("RightPanel", () => {
     expect(screen.getByText("Create result")).toBeInTheDocument();
     expect(screen.getByLabelText("Add note")).toHaveAttribute(
       "placeholder",
-      "Note at 00:00.000000, then Enter",
+      "Note at 00:00.000000, then Ctrl+Enter",
     );
   });
 
@@ -69,7 +69,7 @@ describe("RightPanel", () => {
 
     expect(screen.getByLabelText("Add note")).toHaveAttribute(
       "placeholder",
-      "Note at 01:11.205000, then Enter",
+      "Note at 01:11.205000, then Ctrl+Enter",
     );
   });
 
@@ -79,13 +79,15 @@ describe("RightPanel", () => {
     renderPanel({ onAddComment, selectedTime: 71.205 });
     const input = screen.getByLabelText("Add note");
 
-    fireEvent.keyDown(input, { key: "Enter" });
-    await user.type(input, "   {Enter}");
+    fireEvent.keyDown(input, { ctrlKey: true, key: "Enter" });
+    await user.type(input, "   ");
+    fireEvent.keyDown(input, { ctrlKey: true, key: "Enter" });
     expect(onAddComment).not.toHaveBeenCalled();
 
     await user.clear(input);
-    await user.type(input, "Keep this detail{Enter}");
-    expect(onAddComment).toHaveBeenCalledWith("Keep this detail", 71.205);
+    await user.type(input, "Keep this detail");
+    fireEvent.keyDown(input, { ctrlKey: true, key: "Enter" });
+    expect(onAddComment).toHaveBeenCalledWith("Keep this detail", 71.205, null);
     expect(input).toHaveValue("");
   });
 
@@ -94,8 +96,8 @@ describe("RightPanel", () => {
     const onSelectComment = vi.fn();
     renderPanel({
       comments: [
-        { id: "b", text: "Later note", time_seconds: 30 },
-        { id: "a", text: "Earlier note", time_seconds: 5.5 },
+        { id: "b", text: "Later note", time_seconds: 30, track: null },
+        { id: "a", text: "Earlier note", time_seconds: 5.5, track: null },
       ],
       onSelectComment,
     });
@@ -103,7 +105,9 @@ describe("RightPanel", () => {
     const times = screen.getAllByRole("button", { name: /^\d\d:\d\d\.\d{6}$/ });
     expect(times.map((item) => item.textContent)).toEqual(["00:05.500000", "00:30.000000"]);
     await user.click(times[1] as HTMLElement);
-    expect(onSelectComment).toHaveBeenCalledWith(30);
+    expect(onSelectComment).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "b", time_seconds: 30 }),
+    );
   });
 
   it("shows save status and clears the draft on Escape", async () => {
@@ -125,7 +129,7 @@ describe("RightPanel", () => {
     const onDeleteComment = vi.fn();
     const onEditComment = vi.fn();
     renderPanel({
-      comments: [{ id: "c1", text: "Old text", time_seconds: 12.5 }],
+      comments: [{ id: "c1", text: "Old text", time_seconds: 12.5, track: null }],
       onDeleteComment,
       onEditComment,
     });
@@ -137,7 +141,8 @@ describe("RightPanel", () => {
     const editor = screen.getByLabelText("Edit note 00:12.500000 text");
     expect(editor).toHaveValue("Old text");
     await user.clear(editor);
-    await user.type(editor, "New text{Enter}");
+    await user.type(editor, "New text");
+    fireEvent.keyDown(editor, { ctrlKey: true, key: "Enter" });
     expect(onEditComment).toHaveBeenCalledWith("c1", "New text");
     expect(screen.queryByLabelText("Edit note 00:12.500000 text")).not.toBeInTheDocument();
 
@@ -147,6 +152,38 @@ describe("RightPanel", () => {
     await user.type(secondEditor, "Discard{Escape}");
     expect(screen.queryByLabelText("Edit note 00:12.500000 text")).not.toBeInTheDocument();
     expect(onEditComment).toHaveBeenCalledTimes(1);
+  });
+
+  it("creates general notes and tags notes with a workspace track", async () => {
+    const user = userEvent.setup();
+    const onAddComment = vi.fn();
+    renderPanel({
+      onAddComment,
+      selectedTime: 40,
+      trackOptions: ["SW · Instrumental", "Res · Instrumental"],
+    });
+    const input = screen.getByLabelText("Add note");
+    await user.click(screen.getByRole("button", { name: /At 00:40.000000/ }));
+    expect(screen.getByRole("button", { name: "No timestamp" })).toBeInTheDocument();
+    expect(input).toHaveAttribute("placeholder", "General note, then Ctrl+Enter");
+    await user.selectOptions(screen.getByLabelText("Note track"), "SW · Instrumental");
+    await user.type(input, "Overall impression");
+    fireEvent.keyDown(input, { ctrlKey: true, key: "Enter" });
+    expect(onAddComment).toHaveBeenCalledWith("Overall impression", null, "SW · Instrumental");
+  });
+
+  it("separates general notes from timeline notes and marks the selected one", () => {
+    renderPanel({
+      comments: [
+        { id: "g1", text: "General note", time_seconds: null, track: "SW · Instrumental" },
+        { id: "t1", text: "Timed note", time_seconds: 5, track: null },
+      ],
+      selectedCommentIds: ["g1"],
+    });
+    expect(screen.getByRole("heading", { name: "General" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "On the timeline" })).toBeInTheDocument();
+    expect(screen.getByText("SW · Instrumental")).toBeInTheDocument();
+    expect(screen.getByText("General note").closest("li")).toHaveClass(/commentActive/);
   });
 
   it("shows the final version file and toggles both sections", async () => {

@@ -189,7 +189,8 @@ def _write_pcm16_frame(path: Path, frame: tuple[int, ...]) -> None:
 
 def _read_float_wav(path: Path) -> tuple[int, int, int, list[int]]:
     raw = path.read_bytes()
-    assert raw[:4] == b"RIFF" and raw[8:12] == b"WAVE"
+    assert raw[:4] == b"RIFF"
+    assert raw[8:12] == b"WAVE"
     offset = 12
     fmt: tuple[int, int, int] | None = None
     data = b""
@@ -410,7 +411,14 @@ def test_review_api_stores_comments_in_album_output(tmp_path: Path) -> None:
                                 "id": "c1",
                                 "text": "Sw keeps a distorted vocal detail.",
                                 "time_seconds": 71.205,
-                            }
+                                "track": "SW · Instrumental",
+                            },
+                            {
+                                "id": "c2",
+                                "text": "Overall impression of the variant.",
+                                "time_seconds": None,
+                                "track": None,
+                            },
                         ],
                         "workspaces": [],
                     }
@@ -464,6 +472,26 @@ def test_review_api_rejects_invalid_review_requests(tmp_path: Path) -> None:
             },
         }
         assert client.put(f"/api/albums/{ALBUM_SLUG}/review", json=blank).status_code == 422
+        blank_track = {
+            "version": 1,
+            "tracks": {
+                PROJECT: {
+                    "variants": {
+                        "Instrumental": {
+                            "comments": [
+                                {
+                                    "id": "c1",
+                                    "text": "ok",
+                                    "time_seconds": None,
+                                    "track": "  ",
+                                }
+                            ]
+                        }
+                    }
+                }
+            },
+        }
+        assert client.put(f"/api/albums/{ALBUM_SLUG}/review", json=blank_track).status_code == 422
         negative = {
             "version": 1,
             "tracks": {

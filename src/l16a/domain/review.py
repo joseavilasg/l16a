@@ -54,11 +54,12 @@ REVIEW_STATE_VERSION = 1
 
 @dataclass(frozen=True, slots=True)
 class ReviewComment:
-    """A note anchored to a timestamp on one variant timeline."""
+    """A note attached to one variant, optionally anchored to a timestamp."""
 
     id: str
-    time_seconds: float
+    time_seconds: float | None
     text: str
+    track: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

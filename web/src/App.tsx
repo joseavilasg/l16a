@@ -317,6 +317,7 @@ function ReviewShell() {
   const notesOpen = panels.notes;
   const subtractOpen = panels.subtract;
   const [selectedRowIds, setSelectedRowIds] = useState<string[]>([]);
+  const [selectedCommentIds, setSelectedCommentIds] = useState<string[]>([]);
   const [selectionRequest, setSelectionRequest] = useState<{
     fileId: string;
     token: number;
@@ -851,7 +852,12 @@ function ReviewShell() {
       ? reviewState.tracks[selectedTrack.project]?.variants[activeVariant]?.comments
       : undefined) ?? [];
 
-  const addComment = (text: string, timeSeconds: number) => {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset the selected note when the view changes
+  useEffect(() => {
+    setSelectedCommentIds([]);
+  }, [albumSlug, activeVariant, selectedTrack?.project]);
+
+  const addComment = (text: string, timeSeconds: number | null, track: string | null) => {
     if (!selectedTrack || !albumSlug) {
       return;
     }
@@ -863,6 +869,7 @@ function ReviewShell() {
       id: newCommentId(),
       text,
       time_seconds: timeSeconds,
+      track,
     };
     const next: ReviewState = {
       tracks: {
@@ -920,22 +927,39 @@ function ReviewShell() {
     updateActiveComments((comments) => comments.filter((comment) => comment.id !== commentId));
   };
 
-  const moveComment = (commentId: string, timeSeconds: number) => {
-    if (!Number.isFinite(timeSeconds)) {
+  const moveComments = (moves: { commentId: string; timeSeconds: number }[]) => {
+    const valid = moves.filter((move) => Number.isFinite(move.timeSeconds));
+    if (valid.length === 0) {
       return;
     }
-    const clamped = Math.max(0, timeSeconds);
     updateActiveComments((comments) =>
-      comments.map((comment) =>
-        comment.id === commentId ? { ...comment, time_seconds: clamped } : comment,
-      ),
+      comments.map((comment) => {
+        const move = valid.find((item) => item.commentId === comment.id);
+        return move ? { ...comment, time_seconds: Math.max(0, move.timeSeconds) } : comment;
+      }),
     );
   };
 
-  const selectCommentTime = (timeSeconds: number) => {
+  const selectComments = (comments: ReviewComment[]) => {
+    setSelectedCommentIds(comments.map((comment) => comment.id));
+    const target = comments.find((comment) => comment.time_seconds !== null);
+    if (!target || target.time_seconds === null) {
+      return;
+    }
     seekTokenRef.current += 1;
-    setSeekRequest({ time: timeSeconds, token: seekTokenRef.current });
+    setSeekRequest({ time: target.time_seconds, token: seekTokenRef.current });
   };
+
+  const workspaceTrackLabels = useMemo(
+    () => [
+      ...new Set(
+        workspaceFiles
+          .map((file) => trackDisplayLabel(file).trim())
+          .filter((label) => label.length > 0),
+      ),
+    ],
+    [workspaceFiles],
+  );
 
   const addFileToWorkspace = (file: ReviewFile) => {
     setWorkspacesByVariant((current) => {
@@ -1520,14 +1544,14 @@ function ReviewShell() {
           onDropFileId={addFileById}
           onEditVirtual={editVirtual}
           onMixChange={updateActiveMix}
-          onMoveComment={moveComment}
+          onMoveComments={moveComments}
           onNewWorkspace={newWorkspace}
           onRemoveFile={removeFileFromWorkspace}
           onRemoveGroup={removeChannelGroup}
           onRemoveWorkspace={removeWorkspace}
           onRenameVirtual={renameVirtual}
           onRenameWorkspace={renameWorkspace}
-          onSelectComment={selectCommentTime}
+          onSelectComment={selectComments}
           onSelectionChange={setSelectedRowIds}
           onSelectionTimeChange={setSelectedTime}
           onSelectWorkspace={(id) => {
@@ -1541,6 +1565,7 @@ function ReviewShell() {
           onSetFinal={selectFinalVersion}
           savedMix={activeMix}
           seekRequest={seekRequest}
+          selectedCommentIds={selectedCommentIds}
           selectFileRequest={selectionRequest}
           variant={activeVariant}
           workspaces={workspacesByVariant[activeVariant] ?? []}
@@ -1554,10 +1579,11 @@ function ReviewShell() {
           onAddComment={addComment}
           onDeleteComment={deleteComment}
           onEditComment={editComment}
-          onSelectComment={selectCommentTime}
+          onSelectComment={(comment) => selectComments([comment])}
           onToggleNotes={() => toggleSection("notes")}
           onToggleSubtract={() => toggleSection("subtract")}
           saveStatus={reviewSaveStatus}
+          selectedCommentIds={selectedCommentIds}
           selectedTime={selectedTime}
           subtract={{
             add: subtraction.add,
@@ -1583,6 +1609,7 @@ function ReviewShell() {
             workspaceFiles: activeFiles,
           }}
           subtractOpen={subtractOpen}
+          trackOptions={workspaceTrackLabels}
           variant={activeVariant}
         />
       </main>
