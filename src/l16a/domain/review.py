@@ -1,4 +1,4 @@
-"""Review workspace vocabulary."""
+"""Review screen vocabulary."""
 
 from __future__ import annotations
 
@@ -42,9 +42,9 @@ class ReviewFile:
 
 @dataclass(frozen=True, slots=True)
 class ReviewCatalog:
-    """Input and output audio files discovered for one project."""
+    """Input and output audio files discovered for one audiost project."""
 
-    project: str
+    audiost_project: str
     inputs: tuple[ReviewFile, ...]
     outputs: tuple[ReviewFile, ...]
 
@@ -63,8 +63,8 @@ class ReviewComment:
 
 
 @dataclass(frozen=True, slots=True)
-class ReviewWorkspaceRow:
-    """One track row stored inside a saved workspace."""
+class ReviewLayoutRow:
+    """One track row stored inside a saved layout."""
 
     file_id: str
     mute: bool = False
@@ -74,12 +74,12 @@ class ReviewWorkspaceRow:
 
 
 @dataclass(frozen=True, slots=True)
-class ReviewWorkspace:
-    """A named workspace saved for one track variant."""
+class ReviewLayout:
+    """A named layout saved for one track variant."""
 
     id: str
     name: str
-    rows: tuple[ReviewWorkspaceRow, ...] = ()
+    rows: tuple[ReviewLayoutRow, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,7 +87,7 @@ class ReviewVariantState:
     """Review data stored for one variant of a track."""
 
     comments: tuple[ReviewComment, ...] = ()
-    workspaces: tuple[ReviewWorkspace, ...] = ()
+    layouts: tuple[ReviewLayout, ...] = ()
 
 
 def _empty_track_map() -> dict[str, dict[str, ReviewVariantState]]:
@@ -96,18 +96,16 @@ def _empty_track_map() -> dict[str, dict[str, ReviewVariantState]]:
 
 @dataclass(frozen=True, slots=True)
 class ReviewState:
-    """Per-album review state keyed by track project and variant."""
+    """Per-workspace review state keyed by audiost project and variant."""
 
     version: int = REVIEW_STATE_VERSION
     tracks: dict[str, dict[str, ReviewVariantState]] = field(default_factory=_empty_track_map)
 
 
 @dataclass(frozen=True, slots=True)
-class AlbumSummary:
-    """Compact album entry returned by the review API list endpoint."""
+class WorkspaceSummary:
+    """Compact workspace entry returned by the review API list endpoint."""
 
     slug: str
-    artist: str
-    title: str
-    year: int
+    name: str
     track_count: int

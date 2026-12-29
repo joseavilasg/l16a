@@ -1,14 +1,14 @@
-"""Track selection shared by album use cases."""
+"""Track selection shared by workspace use cases."""
 
-from l16a.domain.album import Album, Track
+from l16a.domain.workspace import Track, Workspace
 
 
-def select_tracks(album: Album, track_number: int | None) -> tuple[Track, ...]:
+def select_tracks(workspace: Workspace, track_number: int | None) -> tuple[Track, ...]:
     """Return the selected track, or every track when no number is given."""
     if track_number is None:
-        return album.tracks
-    for track in album.tracks:
+        return workspace.tracks
+    for track in workspace.tracks:
         if track.number == track_number:
             return (track,)
-    msg = f"track {track_number:02d} not found in {album.artist} - {album.title}"
+    msg = f"track {track_number:02d} not found in workspace {workspace.name!r}"
     raise ValueError(msg)

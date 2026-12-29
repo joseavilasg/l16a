@@ -39,7 +39,7 @@ function gainValue(state: TrackMixState): number {
   return 10 ** (state.gain / 20);
 }
 
-export class WorkspaceMixer {
+export class LayoutMixer {
   private readonly audioUrlFor: (fileId: string) => string;
   private readonly contextFactory: () => AudioContext;
   private readonly fetchImpl: typeof fetch;

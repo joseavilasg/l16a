@@ -1,4 +1,4 @@
-"""JSON-backed review state stored under `in/<album>/review.json`."""
+"""JSON-backed review state stored under `in/<workspace>/review.json`."""
 
 from __future__ import annotations
 
@@ -12,26 +12,26 @@ from typing import cast
 from l16a.domain.review import (
     REVIEW_STATE_VERSION,
     ReviewComment,
+    ReviewLayout,
+    ReviewLayoutRow,
     ReviewState,
     ReviewVariantState,
-    ReviewWorkspace,
-    ReviewWorkspaceRow,
 )
 
 REVIEW_FILE_NAME = "review.json"
 
 
 class JsonReviewStore:
-    """Read and write one review JSON file per album under the output root."""
+    """Read and write one review JSON file per workspace under the input root."""
 
-    def __init__(self, albums_root: Path) -> None:
-        """Store the root of the album input folders."""
-        self._albums_root = albums_root.resolve()
+    def __init__(self, workspaces_root: Path) -> None:
+        """Store the root of the workspace input folders."""
+        self._workspaces_root = workspaces_root.resolve()
         self._lock = threading.Lock()
 
-    def load(self, album_slug: str) -> ReviewState:
+    def load(self, workspace_slug: str) -> ReviewState:
         """Return the stored review state, or an empty one when absent."""
-        path = self._path(album_slug)
+        path = self._path(workspace_slug)
         if not path.is_file():
             return ReviewState()
         try:
@@ -41,10 +41,10 @@ class JsonReviewStore:
             raise ValueError(msg) from error
         return _parse_state(raw)
 
-    def save(self, album_slug: str, state: ReviewState) -> None:
-        """Persist `state` for `album_slug` atomically."""
+    def save(self, workspace_slug: str, state: ReviewState) -> None:
+        """Persist `state` for `workspace_slug` atomically."""
         with self._lock:
-            path = self._path(album_slug)
+            path = self._path(workspace_slug)
             path.parent.mkdir(parents=True, exist_ok=True)
             payload = _serialize_state(state)
             text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
@@ -62,19 +62,19 @@ class JsonReviewStore:
                 temporary_path.unlink(missing_ok=True)
                 raise
 
-    def _path(self, album_slug: str) -> Path:
-        _validate_album_slug(album_slug)
-        return self._albums_root / album_slug / REVIEW_FILE_NAME
+    def _path(self, workspace_slug: str) -> Path:
+        _validate_workspace_slug(workspace_slug)
+        return self._workspaces_root / workspace_slug / REVIEW_FILE_NAME
 
 
-def _validate_album_slug(album_slug: str) -> None:
+def _validate_workspace_slug(workspace_slug: str) -> None:
     if (
-        not album_slug
-        or album_slug in {".", ".."}
-        or album_slug != album_slug.strip()
-        or any(separator in album_slug for separator in ("/", "\\"))
+        not workspace_slug
+        or workspace_slug in {".", ".."}
+        or workspace_slug != workspace_slug.strip()
+        or any(separator in workspace_slug for separator in ("/", "\\"))
     ):
-        msg = f"invalid album slug: {album_slug!r}"
+        msg = f"invalid workspace slug: {workspace_slug!r}"
         raise ValueError(msg)
 
 
@@ -93,10 +93,10 @@ def _serialize_state(state: ReviewState) -> dict[str, object]:
                     }
                     for comment in variant_state.comments
                 ],
-                "workspaces": [
+                "layouts": [
                     {
-                        "id": workspace.id,
-                        "name": workspace.name,
+                        "id": layout.id,
+                        "name": layout.name,
                         "rows": [
                             {
                                 "balance": row.balance,
@@ -105,10 +105,10 @@ def _serialize_state(state: ReviewState) -> dict[str, object]:
                                 "mute": row.mute,
                                 "solo": row.solo,
                             }
-                            for row in workspace.rows
+                            for row in layout.rows
                         ],
                     }
-                    for workspace in variant_state.workspaces
+                    for layout in variant_state.layouts
                 ],
             }
         tracks[project] = {"variants": variant_map}
@@ -153,52 +153,52 @@ def _parse_variant(raw: object) -> ReviewVariantState:
         msg = "review variant comments must be a list"
         raise TypeError(msg)
     comments = tuple(_parse_comment(item) for item in cast(list[object], comments_raw))
-    workspaces_raw = data.get("workspaces", [])
-    if not isinstance(workspaces_raw, list):
-        msg = "review variant workspaces must be a list"
+    layouts_raw = data.get("layouts", [])
+    if not isinstance(layouts_raw, list):
+        msg = "review variant layouts must be a list"
         raise TypeError(msg)
-    workspaces = tuple(_parse_workspace(item) for item in cast(list[object], workspaces_raw))
-    return ReviewVariantState(comments=comments, workspaces=workspaces)
+    layouts = tuple(_parse_layout(item) for item in cast(list[object], layouts_raw))
+    return ReviewVariantState(comments=comments, layouts=layouts)
 
 
-def _parse_workspace(raw: object) -> ReviewWorkspace:
-    data = _require_object(raw, "review workspace must be an object")
-    workspace_id = data.get("id")
+def _parse_layout(raw: object) -> ReviewLayout:
+    data = _require_object(raw, "review layout must be an object")
+    layout_id = data.get("id")
     name = data.get("name")
     rows_raw = data.get("rows")
-    if not isinstance(workspace_id, str) or not workspace_id:
-        msg = "review workspace id must be a non-empty string"
+    if not isinstance(layout_id, str) or not layout_id:
+        msg = "review layout id must be a non-empty string"
         raise ValueError(msg)
     if not isinstance(name, str) or not name.strip():
-        msg = "review workspace name must be a non-empty string"
+        msg = "review layout name must be a non-empty string"
         raise ValueError(msg)
     if not isinstance(rows_raw, list):
-        msg = "review workspace rows must be a list"
+        msg = "review layout rows must be a list"
         raise TypeError(msg)
-    rows = tuple(_parse_workspace_row(item) for item in cast(list[object], rows_raw))
-    return ReviewWorkspace(id=workspace_id, name=name, rows=rows)
+    rows = tuple(_parse_layout_row(item) for item in cast(list[object], rows_raw))
+    return ReviewLayout(id=layout_id, name=name, rows=rows)
 
 
-def _parse_workspace_row(raw: object) -> ReviewWorkspaceRow:
-    data = _require_object(raw, "review workspace row must be an object")
+def _parse_layout_row(raw: object) -> ReviewLayoutRow:
+    data = _require_object(raw, "review layout row must be an object")
     file_id = data.get("file_id")
     mute = data.get("mute", False)
     solo = data.get("solo", False)
     gain = data.get("gain", 0.0)
     balance = data.get("balance", 0.0)
     if not isinstance(file_id, str) or not file_id:
-        msg = "review workspace row file_id must be a non-empty string"
+        msg = "review layout row file_id must be a non-empty string"
         raise ValueError(msg)
     if not isinstance(mute, bool) or not isinstance(solo, bool):
-        msg = "review workspace row mute and solo must be booleans"
+        msg = "review layout row mute and solo must be booleans"
         raise TypeError(msg)
     if isinstance(gain, bool) or not isinstance(gain, (int, float)):
-        msg = "review workspace row gain must be a number"
+        msg = "review layout row gain must be a number"
         raise TypeError(msg)
     if isinstance(balance, bool) or not isinstance(balance, (int, float)):
-        msg = "review workspace row balance must be a number"
+        msg = "review layout row balance must be a number"
         raise TypeError(msg)
-    return ReviewWorkspaceRow(
+    return ReviewLayoutRow(
         file_id=file_id,
         mute=mute,
         solo=solo,

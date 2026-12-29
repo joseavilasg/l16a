@@ -1,4 +1,4 @@
-"""Receives the progress of an album build."""
+"""Receives the progress of a workspace build."""
 
 from typing import Protocol
 
@@ -7,7 +7,7 @@ from l16a.domain.render import RenderResult
 
 
 class BuildObserver(Protocol):
-    """Observe each version while an album is being built."""
+    """Observe each version while a workspace is being built."""
 
     def version_started(self, name: str, duration_seconds: float) -> None:
         """Report that `name` is about to encode, with its total duration."""

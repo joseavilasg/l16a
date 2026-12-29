@@ -3,18 +3,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useNavigate, useParams } from "react-router";
 import styles from "./App.module.css";
 import {
-  type AlbumSummary,
   channelRowId,
   createSubtraction,
-  fetchAlbum,
-  fetchAlbums,
   fetchCatalog,
   fetchReview,
+  fetchWorkspace,
+  fetchWorkspaces,
   parseChannelRowId,
-  type ReviewAlbum,
   type ReviewCatalog,
   type ReviewComment,
   type ReviewFile,
+  type ReviewLayout,
   type ReviewState,
   type ReviewVariantState,
   type ReviewWorkspace,
@@ -22,16 +21,17 @@ import {
   saveFinalVersion,
   saveReview,
   type TrackVersion,
+  type WorkspaceSummary,
 } from "./api/review";
 import { Icon } from "./components/icons/Icon";
+import { LayoutPanel } from "./components/LayoutPanel/LayoutPanel";
+import { DEFAULT_TRACK_MIX_STATE, type TrackMixMap } from "./components/LayoutPanel/trackMix";
 import { LibraryPanel } from "./components/LibraryPanel/LibraryPanel";
 import { type ReviewSaveStatus, RightPanel } from "./components/RightPanel/RightPanel";
 import { ThemeSwitcher } from "./components/ThemeSwitcher/ThemeSwitcher";
-import { DEFAULT_TRACK_MIX_STATE, type TrackMixMap } from "./components/WorkspacePanel/trackMix";
-import { WorkspacePanel } from "./components/WorkspacePanel/WorkspacePanel";
 import {
-  defaultWorkspaceFiles,
-  defaultWorkspaceName,
+  defaultLayoutFiles,
+  defaultLayoutName,
   filterCatalog,
   modelInfo,
   REVIEW_VARIANTS,
@@ -39,12 +39,12 @@ import {
   trackDisplayLabel,
 } from "./lib/catalog";
 import {
+  layoutPath,
+  layoutRouteSlugs,
   parseTrackNumber,
   parseVariantSlug,
-  resolveWorkspaceIndex,
+  resolveLayoutIndex,
   reviewPath,
-  workspacePath,
-  workspaceRouteSlugs,
 } from "./lib/routes";
 import {
   automaticFormulaName,
@@ -60,7 +60,7 @@ import {
 } from "./lib/subtractions";
 import { ThemeProvider } from "./theme/ThemeProvider";
 
-interface WorkspaceRow {
+interface LayoutRow {
   fileId: string;
   mute: boolean;
   solo: boolean;
@@ -68,10 +68,10 @@ interface WorkspaceRow {
   balance: number;
 }
 
-interface WorkspaceTab {
+interface LayoutTab {
   id: string;
   name: string;
-  rows: WorkspaceRow[];
+  rows: LayoutRow[];
 }
 
 interface PanelVisibility {
@@ -121,26 +121,26 @@ function normalizeFinalLabel(label: string): string {
   return label.trim().toUpperCase();
 }
 
-function createEmptyWorkspaces(): Record<ReviewVariant, WorkspaceTab[]> {
-  const result = {} as Record<ReviewVariant, WorkspaceTab[]>;
+function createEmptyLayouts(): Record<ReviewVariant, LayoutTab[]> {
+  const result = {} as Record<ReviewVariant, LayoutTab[]>;
   for (const variant of REVIEW_VARIANTS) {
     result[variant] = [];
   }
   return result;
 }
 
-function defaultRows(fileIds: string[]): WorkspaceRow[] {
+function defaultRows(fileIds: string[]): LayoutRow[] {
   return fileIds.map((fileId) => ({ ...DEFAULT_TRACK_MIX_STATE, fileId }));
 }
 
-function createInitialWorkspaces(catalog: ReviewCatalog): Record<ReviewVariant, WorkspaceTab[]> {
-  const result = {} as Record<ReviewVariant, WorkspaceTab[]>;
+function createInitialLayouts(catalog: ReviewCatalog): Record<ReviewVariant, LayoutTab[]> {
+  const result = {} as Record<ReviewVariant, LayoutTab[]>;
   for (const variant of REVIEW_VARIANTS) {
-    const files = defaultWorkspaceFiles(catalog, variant);
+    const files = defaultLayoutFiles(catalog, variant);
     result[variant] = [
       {
-        id: "workspace-1",
-        name: defaultWorkspaceName(variant),
+        id: "layout-1",
+        name: defaultLayoutName(variant),
         rows: defaultRows(files.map((file) => file.id)),
       },
     ];
@@ -148,11 +148,11 @@ function createInitialWorkspaces(catalog: ReviewCatalog): Record<ReviewVariant, 
   return result;
 }
 
-function workspacesToReview(workspaces: WorkspaceTab[]): ReviewWorkspace[] {
-  return workspaces.map((workspace) => ({
-    id: workspace.id,
-    name: workspace.name,
-    rows: workspace.rows.map((row) => ({
+function layoutsToReview(layouts: LayoutTab[]): ReviewLayout[] {
+  return layouts.map((layout) => ({
+    id: layout.id,
+    name: layout.name,
+    rows: layout.rows.map((row) => ({
       balance: row.balance,
       file_id: row.fileId,
       gain: row.gain,
@@ -162,14 +162,14 @@ function workspacesToReview(workspaces: WorkspaceTab[]): ReviewWorkspace[] {
   }));
 }
 
-function reviewWorkspacesToTabs(
-  saved: ReviewWorkspace[],
+function reviewLayoutsToTabs(
+  saved: ReviewLayout[],
   knownFileIds: ReadonlySet<string>,
-): WorkspaceTab[] {
-  return saved.map((workspace) => ({
-    id: workspace.id,
-    name: workspace.name,
-    rows: workspace.rows
+): LayoutTab[] {
+  return saved.map((layout) => ({
+    id: layout.id,
+    name: layout.name,
+    rows: layout.rows
       .filter((row) => knownFileIds.has(row.file_id))
       .map((row) => ({
         balance: row.balance,
@@ -223,36 +223,36 @@ function catalogFiles(catalog: ReviewCatalog): ReviewFile[] {
   return [...inputs, ...catalog.outputs];
 }
 
-function hydrateWorkspaces(
+function hydrateLayouts(
   catalog: ReviewCatalog,
   state: ReviewState,
   project: string,
-): Record<ReviewVariant, WorkspaceTab[]> {
+): Record<ReviewVariant, LayoutTab[]> {
   const knownFileIds = new Set(catalogFiles(catalog).map((file) => file.id));
-  const defaults = createInitialWorkspaces(catalog);
-  const workspaces = {} as Record<ReviewVariant, WorkspaceTab[]>;
+  const defaults = createInitialLayouts(catalog);
+  const layouts = {} as Record<ReviewVariant, LayoutTab[]>;
   const savedTrack = state.tracks[project];
   for (const variant of REVIEW_VARIANTS) {
-    const saved = savedTrack?.variants[variant]?.workspaces ?? [];
-    const hydrated = reviewWorkspacesToTabs(saved, knownFileIds);
-    workspaces[variant] = hydrated.length > 0 ? hydrated : (defaults[variant] ?? []);
+    const saved = savedTrack?.variants[variant]?.layouts ?? [];
+    const hydrated = reviewLayoutsToTabs(saved, knownFileIds);
+    layouts[variant] = hydrated.length > 0 ? hydrated : (defaults[variant] ?? []);
   }
-  return workspaces;
+  return layouts;
 }
 
-function nextWorkspaceId(workspaces: WorkspaceTab[]): string {
-  const ids = new Set(workspaces.map((workspace) => workspace.id));
+function nextLayoutId(layouts: LayoutTab[]): string {
+  const ids = new Set(layouts.map((layout) => layout.id));
   let index = 1;
-  while (ids.has(`workspace-${index.toString()}`)) {
+  while (ids.has(`layout-${index.toString()}`)) {
     index += 1;
   }
-  return `workspace-${index.toString()}`;
+  return `layout-${index.toString()}`;
 }
 
-function updateVariantWorkspaces(
+function updateVariantLayouts(
   state: ReviewState,
   project: string,
-  workspacesByVariant: Record<ReviewVariant, WorkspaceTab[]>,
+  layoutsByVariant: Record<ReviewVariant, LayoutTab[]>,
 ): ReviewState {
   const track = state.tracks[project] ?? { variants: {} };
   const variants: Record<string, ReviewVariantState> = { ...track.variants };
@@ -260,7 +260,7 @@ function updateVariantWorkspaces(
     const existing = variants[variant] ?? { comments: [] };
     variants[variant] = {
       ...existing,
-      workspaces: workspacesToReview(workspacesByVariant[variant] ?? []),
+      layouts: layoutsToReview(layoutsByVariant[variant] ?? []),
     };
   }
   return {
@@ -272,9 +272,9 @@ function updateVariantWorkspaces(
   };
 }
 
-function activeMixFromWorkspace(workspace: WorkspaceTab | undefined): TrackMixMap {
+function activeMixFromLayout(layout: LayoutTab | undefined): TrackMixMap {
   const mix: TrackMixMap = {};
-  for (const row of workspace?.rows ?? []) {
+  for (const row of layout?.rows ?? []) {
     mix[row.fileId] = {
       balance: row.balance,
       gain: row.gain,
@@ -299,18 +299,18 @@ function newCommentId(): string {
 function ReviewShell() {
   const navigate = useNavigate();
   const params = useParams();
-  const albumSlug = params.albumSlug ?? "";
+  const workspaceSlug = params.workspaceSlug ?? "";
   const routeTrackNumber = parseTrackNumber(params.trackNumber);
   const routeVariant = parseVariantSlug(params.variantSlug);
-  const workspaceSlugParam = params.workspaceSlug;
+  const layoutSlugParam = params.layoutSlug;
   const activeVariant = routeVariant ?? "Instrumental";
-  const [albums, setAlbums] = useState<AlbumSummary[] | null>(null);
-  const [album, setAlbum] = useState<ReviewAlbum | null>(null);
+  const [workspaces, setWorkspaces] = useState<WorkspaceSummary[] | null>(null);
+  const [workspace, setWorkspace] = useState<ReviewWorkspace | null>(null);
   const [catalog, setCatalog] = useState<ReviewCatalog | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
-  const [workspacesByVariant, setWorkspacesByVariant] =
-    useState<Record<ReviewVariant, WorkspaceTab[]>>(createEmptyWorkspaces);
+  const [layoutsByVariant, setLayoutsByVariant] =
+    useState<Record<ReviewVariant, LayoutTab[]>>(createEmptyLayouts);
   const [panels, setPanels] = useState<PanelVisibility>(readStoredPanels);
   const showLibrary = panels.library;
   const showRight = panels.right;
@@ -349,9 +349,9 @@ function ReviewShell() {
   const saveInFlightRef = useRef(false);
   const pendingSaveRef = useRef<{ slug: string; next: ReviewState } | null>(null);
   const hydratedKeyRef = useRef<string | null>(null);
-  const hydratedWorkspacesRef = useRef<Record<ReviewVariant, WorkspaceTab[]> | null>(null);
-  const pendingHydrationRef = useRef<Record<ReviewVariant, WorkspaceTab[]> | null>(null);
-  const lastActiveWorkspaceIdRef = useRef("");
+  const hydratedLayoutsRef = useRef<Record<ReviewVariant, LayoutTab[]> | null>(null);
+  const pendingHydrationRef = useRef<Record<ReviewVariant, LayoutTab[]> | null>(null);
+  const lastActiveLayoutIdRef = useRef("");
 
   const applyReviewState = useCallback((next: ReviewState | null) => {
     reviewStateRef.current = next;
@@ -479,18 +479,18 @@ function ReviewShell() {
 
   useEffect(() => {
     let cancelled = false;
-    fetchAlbums()
+    fetchWorkspaces()
       .then((items) => {
         if (!cancelled) {
-          setAlbums(items);
+          setWorkspaces(items);
         }
       })
       .catch((reason: unknown) => {
         if (!cancelled) {
-          setAlbums([]);
+          setWorkspaces([]);
           setError(
             (current) =>
-              current ?? (reason instanceof Error ? reason.message : "Could not load albums"),
+              current ?? (reason instanceof Error ? reason.message : "Could not load workspaces"),
           );
         }
       });
@@ -500,13 +500,13 @@ function ReviewShell() {
   }, []);
 
   useEffect(() => {
-    if (albums && !albumSlug && albums.length > 0) {
-      const first = albums[0];
+    if (workspaces && !workspaceSlug && workspaces.length > 0) {
+      const first = workspaces[0];
       if (first) {
         navigate(reviewPath(first.slug, 1, "Instrumental"), { replace: true });
       }
     }
-  }, [albumSlug, albums, navigate]);
+  }, [workspaceSlug, workspaces, navigate]);
 
   useEffect(() => {
     return () => {
@@ -528,16 +528,16 @@ function ReviewShell() {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
-    if (!albumSlug) {
-      setAlbum(null);
+    if (!workspaceSlug) {
+      setWorkspace(null);
       applyReviewState(null);
       return;
     }
     let cancelled = false;
-    setAlbum(null);
+    setWorkspace(null);
     applyReviewState(null);
     setReviewSaveStatus("idle");
-    fetchReview(albumSlug)
+    fetchReview(workspaceSlug)
       .then((loaded) => {
         if (!cancelled) {
           applyReviewState(loaded);
@@ -549,44 +549,45 @@ function ReviewShell() {
           setReviewSaveStatus("error");
         }
       });
-    fetchAlbum(albumSlug)
+    fetchWorkspace(workspaceSlug)
       .then((loaded) => {
         if (!cancelled) {
-          setAlbum(loaded);
+          setWorkspace(loaded);
         }
       })
       .catch((reason: unknown) => {
         if (!cancelled) {
           setError(
             (current) =>
-              current ?? (reason instanceof Error ? reason.message : "Could not load album"),
+              current ?? (reason instanceof Error ? reason.message : "Could not load workspace"),
           );
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [albumSlug, applyReviewState]);
+  }, [workspaceSlug, applyReviewState]);
 
-  const selectedTrack = album?.tracks.find((track) => track.number === routeTrackNumber) ?? null;
+  const selectedTrack =
+    workspace?.tracks.find((track) => track.number === routeTrackNumber) ?? null;
 
   useEffect(() => {
-    if (!album) {
+    if (!workspace) {
       return;
     }
-    const firstTrack = album.tracks[0]?.number;
+    const firstTrack = workspace.tracks[0]?.number;
     if (firstTrack === undefined) {
       return;
     }
     const requestedTrack = parseTrackNumber(params.trackNumber);
-    const trackNumber = album.tracks.some((track) => track.number === requestedTrack)
+    const trackNumber = workspace.tracks.some((track) => track.number === requestedTrack)
       ? (requestedTrack ?? firstTrack)
       : firstTrack;
     const variant = parseVariantSlug(params.variantSlug) ?? "Instrumental";
     if (trackNumber !== requestedTrack || variant !== parseVariantSlug(params.variantSlug)) {
-      navigate(reviewPath(albumSlug, trackNumber, variant), { replace: true });
+      navigate(reviewPath(workspaceSlug, trackNumber, variant), { replace: true });
     }
-  }, [album, albumSlug, navigate, params.trackNumber, params.variantSlug]);
+  }, [workspace, workspaceSlug, navigate, params.trackNumber, params.variantSlug]);
   const finalVersionByVariant = useMemo(() => {
     const map = new Map<string, TrackVersion>();
     for (const version of selectedTrack?.versions ?? []) {
@@ -610,15 +611,15 @@ function ReviewShell() {
       return;
     }
     let cancelled = false;
-    const project = selectedTrack.project;
+    const project = selectedTrack.audiost_project;
     hydratedKeyRef.current = null;
-    hydratedWorkspacesRef.current = null;
+    hydratedLayoutsRef.current = null;
     pendingHydrationRef.current = null;
     setCatalog(null);
     setFilter("");
     setSelectedTime(0);
     setSeekRequest(null);
-    setWorkspacesByVariant(createEmptyWorkspaces());
+    setLayoutsByVariant(createEmptyLayouts());
     fetchCatalog(project)
       .then((loaded) => {
         if (cancelled) {
@@ -637,29 +638,29 @@ function ReviewShell() {
   }, [selectedTrack]);
 
   useEffect(() => {
-    if (!catalog || !reviewState || !selectedTrack || !albumSlug) {
+    if (!catalog || !reviewState || !selectedTrack || !workspaceSlug) {
       return;
     }
-    const key = `${albumSlug}|${selectedTrack.project}`;
+    const key = `${workspaceSlug}|${selectedTrack.audiost_project}`;
     if (hydratedKeyRef.current === key) {
       return;
     }
-    const hydrated = hydrateWorkspaces(catalog, reviewState, selectedTrack.project);
+    const hydrated = hydrateLayouts(catalog, reviewState, selectedTrack.audiost_project);
     hydratedKeyRef.current = key;
-    hydratedWorkspacesRef.current = hydrated;
+    hydratedLayoutsRef.current = hydrated;
     pendingHydrationRef.current = hydrated;
-    setWorkspacesByVariant(hydrated);
-  }, [albumSlug, catalog, reviewState, selectedTrack]);
+    setLayoutsByVariant(hydrated);
+  }, [workspaceSlug, catalog, reviewState, selectedTrack]);
 
   useEffect(() => {
     if (
       !selectedTrack ||
-      !albumSlug ||
-      hydratedKeyRef.current !== `${albumSlug}|${selectedTrack.project}`
+      !workspaceSlug ||
+      hydratedKeyRef.current !== `${workspaceSlug}|${selectedTrack.audiost_project}`
     ) {
       return;
     }
-    if (workspacesByVariant === hydratedWorkspacesRef.current) {
+    if (layoutsByVariant === hydratedLayoutsRef.current) {
       pendingHydrationRef.current = null;
       return;
     }
@@ -667,13 +668,13 @@ function ReviewShell() {
       return;
     }
     const current = reviewStateRef.current ?? emptyReviewState();
-    const next = updateVariantWorkspaces(current, selectedTrack.project, workspacesByVariant);
+    const next = updateVariantLayouts(current, selectedTrack.audiost_project, layoutsByVariant);
     if (next === current) {
       return;
     }
     applyReviewState(next);
-    scheduleReviewSave(albumSlug, next);
-  }, [albumSlug, applyReviewState, scheduleReviewSave, selectedTrack, workspacesByVariant]);
+    scheduleReviewSave(workspaceSlug, next);
+  }, [workspaceSlug, applyReviewState, scheduleReviewSave, selectedTrack, layoutsByVariant]);
 
   const filesById = useMemo(() => {
     const map = new Map<string, ReviewFile>();
@@ -685,61 +686,56 @@ function ReviewShell() {
     return map;
   }, [catalog]);
 
-  const variantWorkspaces = workspacesByVariant[activeVariant] ?? [];
-  const workspaceSlugs = useMemo(() => workspaceRouteSlugs(variantWorkspaces), [variantWorkspaces]);
-  const slugMatches =
-    workspaceSlugParam !== undefined && workspaceSlugs.includes(workspaceSlugParam);
+  const variantLayouts = layoutsByVariant[activeVariant] ?? [];
+  const layoutSlugs = useMemo(() => layoutRouteSlugs(variantLayouts), [variantLayouts]);
+  const slugMatches = layoutSlugParam !== undefined && layoutSlugs.includes(layoutSlugParam);
   const rememberedIndex =
-    workspaceSlugParam !== undefined && !slugMatches
-      ? variantWorkspaces.findIndex(
-          (workspace) => workspace.id === lastActiveWorkspaceIdRef.current,
-        )
+    layoutSlugParam !== undefined && !slugMatches
+      ? variantLayouts.findIndex((layout) => layout.id === lastActiveLayoutIdRef.current)
       : -1;
-  const activeWorkspaceIndex =
-    rememberedIndex >= 0
-      ? rememberedIndex
-      : resolveWorkspaceIndex(variantWorkspaces, workspaceSlugParam);
-  const activeWorkspace = variantWorkspaces[activeWorkspaceIndex];
-  const activeWorkspaceId = activeWorkspace?.id ?? "";
+  const activeLayoutIndex =
+    rememberedIndex >= 0 ? rememberedIndex : resolveLayoutIndex(variantLayouts, layoutSlugParam);
+  const activeLayout = variantLayouts[activeLayoutIndex];
+  const activeLayoutId = activeLayout?.id ?? "";
 
   useEffect(() => {
-    if (activeWorkspaceId) {
-      lastActiveWorkspaceIdRef.current = activeWorkspaceId;
+    if (activeLayoutId) {
+      lastActiveLayoutIdRef.current = activeLayoutId;
     }
-  }, [activeWorkspaceId]);
+  }, [activeLayoutId]);
 
   useEffect(() => {
-    if (!albumSlug || !selectedTrack || !routeVariant || variantWorkspaces.length === 0) {
+    if (!workspaceSlug || !selectedTrack || !routeVariant || variantLayouts.length === 0) {
       return;
     }
-    const activeSlug = workspaceSlugs[activeWorkspaceIndex];
-    if (activeSlug && workspaceSlugParam !== activeSlug) {
-      navigate(workspacePath(albumSlug, selectedTrack.number, activeVariant, activeSlug), {
+    const activeSlug = layoutSlugs[activeLayoutIndex];
+    if (activeSlug && layoutSlugParam !== activeSlug) {
+      navigate(layoutPath(workspaceSlug, selectedTrack.number, activeVariant, activeSlug), {
         replace: true,
       });
     }
   }, [
     activeVariant,
-    activeWorkspaceIndex,
-    albumSlug,
+    activeLayoutIndex,
+    workspaceSlug,
     navigate,
     routeVariant,
     selectedTrack,
-    variantWorkspaces.length,
-    workspaceSlugParam,
-    workspaceSlugs,
+    variantLayouts.length,
+    layoutSlugParam,
+    layoutSlugs,
   ]);
 
   const formulaScope =
-    albumSlug && selectedTrack
-      ? formulaScopeKey(albumSlug, selectedTrack.number, activeVariant)
+    workspaceSlug && selectedTrack
+      ? formulaScopeKey(workspaceSlug, selectedTrack.number, activeVariant)
       : "";
 
   useEffect(() => {
     setFormulas(formulaScope ? loadFormulas(formulaScope) : []);
   }, [formulaScope]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset transient subtraction state when the scope or workspace changes
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset transient subtraction state when the scope or layout changes
   useEffect(() => {
     subtractionAbortRef.current?.abort();
     subtractionAbortRef.current = null;
@@ -749,7 +745,7 @@ function ReviewShell() {
     clearSubtractionError();
     setVirtualRows([]);
     setSelectionRequest(null);
-  }, [formulaScope, activeWorkspaceId]);
+  }, [formulaScope, activeLayoutId]);
 
   useEffect(() => {
     return () => {
@@ -794,10 +790,10 @@ function ReviewShell() {
 
   const activeFiles = useMemo(
     () =>
-      (activeWorkspace?.rows ?? [])
+      (activeLayout?.rows ?? [])
         .map((row) => filesById.get(row.fileId))
         .filter((file): file is ReviewFile => file !== undefined),
-    [activeWorkspace, filesById],
+    [activeLayout, filesById],
   );
 
   const virtualFiles = useMemo<ReviewFile[]>(
@@ -824,14 +820,11 @@ function ReviewShell() {
     [virtualRows],
   );
 
-  const workspaceFiles = useMemo(
-    () => [...activeFiles, ...virtualFiles],
-    [activeFiles, virtualFiles],
-  );
+  const layoutFiles = useMemo(() => [...activeFiles, ...virtualFiles], [activeFiles, virtualFiles]);
 
-  const activeMix = useMemo(() => activeMixFromWorkspace(activeWorkspace), [activeWorkspace]);
+  const activeMix = useMemo(() => activeMixFromLayout(activeLayout), [activeLayout]);
 
-  const activeWorkspaceFileIds = useMemo(() => {
+  const activeLayoutFileIds = useMemo(() => {
     const ids = new Set<string>();
     for (const file of activeFiles) {
       ids.add(file.id);
@@ -849,20 +842,20 @@ function ReviewShell() {
 
   const activeComments: ReviewComment[] =
     (selectedTrack && reviewState
-      ? reviewState.tracks[selectedTrack.project]?.variants[activeVariant]?.comments
+      ? reviewState.tracks[selectedTrack.audiost_project]?.variants[activeVariant]?.comments
       : undefined) ?? [];
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset the selected note when the view changes
   useEffect(() => {
     setSelectedCommentIds([]);
-  }, [albumSlug, activeVariant, selectedTrack?.project]);
+  }, [workspaceSlug, activeVariant, selectedTrack?.audiost_project]);
 
   const addComment = (text: string, timeSeconds: number | null, track: string | null) => {
-    if (!selectedTrack || !albumSlug) {
+    if (!selectedTrack || !workspaceSlug) {
       return;
     }
     const current = reviewStateRef.current ?? emptyReviewState();
-    const project = selectedTrack.project;
+    const project = selectedTrack.audiost_project;
     const trackState = current.tracks[project] ?? { variants: {} };
     const variantState = trackState.variants[activeVariant] ?? { comments: [] };
     const comment: ReviewComment = {
@@ -887,15 +880,15 @@ function ReviewShell() {
       version: current.version,
     };
     applyReviewState(next);
-    scheduleReviewSave(albumSlug, next, true);
+    scheduleReviewSave(workspaceSlug, next, true);
   };
 
   const updateActiveComments = (update: (comments: ReviewComment[]) => ReviewComment[]) => {
-    if (!selectedTrack || !albumSlug) {
+    if (!selectedTrack || !workspaceSlug) {
       return;
     }
     const current = reviewStateRef.current ?? emptyReviewState();
-    const project = selectedTrack.project;
+    const project = selectedTrack.audiost_project;
     const trackState = current.tracks[project] ?? { variants: {} };
     const variantState = trackState.variants[activeVariant] ?? { comments: [] };
     const next: ReviewState = {
@@ -914,7 +907,7 @@ function ReviewShell() {
       version: current.version,
     };
     applyReviewState(next);
-    scheduleReviewSave(albumSlug, next, true);
+    scheduleReviewSave(workspaceSlug, next, true);
   };
 
   const editComment = (commentId: string, text: string) => {
@@ -950,39 +943,39 @@ function ReviewShell() {
     setSeekRequest({ time: target.time_seconds, token: seekTokenRef.current });
   };
 
-  const workspaceTrackLabels = useMemo(
+  const layoutTrackLabels = useMemo(
     () => [
       ...new Set(
-        workspaceFiles
+        layoutFiles
           .map((file) => trackDisplayLabel(file).trim())
           .filter((label) => label.length > 0),
       ),
     ],
-    [workspaceFiles],
+    [layoutFiles],
   );
 
-  const addFileToWorkspace = (file: ReviewFile) => {
-    setWorkspacesByVariant((current) => {
+  const addFileToLayout = (file: ReviewFile) => {
+    setLayoutsByVariant((current) => {
       const list = current[activeVariant];
       const index = Math.max(
         0,
-        list.findIndex((workspace) => workspace.id === activeWorkspaceId),
+        list.findIndex((layout) => layout.id === activeLayoutId),
       );
-      const workspace = list[index];
-      if (!workspace) {
+      const layout = list[index];
+      if (!layout) {
         return current;
       }
       const additions = expandChannelInput(file).filter(
-        (item) => !workspace.rows.some((row) => row.fileId === item.id),
+        (item) => !layout.rows.some((row) => row.fileId === item.id),
       );
       if (additions.length === 0) {
         return current;
       }
       const nextList = [...list];
       nextList[index] = {
-        ...workspace,
+        ...layout,
         rows: [
-          ...workspace.rows,
+          ...layout.rows,
           ...additions.map((item) => ({
             balance: 0,
             fileId: item.id,
@@ -999,70 +992,70 @@ function ReviewShell() {
   const addFileById = (fileId: string) => {
     const file = filesById.get(fileId);
     if (file) {
-      addFileToWorkspace(file);
+      addFileToLayout(file);
     }
   };
 
   const removeChannelGroup = (sourceFileId: string) => {
-    setWorkspacesByVariant((current) => {
+    setLayoutsByVariant((current) => {
       const list = current[activeVariant];
       const index = Math.max(
         0,
-        list.findIndex((workspace) => workspace.id === activeWorkspaceId),
+        list.findIndex((layout) => layout.id === activeLayoutId),
       );
-      const workspace = list[index];
-      if (!workspace) {
+      const layout = list[index];
+      if (!layout) {
         return current;
       }
-      const rows = workspace.rows.filter(
+      const rows = layout.rows.filter(
         (row) => parseChannelRowId(row.fileId).fileId !== sourceFileId,
       );
-      if (rows.length === workspace.rows.length) {
+      if (rows.length === layout.rows.length) {
         return current;
       }
       const nextList = [...list];
-      nextList[index] = { ...workspace, rows };
+      nextList[index] = { ...layout, rows };
       return { ...current, [activeVariant]: nextList };
     });
   };
 
-  const removeFileFromWorkspace = (fileId: string) => {
+  const removeFileFromLayout = (fileId: string) => {
     if (virtualRows.some((row) => row.fileId === fileId)) {
       setVirtualRows((current) => current.filter((row) => row.fileId !== fileId));
       return;
     }
-    setWorkspacesByVariant((current) => {
+    setLayoutsByVariant((current) => {
       const list = current[activeVariant];
       const index = Math.max(
         0,
-        list.findIndex((workspace) => workspace.id === activeWorkspaceId),
+        list.findIndex((layout) => layout.id === activeLayoutId),
       );
-      const workspace = list[index];
-      if (!workspace) {
+      const layout = list[index];
+      if (!layout) {
         return current;
       }
       const nextList = [...list];
       nextList[index] = {
-        ...workspace,
-        rows: workspace.rows.filter((row) => row.fileId !== fileId),
+        ...layout,
+        rows: layout.rows.filter((row) => row.fileId !== fileId),
       };
       return { ...current, [activeVariant]: nextList };
     });
   };
 
   const updateActiveMix = (mix: TrackMixMap) => {
-    setWorkspacesByVariant((current) => {
+    setLayoutsByVariant((current) => {
       const list = current[activeVariant] ?? [];
       const index = Math.max(
         0,
-        list.findIndex((workspace) => workspace.id === activeWorkspaceId),
+        list.findIndex((layout) => layout.id === activeLayoutId),
       );
-      const workspace = list[index];
-      if (!workspace) {
+      const layout = list[index];
+      if (!layout) {
         return current;
       }
       let changed = false;
-      const rows = workspace.rows.map((row) => {
+      const rows = layout.rows.map((row) => {
         const state = mix[row.fileId];
         if (!state) {
           return row;
@@ -1088,19 +1081,19 @@ function ReviewShell() {
         return current;
       }
       const nextList = [...list];
-      nextList[index] = { ...workspace, rows };
+      nextList[index] = { ...layout, rows };
       return { ...current, [activeVariant]: nextList };
     });
   };
 
   const selectFinalVersion = (fileId: string | null) => {
-    if (!selectedTrack || !albumSlug) {
+    if (!selectedTrack || !workspaceSlug) {
       return;
     }
     setReviewSaveStatus("saving");
-    saveFinalVersion(albumSlug, selectedTrack.number, activeVariant, fileId)
+    saveFinalVersion(workspaceSlug, selectedTrack.number, activeVariant, fileId)
       .then((updated) => {
-        setAlbum(updated);
+        setWorkspace(updated);
         setReviewSaveStatus("saved");
       })
       .catch(() => {
@@ -1108,70 +1101,70 @@ function ReviewShell() {
       });
   };
 
-  const newWorkspace = () => {
-    const list = workspacesByVariant[activeVariant] ?? [];
-    const created: WorkspaceTab = {
-      id: nextWorkspaceId(list),
-      name: `Workspace ${(list.length + 1).toString()}`,
+  const newLayout = () => {
+    const list = layoutsByVariant[activeVariant] ?? [];
+    const created: LayoutTab = {
+      id: nextLayoutId(list),
+      name: `Layout ${(list.length + 1).toString()}`,
       rows: [],
     };
     const nextList = [...list, created];
-    lastActiveWorkspaceIdRef.current = created.id;
-    setWorkspacesByVariant((current) => ({
+    lastActiveLayoutIdRef.current = created.id;
+    setLayoutsByVariant((current) => ({
       ...current,
       [activeVariant]: nextList,
     }));
-    const newSlug = workspaceRouteSlugs(nextList)[list.length];
-    if (newSlug && albumSlug && selectedTrack) {
-      navigate(workspacePath(albumSlug, selectedTrack.number, activeVariant, newSlug));
+    const newSlug = layoutRouteSlugs(nextList)[list.length];
+    if (newSlug && workspaceSlug && selectedTrack) {
+      navigate(layoutPath(workspaceSlug, selectedTrack.number, activeVariant, newSlug));
     }
   };
 
-  const removeWorkspace = (workspaceId: string) => {
-    const list = workspacesByVariant[activeVariant] ?? [];
+  const removeLayout = (layoutId: string) => {
+    const list = layoutsByVariant[activeVariant] ?? [];
     if (list.length <= 1) {
       return;
     }
-    const removedIndex = list.findIndex((workspace) => workspace.id === workspaceId);
+    const removedIndex = list.findIndex((layout) => layout.id === layoutId);
     if (removedIndex === -1) {
       return;
     }
-    const nextList = list.filter((workspace) => workspace.id !== workspaceId);
+    const nextList = list.filter((layout) => layout.id !== layoutId);
     const nextIndex =
-      removedIndex < activeWorkspaceIndex
-        ? activeWorkspaceIndex - 1
-        : Math.min(activeWorkspaceIndex, nextList.length - 1);
+      removedIndex < activeLayoutIndex
+        ? activeLayoutIndex - 1
+        : Math.min(activeLayoutIndex, nextList.length - 1);
     const nextActive = nextList[nextIndex];
     if (nextActive) {
-      lastActiveWorkspaceIdRef.current = nextActive.id;
+      lastActiveLayoutIdRef.current = nextActive.id;
     }
-    setWorkspacesByVariant((current) => ({
+    setLayoutsByVariant((current) => ({
       ...current,
       [activeVariant]: nextList,
     }));
-    if (removedIndex <= activeWorkspaceIndex && albumSlug && selectedTrack) {
-      const nextSlug = workspaceRouteSlugs(nextList)[nextIndex];
+    if (removedIndex <= activeLayoutIndex && workspaceSlug && selectedTrack) {
+      const nextSlug = layoutRouteSlugs(nextList)[nextIndex];
       if (nextSlug) {
-        navigate(workspacePath(albumSlug, selectedTrack.number, activeVariant, nextSlug), {
+        navigate(layoutPath(workspaceSlug, selectedTrack.number, activeVariant, nextSlug), {
           replace: true,
         });
       }
     }
   };
 
-  const renameWorkspace = (workspaceId: string, name: string) => {
-    const nextList = (workspacesByVariant[activeVariant] ?? []).map((workspace) =>
-      workspace.id === workspaceId ? { ...workspace, name } : workspace,
+  const renameLayout = (layoutId: string, name: string) => {
+    const nextList = (layoutsByVariant[activeVariant] ?? []).map((layout) =>
+      layout.id === layoutId ? { ...layout, name } : layout,
     );
-    setWorkspacesByVariant((current) => ({
+    setLayoutsByVariant((current) => ({
       ...current,
       [activeVariant]: nextList,
     }));
-    if (activeWorkspaceId === workspaceId && albumSlug && selectedTrack) {
-      const activeIndex = nextList.findIndex((workspace) => workspace.id === workspaceId);
-      const renamedSlug = workspaceRouteSlugs(nextList)[activeIndex];
+    if (activeLayoutId === layoutId && workspaceSlug && selectedTrack) {
+      const activeIndex = nextList.findIndex((layout) => layout.id === layoutId);
+      const renamedSlug = layoutRouteSlugs(nextList)[activeIndex];
       if (renamedSlug) {
-        navigate(workspacePath(albumSlug, selectedTrack.number, activeVariant, renamedSlug), {
+        navigate(layoutPath(workspaceSlug, selectedTrack.number, activeVariant, renamedSlug), {
           replace: true,
         });
       }
@@ -1431,38 +1424,38 @@ function ReviewShell() {
         <div className={styles.headerTitle}>
           <span className={styles.brand}>l16a</span>
           <div>
-            <h1 className={styles.title}>{selectedTrack?.title ?? "Review workspace"}</h1>
+            <h1 className={styles.title}>{selectedTrack?.title ?? "Review layout"}</h1>
             <p className={styles.subtitle}>
-              {album ? `${album.artist} · ${album.album}` : "review workspace"}
+              {selectedTrack ? `${selectedTrack.artist} · ${selectedTrack.album}` : "review layout"}
             </p>
           </div>
         </div>
         <div className={styles.headerControls}>
           <select
-            aria-label="Album"
+            aria-label="Workspace"
             className={styles.headerSelect}
-            disabled={!albums || albums.length === 0}
+            disabled={!workspaces || workspaces.length === 0}
             onChange={(event) => navigate(reviewPath(event.target.value, 1, activeVariant))}
-            value={albumSlug}
+            value={workspaceSlug}
           >
-            {(albums ?? []).map((item) => (
+            {(workspaces ?? []).map((item) => (
               <option key={item.slug} value={item.slug}>
-                {item.artist} — {item.album}
+                {item.name}
               </option>
             ))}
           </select>
           <select
             aria-label="Track"
             className={styles.headerSelect}
-            disabled={!album}
+            disabled={!workspace}
             onChange={(event) => {
-              if (albumSlug) {
-                navigate(reviewPath(albumSlug, Number(event.target.value), activeVariant));
+              if (workspaceSlug) {
+                navigate(reviewPath(workspaceSlug, Number(event.target.value), activeVariant));
               }
             }}
             value={selectedTrack?.number ?? ""}
           >
-            {(album?.tracks ?? []).map((track) => (
+            {(workspace?.tracks ?? []).map((track) => (
               <option key={track.number} value={track.number}>
                 {String(track.number).padStart(2, "0")} — {track.title}
               </option>
@@ -1503,8 +1496,8 @@ function ReviewShell() {
               className={`${styles.variantTab} ${active ? styles.variantTabActive : ""}`}
               key={variant}
               onClick={() => {
-                if (albumSlug && selectedTrack) {
-                  navigate(reviewPath(albumSlug, selectedTrack.number, variant));
+                if (workspaceSlug && selectedTrack) {
+                  navigate(reviewPath(workspaceSlug, selectedTrack.number, variant));
                 }
               }}
               type="button"
@@ -1526,40 +1519,41 @@ function ReviewShell() {
             <LibraryPanel
               filter={filter}
               inputs={filteredCatalog.inputs}
-              onAddFile={addFileToWorkspace}
+              layoutIds={activeLayoutFileIds}
+              onAddFile={addFileToLayout}
               onFilterChange={setFilter}
               outputs={filteredCatalog.outputs}
-              workspaceIds={activeWorkspaceFileIds}
             />
           ) : (
             <div className={styles.panelNote}>Loading library...</div>
           )}
         </div>
-        <WorkspacePanel
-          activeWorkspaceId={activeWorkspaceId}
+        <LayoutPanel
+          activeLayoutId={activeLayoutId}
           audioUrls={virtualAudioUrls}
           comments={activeComments}
-          files={workspaceFiles}
+          files={layoutFiles}
           finalFileId={finalFileId}
+          layouts={layoutsByVariant[activeVariant] ?? []}
           onDropFileId={addFileById}
           onEditVirtual={editVirtual}
           onMixChange={updateActiveMix}
           onMoveComments={moveComments}
-          onNewWorkspace={newWorkspace}
-          onRemoveFile={removeFileFromWorkspace}
+          onNewLayout={newLayout}
+          onRemoveFile={removeFileFromLayout}
           onRemoveGroup={removeChannelGroup}
-          onRemoveWorkspace={removeWorkspace}
+          onRemoveLayout={removeLayout}
+          onRenameLayout={renameLayout}
           onRenameVirtual={renameVirtual}
-          onRenameWorkspace={renameWorkspace}
           onSelectComment={selectComments}
           onSelectionChange={setSelectedRowIds}
           onSelectionTimeChange={setSelectedTime}
-          onSelectWorkspace={(id) => {
-            const index = variantWorkspaces.findIndex((workspace) => workspace.id === id);
-            const slug = workspaceSlugs[index];
-            if (slug && albumSlug && selectedTrack) {
-              lastActiveWorkspaceIdRef.current = id;
-              navigate(workspacePath(albumSlug, selectedTrack.number, activeVariant, slug));
+          onSelectLayout={(id) => {
+            const index = variantLayouts.findIndex((layout) => layout.id === id);
+            const slug = layoutSlugs[index];
+            if (slug && workspaceSlug && selectedTrack) {
+              lastActiveLayoutIdRef.current = id;
+              navigate(layoutPath(workspaceSlug, selectedTrack.number, activeVariant, slug));
             }
           }}
           onSetFinal={selectFinalVersion}
@@ -1568,13 +1562,12 @@ function ReviewShell() {
           selectedCommentIds={selectedCommentIds}
           selectFileRequest={selectionRequest}
           variant={activeVariant}
-          workspaces={workspacesByVariant[activeVariant] ?? []}
         />
         <RightPanel
           comments={activeComments}
           finalVersion={activeFinalVersion}
           hidden={!showRight}
-          key={`${selectedTrack?.project ?? ""}-${activeVariant}`}
+          key={`${selectedTrack?.audiost_project ?? ""}-${activeVariant}`}
           notesOpen={notesOpen}
           onAddComment={addComment}
           onDeleteComment={deleteComment}
@@ -1594,6 +1587,7 @@ function ReviewShell() {
             errorTermId: subtractionErrorTermId,
             formulas,
             labelFor: termLabel,
+            layoutFiles: activeFiles,
             mixState: activeMix,
             onAddTerms: addTermsToGroup,
             onCancel: cancelSubtraction,
@@ -1606,10 +1600,9 @@ function ReviewShell() {
             selectedIds: selectedRowIds,
             subtract: subtraction.subtract,
             termOptions,
-            workspaceFiles: activeFiles,
           }}
           subtractOpen={subtractOpen}
-          trackOptions={workspaceTrackLabels}
+          trackOptions={layoutTrackLabels}
           variant={activeVariant}
         />
       </main>
@@ -1621,12 +1614,15 @@ function AppRoutes() {
   return (
     <Routes>
       <Route element={<ReviewShell />} path="/" />
-      <Route element={<ReviewShell />} path="/albums/:albumSlug" />
-      <Route element={<ReviewShell />} path="/albums/:albumSlug/tracks/:trackNumber" />
-      <Route element={<ReviewShell />} path="/albums/:albumSlug/tracks/:trackNumber/:variantSlug" />
+      <Route element={<ReviewShell />} path="/workspaces/:workspaceSlug" />
+      <Route element={<ReviewShell />} path="/workspaces/:workspaceSlug/tracks/:trackNumber" />
       <Route
         element={<ReviewShell />}
-        path="/albums/:albumSlug/tracks/:trackNumber/:variantSlug/:workspaceSlug"
+        path="/workspaces/:workspaceSlug/tracks/:trackNumber/:variantSlug"
+      />
+      <Route
+        element={<ReviewShell />}
+        path="/workspaces/:workspaceSlug/tracks/:trackNumber/:variantSlug/:layoutSlug"
       />
       <Route element={<Navigate replace to="/" />} path="*" />
     </Routes>

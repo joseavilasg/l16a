@@ -10,7 +10,7 @@ Discover what you missed. Experience what you heard.
 
 ## Usage
 
-Each album lives under `in/<album>/` with its `album.yaml` and cover; builds are written to `out/<album>/`.
+Each workspace lives under `in/<workspace>/` with its `workspace.yaml`; builds are written to `out/<workspace>/`.
 
 ```bash
 uv run --extra dev l16a match christmas-came-early
@@ -22,7 +22,7 @@ uv run --extra dev l16a pull christmas-came-early
 uv run --extra dev l16a build christmas-came-early
 ```
 
-The input and output roots default to `in` and `out`; override them with `albums_in` and `albums_out` under `[paths]` in `l16a.toml`.
+The input and output roots default to `in` and `out`; override them with `workspaces_in` and `workspaces_out` under `[paths]` in `l16a.toml`.
 
 ## Development
 

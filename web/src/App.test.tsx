@@ -10,40 +10,40 @@ function variantButton(name: RegExp): HTMLElement {
   });
 }
 
-const albums = [
+const workspaces = [
   {
-    album: "Demo",
-    artist: "Artist",
+    name: "Demo",
     slug: "demo",
     track_count: 1,
-    year: 2026,
   },
 ];
 
-type AppAlbum = {
-  album: string;
-  artist: string;
-  cover: string;
+type AppWorkspace = {
+  name: string;
   slug: string;
   tracks: {
+    album: string;
+    artist: string;
+    audiost_project: string;
+    cover: string;
     number: number;
-    project: string;
     title: string;
     versions: { audio: string; label: string }[];
+    year: number;
   }[];
-  year: number;
 };
 
-function initialAlbum(): AppAlbum {
+function initialWorkspace(): AppWorkspace {
   return {
-    album: "Demo",
-    artist: "Artist",
-    cover: "cover.png",
+    name: "Demo",
     slug: "demo",
     tracks: [
       {
+        album: "Demo",
+        artist: "Artist",
+        audiost_project: "01. Artist - Demo",
+        cover: "cover.png",
         number: 1,
-        project: "01. Artist - Demo",
         title: "Demo",
         versions: [
           {
@@ -52,9 +52,9 @@ function initialAlbum(): AppAlbum {
             label: "360RA MIX",
           },
         ],
+        year: 2026,
       },
     ],
-    year: 2026,
   };
 }
 
@@ -75,6 +75,7 @@ function outputFile(
 }
 
 const catalog = {
+  audiost_project: "01. Artist - Demo",
   inputs: [
     {
       area: "input",
@@ -134,7 +135,6 @@ const catalog = {
       "inference",
     ),
   ],
-  project: "01. Artist - Demo",
 };
 
 function jsonResponse(data: unknown): Response {
@@ -145,28 +145,28 @@ function jsonResponse(data: unknown): Response {
 }
 
 let serverReviewState: ReviewState = { tracks: {}, version: 1 };
-let serverAlbum: AppAlbum = initialAlbum();
+let serverWorkspace: AppWorkspace = initialWorkspace();
 let subtractionRequests: { add: string[]; subtract: string[] }[] = [];
 let subtractionFailure: string | null = null;
 
 function mockFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input);
-  if (url === "/api/albums") {
-    return Promise.resolve(jsonResponse(albums));
+  if (url === "/api/workspaces") {
+    return Promise.resolve(jsonResponse(workspaces));
   }
-  if (url === "/api/albums/demo") {
-    return Promise.resolve(jsonResponse(serverAlbum));
+  if (url === "/api/workspaces/demo") {
+    return Promise.resolve(jsonResponse(serverWorkspace));
   }
-  if (url === "/api/albums/demo/review") {
+  if (url === "/api/workspaces/demo/review") {
     if (init?.method === "PUT") {
       serverReviewState = JSON.parse(String(init.body)) as ReviewState;
     }
     return Promise.resolve(jsonResponse(serverReviewState));
   }
-  if (url === "/api/albums/demo/tracks/1/final" && init?.method === "PUT") {
+  if (url === "/api/workspaces/demo/tracks/1/final" && init?.method === "PUT") {
     const payload = JSON.parse(String(init.body)) as { file_id: string | null; variant: string };
     const label = payload.variant.toUpperCase();
-    const track = serverAlbum.tracks[0];
+    const track = serverWorkspace.tracks[0];
     const versions = (track?.versions ?? []).filter(
       (version) => version.label.toUpperCase() !== label,
     );
@@ -176,13 +176,15 @@ function mockFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
         versions.push({ audio: selected.relative_path, label });
       }
     }
-    serverAlbum = {
-      ...serverAlbum,
-      tracks: serverAlbum.tracks.map((item) => (item.number === 1 ? { ...item, versions } : item)),
+    serverWorkspace = {
+      ...serverWorkspace,
+      tracks: serverWorkspace.tracks.map((item) =>
+        item.number === 1 ? { ...item, versions } : item,
+      ),
     };
-    return Promise.resolve(jsonResponse(serverAlbum));
+    return Promise.resolve(jsonResponse(serverWorkspace));
   }
-  if (url === "/api/projects/01.%20Artist%20-%20Demo/catalog") {
+  if (url === "/api/audiost-projects/01.%20Artist%20-%20Demo/catalog") {
     return Promise.resolve(jsonResponse(catalog));
   }
   if (url === "/api/subtractions" && init?.method === "POST") {
@@ -220,13 +222,13 @@ function mockFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
 describe("App", () => {
   beforeEach(() => {
     serverReviewState = { tracks: {}, version: 1 };
-    serverAlbum = initialAlbum();
+    serverWorkspace = initialWorkspace();
     subtractionRequests = [];
     subtractionFailure = null;
     window.history.replaceState(
       null,
       "",
-      "/albums/demo/tracks/1/instrumental/studio-instrumentals",
+      "/workspaces/demo/tracks/1/instrumental/studio-instrumentals",
     );
     window.localStorage.clear();
     document.documentElement.dataset.theme = "";
@@ -237,7 +239,7 @@ describe("App", () => {
     vi.unstubAllGlobals();
   });
 
-  it("loads the Swiss poster header, variant tabs, library and real workspace", async () => {
+  it("loads the Swiss poster header, variant tabs, library and real layout", async () => {
     render(<App />);
 
     expect(await screen.findByRole("heading", { level: 1, name: "Demo" })).toBeInTheDocument();
@@ -249,7 +251,7 @@ describe("App", () => {
     expect(document.documentElement.dataset.theme).toBe("swiss-poster-v3");
   });
 
-  it("switches variants and keeps isolated workspaces", async () => {
+  it("switches variants and keeps isolated layouts", async () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findAllByText("studio_instrumental_mix_SW.wav");
@@ -430,7 +432,7 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Atmos" })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("filters the library, adds files and manages workspaces", async () => {
+  it("filters the library, adds files and manages layouts", async () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findAllByText("studio_instrumental_mix_SW.wav");
@@ -442,16 +444,16 @@ describe("App", () => {
     fireEvent.change(screen.getByLabelText("Filter files"), { target: { value: "" } });
 
     await user.click(
-      screen.getByRole("button", { name: "Add studio_vocals_mix_SW.wav to workspace" }),
+      screen.getByRole("button", { name: "Add studio_vocals_mix_SW.wav to layout" }),
     );
     expect(await screen.findByText("Vocals Only")).toBeInTheDocument();
     expect(screen.getAllByText("studio_vocals_mix_SW.wav").length).toBeGreaterThan(0);
 
-    await user.click(screen.getByRole("button", { name: "New workspace" }));
-    expect(screen.getByText("Workspace 2")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "New layout" }));
+    expect(screen.getByText("Layout 2")).toBeInTheDocument();
     expect(await screen.findByText("Drag files here to add tracks")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Rename Workspace 2" }));
-    const renameInput = screen.getByRole("textbox", { name: "Rename Workspace 2" });
+    await user.click(screen.getByRole("button", { name: "Rename Layout 2" }));
+    const renameInput = screen.getByRole("textbox", { name: "Rename Layout 2" });
     await user.clear(renameInput);
     await user.type(renameInput, "Mix B");
     await user.keyboard("{Enter}");
@@ -460,7 +462,7 @@ describe("App", () => {
     expect(screen.queryByText("Mix B")).not.toBeInTheDocument();
   });
 
-  it("persists workspaces with their mix state and restores them", async () => {
+  it("persists layouts with their mix state and restores them", async () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findAllByText("studio_instrumental_mix_SW.wav");
@@ -474,46 +476,41 @@ describe("App", () => {
     });
     await user.click(screen.getAllByRole("button", { name: "Solo" })[0] as HTMLElement);
     await waitFor(() => {
-      const workspaces =
-        serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.workspaces;
-      expect(workspaces?.[0]?.rows[0]).toMatchObject({
+      const layouts = serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.layouts;
+      expect(layouts?.[0]?.rows[0]).toMatchObject({
         balance: -25,
         file_id: "sw-inst",
         gain: 4,
         mute: false,
         solo: true,
       });
-      expect(workspaces?.[0]?.rows[1]).toMatchObject({
+      expect(layouts?.[0]?.rows[1]).toMatchObject({
         file_id: "res-inst",
         mute: true,
         solo: false,
       });
     });
 
-    await user.click(screen.getByRole("button", { name: "New workspace" }));
-    await user.click(screen.getByRole("button", { name: "Rename Workspace 2" }));
-    const renameInput = screen.getByRole("textbox", { name: "Rename Workspace 2" });
+    await user.click(screen.getByRole("button", { name: "New layout" }));
+    await user.click(screen.getByRole("button", { name: "Rename Layout 2" }));
+    const renameInput = screen.getByRole("textbox", { name: "Rename Layout 2" });
     await user.clear(renameInput);
     await user.type(renameInput, "Saved Mix");
     await user.keyboard("{Enter}");
     await waitFor(() => {
-      const workspaces =
-        serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.workspaces;
-      expect(workspaces?.map((workspace) => workspace.name)).toEqual([
-        "Studio instrumentals",
-        "Saved Mix",
-      ]);
+      const layouts = serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.layouts;
+      expect(layouts?.map((layout) => layout.name)).toEqual(["Studio instrumentals", "Saved Mix"]);
     });
   });
 
-  it("restores saved workspaces and their mix from review.json", async () => {
+  it("restores saved layouts and their mix from review.json", async () => {
     serverReviewState = {
       tracks: {
         "01. Artist - Demo": {
           variants: {
             Instrumental: {
               comments: [],
-              workspaces: [
+              layouts: [
                 {
                   id: "restored",
                   name: "Restored Mix",
@@ -546,7 +543,7 @@ describe("App", () => {
     render(<App />);
     await screen.findAllByText("studio_instrumental_mix_SW.wav");
 
-    await user.click(screen.getByRole("button", { name: "Add 360ra_channels.wav to workspace" }));
+    await user.click(screen.getByRole("button", { name: "Add 360ra_channels.wav to layout" }));
     expect(
       await screen.findByRole("button", { name: "Toggle 360ra_channels.wav channels" }),
     ).toBeInTheDocument();
@@ -563,7 +560,7 @@ describe("App", () => {
     await user.click(within(secondRow).getByRole("button", { name: "Solo" }));
     await waitFor(() => {
       const rows =
-        serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.workspaces?.[0]?.rows;
+        serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.layouts?.[0]?.rows;
       expect(rows?.find((row) => row.file_id === "input-360-channels::ch2")).toMatchObject({
         file_id: "input-360-channels::ch2",
         gain: 3,
@@ -579,7 +576,7 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "Remove 360ra_channels.wav group" }));
     await waitFor(() => {
       const rows =
-        serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.workspaces?.[0]?.rows;
+        serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.layouts?.[0]?.rows;
       expect(rows?.some((row) => row.file_id.startsWith("input-360-channels::ch"))).toBe(false);
     });
     expect(
@@ -595,7 +592,7 @@ describe("App", () => {
     ).toBeInTheDocument();
   });
 
-  it("persists the final version in album.yaml and clears it", async () => {
+  it("persists the final version in workspace.yaml and clears it", async () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findAllByText("studio_instrumental_mix_SW.wav");
@@ -606,7 +603,7 @@ describe("App", () => {
       }),
     );
     await waitFor(() =>
-      expect(serverAlbum.tracks[0]?.versions).toEqual(
+      expect(serverWorkspace.tracks[0]?.versions).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
             audio: "BS-Rofo-SW-Fixed/studio/postprocessed/studio_instrumental_mix_SW.wav",
@@ -627,7 +624,7 @@ describe("App", () => {
     );
     await waitFor(() =>
       expect(
-        serverAlbum.tracks[0]?.versions.some((version) => version.label === "INSTRUMENTAL"),
+        serverWorkspace.tracks[0]?.versions.some((version) => version.label === "INSTRUMENTAL"),
       ).toBe(false),
     );
     expect(variantButton(/Instrumental/)).toHaveTextContent("No final yet");
@@ -647,14 +644,14 @@ describe("App", () => {
     ).toBeGreaterThan(0);
   });
 
-  it("shows album errors and ignores unknown theme values", async () => {
+  it("shows workspace errors and ignores unknown theme values", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(() => Promise.resolve(new Response("fail", { status: 500 }))),
     );
     render(<App />);
 
-    expect(await screen.findByText("Request failed (500): /api/albums")).toBeInTheDocument();
+    expect(await screen.findByText("Request failed (500): /api/workspaces")).toBeInTheDocument();
   });
 
   it("shows the selection time in notes and saves new comments", async () => {
@@ -723,7 +720,7 @@ describe("App", () => {
     ]);
   });
 
-  it("creates general notes tagged with a workspace track", async () => {
+  it("creates general notes tagged with a layout track", async () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findAllByText("studio_instrumental_mix_SW.wav");
@@ -836,7 +833,7 @@ describe("App", () => {
       "fetch",
       vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
-        if (url === "/api/albums/demo/review" && init?.method === "PUT") {
+        if (url === "/api/workspaces/demo/review" && init?.method === "PUT") {
           const body = JSON.parse(String(init.body)) as ReviewState;
           return new Promise<Response>((resolve) => {
             pendingPuts.push({
@@ -1003,38 +1000,38 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "00:12.500000" })).toBeInTheDocument();
   });
 
-  it("updates album and track selectors", async () => {
+  it("updates workspace and track selectors", async () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findAllByText("studio_instrumental_mix_SW.wav");
 
-    await user.selectOptions(screen.getByLabelText("Album"), "demo");
+    await user.selectOptions(screen.getByLabelText("Workspace"), "demo");
     await user.selectOptions(screen.getByLabelText("Track"), "1");
 
     expect(variantButton(/Instrumental/)).toBeInTheDocument();
-    expect(within(screen.getByLabelText("Album")).getByText("Artist — Demo")).toBeInTheDocument();
+    expect(within(screen.getByLabelText("Workspace")).getByText("Demo")).toBeInTheDocument();
   });
 
-  it("redirects the root route to the first album, track and workspace name", async () => {
+  it("redirects the root route to the first workspace, track and layout name", async () => {
     window.history.replaceState(null, "", "/");
     render(<App />);
 
     expect(await screen.findByRole("heading", { level: 1, name: "Demo" })).toBeInTheDocument();
     await waitFor(() =>
       expect(window.location.pathname).toBe(
-        "/albums/demo/tracks/1/instrumental/studio-instrumentals",
+        "/workspaces/demo/tracks/1/instrumental/studio-instrumentals",
       ),
     );
   });
 
-  it("opens a deep link to a workspace by its name", async () => {
+  it("opens a deep link to a layout by its name", async () => {
     serverReviewState = {
       tracks: {
         "01. Artist - Demo": {
           variants: {
             Instrumental: {
               comments: [],
-              workspaces: [
+              layouts: [
                 { id: "ws-a", name: "My Picks", rows: [] },
                 { id: "ws-b", name: "Other", rows: [] },
               ],
@@ -1044,50 +1041,50 @@ describe("App", () => {
       },
       version: 1,
     };
-    window.history.replaceState(null, "", "/albums/demo/tracks/1/instrumental/other");
+    window.history.replaceState(null, "", "/workspaces/demo/tracks/1/instrumental/other");
     render(<App />);
 
     expect(await screen.findByRole("button", { name: "Other" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
-    expect(window.location.pathname).toBe("/albums/demo/tracks/1/instrumental/other");
+    expect(window.location.pathname).toBe("/workspaces/demo/tracks/1/instrumental/other");
   });
 
-  it("updates the URL for variant, workspace, rename and history navigation", async () => {
+  it("updates the URL for variant, layout, rename and history navigation", async () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findAllByText("studio_instrumental_mix_SW.wav");
 
     await user.click(variantButton(/Vocals Only/));
     await waitFor(() =>
-      expect(window.location.pathname).toBe("/albums/demo/tracks/1/vocals-only/studio-vocals"),
+      expect(window.location.pathname).toBe("/workspaces/demo/tracks/1/vocals-only/studio-vocals"),
     );
 
-    await user.click(screen.getByRole("button", { name: "New workspace" }));
+    await user.click(screen.getByRole("button", { name: "New layout" }));
     await waitFor(() =>
-      expect(window.location.pathname).toBe("/albums/demo/tracks/1/vocals-only/workspace-2"),
+      expect(window.location.pathname).toBe("/workspaces/demo/tracks/1/vocals-only/layout-2"),
     );
 
-    await user.click(screen.getByRole("button", { name: "Rename Workspace 2" }));
-    const renameInput = screen.getByRole("textbox", { name: "Rename Workspace 2" });
+    await user.click(screen.getByRole("button", { name: "Rename Layout 2" }));
+    const renameInput = screen.getByRole("textbox", { name: "Rename Layout 2" });
     await user.clear(renameInput);
     await user.type(renameInput, "Lead vocals");
     await user.keyboard("{Enter}");
     await waitFor(() =>
-      expect(window.location.pathname).toBe("/albums/demo/tracks/1/vocals-only/lead-vocals"),
+      expect(window.location.pathname).toBe("/workspaces/demo/tracks/1/vocals-only/lead-vocals"),
     );
 
     await user.click(screen.getByRole("button", { name: "Studio vocals" }));
     await waitFor(() =>
-      expect(window.location.pathname).toBe("/albums/demo/tracks/1/vocals-only/studio-vocals"),
+      expect(window.location.pathname).toBe("/workspaces/demo/tracks/1/vocals-only/studio-vocals"),
     );
 
     act(() => {
       window.history.back();
     });
     await waitFor(() =>
-      expect(window.location.pathname).toBe("/albums/demo/tracks/1/vocals-only/lead-vocals"),
+      expect(window.location.pathname).toBe("/workspaces/demo/tracks/1/vocals-only/lead-vocals"),
     );
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Lead vocals" })).toHaveAttribute(
@@ -1144,7 +1141,7 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "Open" }));
     await waitFor(() => expect(screen.getAllByText(/^Virtual:/).length).toBeGreaterThan(0));
 
-    await user.click(screen.getByRole("button", { name: "New workspace" }));
+    await user.click(screen.getByRole("button", { name: "New layout" }));
     await waitFor(() => expect(screen.queryByText(/^Virtual:/)).not.toBeInTheDocument());
     expect(screen.getByText("Saved formulas · 1")).toBeInTheDocument();
   });
@@ -1293,14 +1290,14 @@ describe("App", () => {
     expect(screen.getByText("Saved formulas · 0")).toBeInTheDocument();
   });
 
-  it("normalizes invalid track, variant and workspace URLs", async () => {
-    window.history.replaceState(null, "", "/albums/demo/tracks/9/not-a-variant/not-a-workspace");
+  it("normalizes invalid track, variant and layout URLs", async () => {
+    window.history.replaceState(null, "", "/workspaces/demo/tracks/9/not-a-variant/not-a-layout");
     render(<App />);
 
     expect(await screen.findByRole("heading", { level: 1, name: "Demo" })).toBeInTheDocument();
     await waitFor(() =>
       expect(window.location.pathname).toBe(
-        "/albums/demo/tracks/1/instrumental/studio-instrumentals",
+        "/workspaces/demo/tracks/1/instrumental/studio-instrumentals",
       ),
     );
   });

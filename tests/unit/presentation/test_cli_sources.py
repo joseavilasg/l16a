@@ -5,8 +5,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from l16a.application.use_cases.acquire_album import AcquireResult
-from l16a.domain.album import Album
+from l16a.application.use_cases.acquire_workspace import AcquireResult
 from l16a.domain.match import (
     MatchCandidate,
     MatchReport,
@@ -16,21 +15,22 @@ from l16a.domain.match import (
     ProviderState,
     TrackMatch,
 )
+from l16a.domain.workspace import Workspace
 from l16a.infra.settings import Settings
 from l16a.presentation import cli
 
-ALBUM = "christmas-came-early"
+WORKSPACE = "christmas-came-early"
 
 MANIFEST = """\
-artist: LISA
-album: Christmas Came Early
-year: 2026
-cover: cover.jpg
-
+name: Christmas Came Early
 tracks:
   - number: 1
     title: Christmas Came Early
-    project: 01. LISA - Christmas Came Early
+    artist: LISA
+    album: Christmas Came Early
+    year: 2026
+    cover: cover.jpg
+    audiost_project: 01. LISA - Christmas Came Early
     sources:
       studio:
         provider: tidal
@@ -39,10 +39,10 @@ tracks:
 
 
 def _manifest(tmp_path: Path) -> Path:
-    folder = tmp_path / "in" / ALBUM
+    folder = tmp_path / "in" / WORKSPACE
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "cover.jpg").write_bytes(b"")
-    path = folder / "album.yaml"
+    path = folder / "workspace.yaml"
     path.write_text(MANIFEST, encoding="utf-8")
     return path
 
@@ -53,17 +53,17 @@ class FakeMatchUseCase:
     def __init__(self, report: MatchReport, error: str | None = None) -> None:
         self.report = report
         self.error = error
-        self.calls: list[tuple[Album, Path, tuple[str, ...], bool]] = []
+        self.calls: list[tuple[Workspace, Path, tuple[str, ...], bool]] = []
 
     def execute(
         self,
-        album: Album,
+        workspace: Workspace,
         manifest: Path,
         providers: tuple[str, ...],
         *,
         force: bool = False,
     ) -> MatchReport:
-        self.calls.append((album, manifest, providers, force))
+        self.calls.append((workspace, manifest, providers, force))
         if self.error is not None:
             msg = self.error
             raise RuntimeError(msg)
@@ -76,16 +76,16 @@ class FakeAcquireUseCase:
     def __init__(self, result: AcquireResult | None = None, error: str | None = None) -> None:
         self.result = result if result is not None else AcquireResult(files=(), skipped=())
         self.error = error
-        self.calls: list[tuple[Album, Path, Path]] = []
+        self.calls: list[tuple[Workspace, Path, Path]] = []
 
     def execute(
         self,
-        album: Album,
+        workspace: Workspace,
         manifest: Path,
         input_dir: Path,
         _observer: object = None,
     ) -> AcquireResult:
-        self.calls.append((album, manifest, input_dir))
+        self.calls.append((workspace, manifest, input_dir))
         if self.error is not None:
             raise RuntimeError(self.error)
         return self.result
@@ -176,13 +176,13 @@ def test_match_command_prints_report_and_passes_providers(
 
     result = CliRunner().invoke(
         cli.app,
-        ["match", ALBUM, "--providers", "Tidal, QOBUZ,", "--force"],
+        ["match", WORKSPACE, "--providers", "Tidal, QOBUZ,", "--force"],
     )
 
     assert result.exit_code == 0, result.output
     assert len(use_case.calls) == 1
-    album, manifest_arg, providers, force = use_case.calls[0]
-    assert album.artist == "LISA"
+    workspace, manifest_arg, providers, force = use_case.calls[0]
+    assert workspace.tracks[0].artist == "LISA"
     assert manifest_arg == manifest
     assert providers == ("tidal", "qobuz")
     assert force is True
@@ -207,7 +207,7 @@ def test_match_command_defaults_to_tidal_qobuz_and_amazon(
     use_case = FakeMatchUseCase(_report())
     _install_match(monkeypatch, use_case)
 
-    result = CliRunner().invoke(cli.app, ["match", ALBUM])
+    result = CliRunner().invoke(cli.app, ["match", WORKSPACE])
 
     assert result.exit_code == 0, result.output
     assert use_case.calls[0][2] == ("tidal", "qobuz", "amazon")
@@ -224,7 +224,7 @@ def test_match_command_rejects_an_empty_provider_list(
 
     result = CliRunner().invoke(
         cli.app,
-        ["match", ALBUM, "--providers", " , "],
+        ["match", WORKSPACE, "--providers", " , "],
     )
 
     assert result.exit_code == 1
@@ -242,16 +242,16 @@ def test_match_command_reports_use_case_errors(
     failing = FakeMatchUseCase(_report(), error="gomusic exited with code 1: boom")
     _install_match(monkeypatch, failing)
 
-    result = CliRunner().invoke(cli.app, ["match", ALBUM])
+    result = CliRunner().invoke(cli.app, ["match", WORKSPACE])
 
     assert result.exit_code == 1
     assert "gomusic exited with code 1: boom" in result.output
 
 
-def test_match_command_rejects_an_invalid_album_name(
+def test_match_command_rejects_an_invalid_workspace_name(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Album names cannot contain path separators or traversal components."""
+    """Workspace names cannot contain path separators or traversal components."""
     monkeypatch.chdir(tmp_path)
     use_case = FakeMatchUseCase(_report())
     _install_match(monkeypatch, use_case)
@@ -259,22 +259,22 @@ def test_match_command_rejects_an_invalid_album_name(
     result = CliRunner().invoke(cli.app, ["match", "../outside"])
 
     assert result.exit_code == 1
-    assert "invalid album name" in result.output
+    assert "invalid workspace name" in result.output
     assert use_case.calls == []
 
 
-def test_match_command_reports_a_missing_album_manifest(
+def test_match_command_reports_a_missing_workspace_manifest(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A missing in/<album>/album.yaml is reported before matching."""
+    """A missing in/<workspace>/workspace.yaml is reported before matching."""
     monkeypatch.chdir(tmp_path)
     use_case = FakeMatchUseCase(_report())
     _install_match(monkeypatch, use_case)
 
-    result = CliRunner().invoke(cli.app, ["match", ALBUM])
+    result = CliRunner().invoke(cli.app, ["match", WORKSPACE])
 
     assert result.exit_code == 1
-    assert "album manifest not found" in result.output
+    assert "workspace manifest not found" in result.output
     assert use_case.calls == []
 
 
@@ -288,17 +288,17 @@ def test_match_command_rejects_an_invalid_manifest(
     use_case = FakeMatchUseCase(_report())
     _install_match(monkeypatch, use_case)
 
-    result = CliRunner().invoke(cli.app, ["match", ALBUM])
+    result = CliRunner().invoke(cli.app, ["match", WORKSPACE])
 
     assert result.exit_code == 1
-    assert "invalid album manifest" in result.output
+    assert "invalid workspace manifest" in result.output
     assert use_case.calls == []
 
 
 def test_acquire_command_uses_the_input_option(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The manifest project and sources are handed to the acquisition use case."""
+    """The audiost project and sources are handed to the acquisition use case."""
     monkeypatch.chdir(tmp_path)
     manifest = _manifest(tmp_path)
     use_case = FakeAcquireUseCase(
@@ -312,13 +312,13 @@ def test_acquire_command_uses_the_input_option(
 
     result = CliRunner().invoke(
         cli.app,
-        ["acquire", ALBUM, "--input", str(input_dir)],
+        ["acquire", WORKSPACE, "--input", str(input_dir)],
     )
 
     assert result.exit_code == 0, result.output
     assert len(use_case.calls) == 1
-    album, manifest_arg, root = use_case.calls[0]
-    assert album.tracks[0].project == "01. LISA - Christmas Came Early"
+    workspace, manifest_arg, root = use_case.calls[0]
+    assert workspace.tracks[0].audiost_project == "01. LISA - Christmas Came Early"
     assert manifest_arg == manifest
     assert root == input_dir
     assert "Track 02: no resolved sources; skipped" in result.output
@@ -340,7 +340,7 @@ def test_acquire_command_reads_the_input_directory_from_the_config_file(
     use_case = FakeAcquireUseCase()
     _install_acquire(monkeypatch, use_case)
 
-    result = CliRunner().invoke(cli.app, ["acquire", ALBUM])
+    result = CliRunner().invoke(cli.app, ["acquire", WORKSPACE])
 
     assert result.exit_code == 0, result.output
     assert use_case.calls[0][2] == input_dir
@@ -356,7 +356,7 @@ def test_acquire_command_requires_an_input_directory(
     use_case = FakeAcquireUseCase()
     _install_acquire(monkeypatch, use_case)
 
-    result = CliRunner().invoke(cli.app, ["acquire", ALBUM])
+    result = CliRunner().invoke(cli.app, ["acquire", WORKSPACE])
 
     assert result.exit_code == 1
     assert "paths.audiost_input in l16a.toml" in result.output
@@ -374,7 +374,7 @@ def test_acquire_command_reports_use_case_errors(
 
     result = CliRunner().invoke(
         cli.app,
-        ["acquire", ALBUM, "--input", str(tmp_path / "input")],
+        ["acquire", WORKSPACE, "--input", str(tmp_path / "input")],
     )
 
     assert result.exit_code == 1

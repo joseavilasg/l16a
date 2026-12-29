@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import styles from "./WorkspacePanel.module.css";
+import styles from "./LayoutPanel.module.css";
 import { drawWaveform, type WaveformSource } from "./waveform";
 
 interface WaveformCanvasProps {

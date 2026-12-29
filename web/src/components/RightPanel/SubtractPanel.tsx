@@ -8,7 +8,7 @@ import {
   validateSubtraction,
 } from "../../lib/subtractions";
 import { Icon } from "../icons/Icon";
-import type { TrackMixMap } from "../WorkspacePanel/trackMix";
+import type { TrackMixMap } from "../LayoutPanel/trackMix";
 import styles from "./SubtractPanel.module.css";
 
 type Group = "add" | "subtract";
@@ -24,7 +24,7 @@ export interface SubtractPanelProps {
   labelFor: (termId: string) => string;
   colorFor?: (termId: string) => string;
   termOptions: { id: string; label: string }[];
-  workspaceFiles: ReviewFile[];
+  layoutFiles: ReviewFile[];
   selectedIds: string[];
   mixState: TrackMixMap;
   onAddTerms: (group: Group, ids: string[], moveExisting: boolean) => void;
@@ -52,7 +52,7 @@ export function SubtractPanel({
   errorTermId = null,
   labelFor,
   termOptions,
-  workspaceFiles,
+  layoutFiles,
   selectedIds,
   mixState,
   onAddTerms,
@@ -86,7 +86,7 @@ export function SubtractPanel({
       window.removeEventListener("drop", handleDragEnd);
     };
   }, []);
-  const realFiles = useMemo(() => workspaceFiles.filter((file) => !file.virtual), [workspaceFiles]);
+  const realFiles = useMemo(() => layoutFiles.filter((file) => !file.virtual), [layoutFiles]);
   const anySolo = realFiles.some((file) => mixState[file.id]?.solo === true);
   const audibleIds = realFiles
     .filter((file) => {

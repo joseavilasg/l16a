@@ -1,4 +1,4 @@
-"""Load and save an album manifest in YAML."""
+"""Load and save a workspace manifest in YAML."""
 
 import os
 import tempfile
@@ -8,8 +8,14 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from l16a.domain.album import Album, Track, TrackSource, TrackSources, TrackVersion
 from l16a.domain.thumbnail import ThumbnailLabel
+from l16a.domain.workspace import (
+    Track,
+    TrackSource,
+    TrackSources,
+    TrackVersion,
+    Workspace,
+)
 
 
 class _VersionSchema(BaseModel):
@@ -43,44 +49,46 @@ class _TrackSchema(BaseModel):
 
     number: int = Field(ge=1)
     title: str
-    project: str | None = None
+    artist: str
+    album: str
+    year: int = Field(gt=0)
+    cover: Path
+    audiost_project: str | None = None
     sources: _SourcesSchema | None = None
     versions: list[_VersionSchema] = Field(default_factory=_empty_versions)
 
 
-class _AlbumSchema(BaseModel):
+def _empty_tracks() -> list[_TrackSchema]:
+    return []
+
+
+class _WorkspaceSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    artist: str
-    album: str
-    year: int
-    cover: Path
-    tracks: list[_TrackSchema] = Field(min_length=1)
+    name: str
+    tracks: list[_TrackSchema] = Field(default_factory=_empty_tracks)
 
 
 class YamlManifestLoader:
-    """Read an album manifest written in YAML."""
+    """Read a workspace manifest written in YAML."""
 
-    def load(self, path: Path) -> Album:
-        """Return the album described by `path`, with paths resolved from its folder."""
+    def load(self, path: Path) -> Workspace:
+        """Return the workspace described by `path`, with paths resolved from its folder."""
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         try:
-            schema = _AlbumSchema.model_validate(data)
+            schema = _WorkspaceSchema.model_validate(data)
         except ValidationError as error:
-            msg = f"invalid album manifest {path.name}: {error}"
+            msg = f"invalid workspace manifest {path.name}: {error}"
             raise ValueError(msg) from error
 
         base = path.parent
         try:
-            return Album(
-                artist=schema.artist,
-                title=schema.album,
-                year=schema.year,
-                cover=_existing_file(base, schema.cover, "cover"),
+            return Workspace(
+                name=schema.name,
                 tracks=tuple(_track_from_schema(base, track) for track in schema.tracks),
             )
         except ValueError as error:
-            msg = f"invalid album manifest {path.name}: {error}"
+            msg = f"invalid workspace manifest {path.name}: {error}"
             raise ValueError(msg) from error
 
 
@@ -88,7 +96,11 @@ def _track_from_schema(base: Path, track: _TrackSchema) -> Track:
     return Track(
         number=track.number,
         title=track.title,
-        project=track.project,
+        artist=track.artist,
+        album=track.album,
+        year=track.year,
+        cover=_existing_file(base, track.cover, "cover"),
+        audiost_project=track.audiost_project,
         sources=_sources_from_schema(track.sources),
         versions=tuple(
             TrackVersion(
@@ -125,16 +137,16 @@ def _existing_file(base: Path, value: Path, kind: str) -> Path:
 
 
 class YamlManifestWriter:
-    """Write an album manifest in YAML."""
+    """Write a workspace manifest in YAML."""
 
-    def save(self, path: Path, album: Album) -> None:
-        """Persist `album` at `path` with paths relative to the manifest folder."""
-        data = _album_to_dict(album, path.parent)
+    def save(self, path: Path, workspace: Workspace) -> None:
+        """Persist `workspace` at `path` with paths relative to the manifest folder."""
+        data = _workspace_to_dict(workspace, path.parent)
         safe_dump: Callable[..., str] = yaml.safe_dump  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
         text = safe_dump(data, sort_keys=False, allow_unicode=True, default_flow_style=False)
         descriptor, temporary = tempfile.mkstemp(
             dir=path.parent,
-            prefix=".album-",
+            prefix=".workspace-",
             suffix=".tmp",
         )
         temporary_path = Path(temporary)
@@ -147,20 +159,24 @@ class YamlManifestWriter:
             raise
 
 
-def _album_to_dict(album: Album, base: Path) -> dict[str, object]:
+def _workspace_to_dict(workspace: Workspace, base: Path) -> dict[str, object]:
     return {
-        "artist": album.artist,
-        "album": album.title,
-        "year": album.year,
-        "cover": _portable_path(base, album.cover),
-        "tracks": [_track_to_dict(track, base) for track in album.tracks],
+        "name": workspace.name,
+        "tracks": [_track_to_dict(track, base) for track in workspace.tracks],
     }
 
 
 def _track_to_dict(track: Track, base: Path) -> dict[str, object]:
-    data: dict[str, object] = {"number": track.number, "title": track.title}
-    if track.project is not None:
-        data["project"] = track.project
+    data: dict[str, object] = {
+        "number": track.number,
+        "title": track.title,
+        "artist": track.artist,
+        "album": track.album,
+        "year": track.year,
+        "cover": _portable_path(base, track.cover),
+    }
+    if track.audiost_project is not None:
+        data["audiost_project"] = track.audiost_project
     sources = _sources_to_dict(track.sources)
     if sources:
         data["sources"] = sources

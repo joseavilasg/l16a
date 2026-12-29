@@ -7,7 +7,6 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from l16a.application.ports.audio_downloader import DownloadRequest, DownloadResult
-from l16a.domain.album import Album
 from l16a.domain.match import (
     MatchCandidate,
     MatchReport,
@@ -17,6 +16,7 @@ from l16a.domain.match import (
     ProviderState,
     TrackMatch,
 )
+from l16a.domain.workspace import Track, Workspace
 from l16a.infra.process import CommandRunner, SubprocessRunner, ensure_success
 
 
@@ -99,7 +99,7 @@ class _MatchResponseSchema(BaseModel):
 
 
 class GomusicMatcher:
-    """Resolve the studio and Atmos ids of an album through gomusic."""
+    """Resolve the studio, Atmos and 360RA ids of a workspace through gomusic."""
 
     def __init__(
         self,
@@ -110,16 +110,58 @@ class GomusicMatcher:
         self._config = config if config is not None else GomusicConfig()
         self._runner = runner if runner is not None else SubprocessRunner()
 
-    def match(self, album: Album, providers: tuple[str, ...]) -> MatchReport:
-        """Return the gomusic match report for `album`."""
+    def match(self, workspace: Workspace, providers: tuple[str, ...]) -> MatchReport:
+        """Return the gomusic match report for each release in `workspace`."""
+        groups: dict[tuple[str, str, int], list[Track]] = {}
+        for track in workspace.tracks:
+            key = (track.artist, track.album, track.year)
+            groups.setdefault(key, []).append(track)
+        provider_states: dict[str, tuple[ProviderState, str]] = {}
+        tracks: list[TrackMatch] = []
+        for (artist, album, year), group_tracks in groups.items():
+            schema = self._match_release(artist, album, year, group_tracks, providers)
+            for item in schema.providers:
+                previous = provider_states.get(item.name)
+                if previous is None:
+                    provider_states[item.name] = (item.status, item.reason)
+                elif (
+                    previous[0] is ProviderState.UNAVAILABLE
+                    or item.status is ProviderState.UNAVAILABLE
+                ):
+                    reason = previous[1] or item.reason
+                    provider_states[item.name] = (ProviderState.UNAVAILABLE, reason)
+            tracks.extend(
+                TrackMatch(
+                    number=item.number,
+                    title=item.title,
+                    studio=_to_resolution(item.studio),
+                    atmos=_to_resolution(item.atmos),
+                    sony_360ra=_to_resolution(item.sony_360ra),
+                )
+                for item in schema.tracks
+            )
+        return MatchReport(
+            providers=tuple(
+                ProviderReport(name=name, state=state, reason=reason)
+                for name, (state, reason) in provider_states.items()
+            ),
+            tracks=tuple(tracks),
+        )
+
+    def _match_release(
+        self,
+        artist: str,
+        album: str,
+        year: int,
+        tracks: list[Track],
+        providers: tuple[str, ...],
+    ) -> _MatchResponseSchema:
         payload = json.dumps(
             {
-                "artist": album.artist,
-                "album": album.title,
-                "year": album.year,
-                "tracks": [
-                    {"number": track.number, "title": track.title} for track in album.tracks
-                ],
+                "artist": artist,
+                "album": album,
+                "year": year,
+                "tracks": [{"number": track.number, "title": track.title} for track in tracks],
             }
         )
         arguments = [
@@ -131,26 +173,10 @@ class GomusicMatcher:
         output = self._runner.run(arguments, stdin=payload, cwd=self._config.resolved_working_dir())
         ensure_success(output, arguments)
         try:
-            schema = _MatchResponseSchema.model_validate_json(output.stdout)
+            return _MatchResponseSchema.model_validate_json(output.stdout)
         except ValidationError as error:
             msg = f"invalid gomusic match output: {error}"
             raise RuntimeError(msg) from error
-        return MatchReport(
-            providers=tuple(
-                ProviderReport(name=item.name, state=item.status, reason=item.reason)
-                for item in schema.providers
-            ),
-            tracks=tuple(
-                TrackMatch(
-                    number=item.number,
-                    title=item.title,
-                    studio=_to_resolution(item.studio),
-                    atmos=_to_resolution(item.atmos),
-                    sony_360ra=_to_resolution(item.sony_360ra),
-                )
-                for item in schema.tracks
-            ),
-        )
 
     def _base_arguments(self) -> list[str]:
         arguments = [self._config.executable]

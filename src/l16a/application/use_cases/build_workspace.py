@@ -1,4 +1,4 @@
-"""Build every thumbnail and video of an album."""
+"""Build every thumbnail and video of a workspace."""
 
 from pathlib import Path
 
@@ -6,13 +6,13 @@ from l16a.application.ports.build_observer import BuildObserver
 from l16a.application.ports.media_probe import MediaProbe
 from l16a.application.use_cases.render_thumbnail import RenderThumbnail
 from l16a.application.use_cases.render_video import RenderVideo
-from l16a.domain.album import Album
 from l16a.domain.render import RenderSpec
 from l16a.domain.thumbnail import ThumbnailSize, ThumbnailSpec
+from l16a.domain.workspace import Workspace
 
 
-class BuildAlbum:
-    """Render a thumbnail and a video for every version of an album."""
+class BuildWorkspace:
+    """Render a thumbnail and a video for every version of a workspace."""
 
     def __init__(
         self,
@@ -27,24 +27,24 @@ class BuildAlbum:
 
     def execute(
         self,
-        album: Album,
+        workspace: Workspace,
         output_dir: Path,
         size: ThumbnailSize = ThumbnailSize.STANDARD,
         observer: BuildObserver | None = None,
     ) -> list[Path]:
         """Write every thumbnail and video into `output_dir` and return the paths."""
-        missing = [track.number for track in album.tracks if not track.versions]
+        missing = [track.number for track in workspace.tracks if not track.versions]
         if missing:
             numbers = ", ".join(f"{number:02d}" for number in missing)
             msg = f"tracks without versions: {numbers}"
             raise ValueError(msg)
         output_dir.mkdir(parents=True, exist_ok=True)
         produced: list[Path] = []
-        for track in album.tracks:
+        for track in workspace.tracks:
             for version in track.versions:
-                stem = album.release_name(track, version)
+                stem = workspace.release_name(track, version)
                 thumbnail_spec = ThumbnailSpec(
-                    cover=album.cover,
+                    cover=track.cover,
                     title=track.title,
                     label=version.label,
                     width=size.width,

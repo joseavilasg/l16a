@@ -33,54 +33,58 @@ export function parseTrackNumber(value: string | undefined): number | null {
   return Number.isSafeInteger(number) && number > 0 ? number : null;
 }
 
-export function workspaceNameSlug(name: string): string {
+export function layoutNameSlug(name: string): string {
   const slug = name
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
-  return slug || "workspace";
+  return slug || "layout";
 }
 
-export function workspaceRouteSlugs(workspaces: readonly { name: string }[]): string[] {
+export function layoutRouteSlugs(layouts: readonly { name: string }[]): string[] {
   const counts = new Map<string, number>();
-  return workspaces.map((workspace) => {
-    const base = workspaceNameSlug(workspace.name);
+  return layouts.map((layout) => {
+    const base = layoutNameSlug(layout.name);
     const count = (counts.get(base) ?? 0) + 1;
     counts.set(base, count);
     return count === 1 ? base : `${base}-${count.toString()}`;
   });
 }
 
-export function resolveWorkspaceIndex(
-  workspaces: readonly { name: string }[],
+export function resolveLayoutIndex(
+  layouts: readonly { name: string }[],
   routeValue: string | undefined,
 ): number {
   if (!routeValue) {
     return 0;
   }
-  const index = workspaceRouteSlugs(workspaces).indexOf(routeValue);
+  const index = layoutRouteSlugs(layouts).indexOf(routeValue);
   return Math.max(index, 0);
 }
 
-function encodedAlbum(albumSlug: string): string {
-  return `/albums/${encodeURIComponent(albumSlug)}`;
+function encodedWorkspace(workspaceSlug: string): string {
+  return `/workspaces/${encodeURIComponent(workspaceSlug)}`;
 }
 
-export function albumPath(albumSlug: string): string {
-  return encodedAlbum(albumSlug);
+export function workspacePath(workspaceSlug: string): string {
+  return encodedWorkspace(workspaceSlug);
 }
 
-export function reviewPath(albumSlug: string, trackNumber: number, variant: ReviewVariant): string {
-  return `${encodedAlbum(albumSlug)}/tracks/${trackNumber.toString()}/${VARIANT_SLUGS[variant]}`;
-}
-
-export function workspacePath(
-  albumSlug: string,
+export function reviewPath(
+  workspaceSlug: string,
   trackNumber: number,
   variant: ReviewVariant,
-  workspaceSlug: string,
 ): string {
-  return `${reviewPath(albumSlug, trackNumber, variant)}/${workspaceSlug}`;
+  return `${encodedWorkspace(workspaceSlug)}/tracks/${trackNumber.toString()}/${VARIANT_SLUGS[variant]}`;
+}
+
+export function layoutPath(
+  workspaceSlug: string,
+  trackNumber: number,
+  variant: ReviewVariant,
+  layoutSlug: string,
+): string {
+  return `${reviewPath(workspaceSlug, trackNumber, variant)}/${layoutSlug}`;
 }

@@ -56,9 +56,9 @@ class ModelWork:
 
 @dataclass(frozen=True, slots=True)
 class SeparationPlan:
-    """Models and stages to run for one project."""
+    """Models and stages to run for one audiost project."""
 
-    project: str
+    audiost_project: str
     models: tuple[ModelWork, ...]
 
     @property

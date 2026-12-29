@@ -1,10 +1,10 @@
-"""Provider match results for an album."""
+"""Provider match results for a workspace."""
 
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Final
 
-from l16a.domain.album import TrackSource
+from l16a.domain.workspace import TrackSource
 
 DEFAULT_PROVIDERS: Final = ("tidal", "qobuz", "amazon")
 
@@ -81,7 +81,7 @@ class ProviderReport:
 
 @dataclass(frozen=True, slots=True)
 class MatchReport:
-    """Match outcome for an album and the providers that served it."""
+    """Match outcome for a workspace and the providers that served it."""
 
     providers: tuple[ProviderReport, ...]
     tracks: tuple[TrackMatch, ...]

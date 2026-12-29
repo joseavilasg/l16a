@@ -1,4 +1,4 @@
-"""Download the resolved sources of an album into audiost input projects."""
+"""Download the resolved sources of a workspace into audiost input folders."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 from l16a.application.ports.acquire_observer import AcquireObserver
 from l16a.application.ports.audio_downloader import AudioDownloader, DownloadRequest
 from l16a.application.ports.manifest_writer import ManifestWriter
-from l16a.domain.album import Album, SourceRole, TrackSource
+from l16a.domain.workspace import SourceRole, TrackSource, Workspace
 
 
 @dataclass(frozen=True, slots=True)
@@ -14,7 +14,7 @@ class AcquiredFile:
     """One source file downloaded for a track."""
 
     track_number: int
-    project: str
+    audiost_project: str
     role: SourceRole
     path: Path
     reused: bool = False
@@ -22,10 +22,10 @@ class AcquiredFile:
 
 @dataclass(frozen=True, slots=True)
 class _AcquireTarget:
-    """Folder and identity of one project receiving sources."""
+    """Folder and identity of one audiost project receiving sources."""
 
     track_number: int
-    project: str
+    audiost_project: str
     directory: Path
 
 
@@ -37,7 +37,7 @@ class AcquireResult:
     skipped: tuple[int, ...]
 
 
-class AcquireAlbum:
+class AcquireWorkspace:
     """Download every resolved source into its audiost project folder."""
 
     def __init__(self, downloader: AudioDownloader, writer: ManifestWriter) -> None:
@@ -47,14 +47,14 @@ class AcquireAlbum:
 
     def execute(
         self,
-        album: Album,
+        workspace: Workspace,
         manifest: Path,
         input_dir: Path,
         observer: AcquireObserver | None = None,
     ) -> AcquireResult:
-        """Download `album` under `input_dir` and return what was written."""
-        resolved = album.with_resolved_projects()
-        if resolved != album:
+        """Download `workspace` into audiost projects under `input_dir`."""
+        resolved = workspace.with_resolved_audiost_projects()
+        if resolved != workspace:
             self._writer.save(manifest, resolved)
         files: list[AcquiredFile] = []
         skipped: list[int] = []
@@ -63,10 +63,10 @@ class AcquireAlbum:
             if not sources:
                 skipped.append(track.number)
                 continue
-            project = resolved.project_name(track)
-            project_dir = input_dir / project
+            audiost_project = resolved.audiost_project_name(track)
+            project_dir = input_dir / audiost_project
             project_dir.mkdir(parents=True, exist_ok=True)
-            target = _AcquireTarget(track.number, project, project_dir)
+            target = _AcquireTarget(track.number, audiost_project, project_dir)
             for role, source in sources:
                 files.append(self._acquire_source(target, role, source, observer))
         return AcquireResult(files=tuple(files), skipped=tuple(skipped))
@@ -81,21 +81,32 @@ class AcquireAlbum:
         existing = _existing_source(target.directory, role)
         if existing is not None:
             if observer is not None:
-                observer.file_reused(target.project, role, existing)
-            return AcquiredFile(target.track_number, target.project, role, existing, reused=True)
+                observer.file_reused(target.audiost_project, role, existing)
+            return AcquiredFile(
+                target.track_number,
+                target.audiost_project,
+                role,
+                existing,
+                reused=True,
+            )
         if observer is not None:
-            observer.file_started(target.project, role)
+            observer.file_started(target.audiost_project, role)
         result = self._downloader.download(
             DownloadRequest(
                 provider=source.provider,
                 track_id=source.id,
                 output_dir=target.directory,
-                name=role.project_stem,
+                name=role.source_stem,
             )
         )
         if observer is not None:
             observer.file_finished(role, result.path)
-        return AcquiredFile(target.track_number, target.project, role, result.path)
+        return AcquiredFile(
+            target.track_number,
+            target.audiost_project,
+            role,
+            result.path,
+        )
 
 
 def _existing_source(project_dir: Path, role: SourceRole) -> Path | None:
@@ -103,7 +114,7 @@ def _existing_source(project_dir: Path, role: SourceRole) -> Path | None:
         path
         for path in project_dir.iterdir()
         if path.is_file()
-        and path.stem == role.project_stem
+        and path.stem == role.source_stem
         and path.suffix.lower() in role.source_extensions
         and path.stat().st_size > 0
     )

@@ -7,8 +7,8 @@ from pathlib import Path
 from l16a.application.ports.source_preparer import SourcePreparer
 from l16a.application.selection import select_tracks
 from l16a.application.separation import local_stages, reality_audio_profiles
-from l16a.domain.album import Album, Track
 from l16a.domain.separation import REALITY_AUDIO_PAIRS, Stage
+from l16a.domain.workspace import Track, Workspace
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,46 +29,46 @@ class PrepareSources:
 
     def execute(
         self,
-        album: Album,
+        workspace: Workspace,
         track_number: int | None = None,
         *,
         force: bool = False,
         on_output: Callable[[str], None] | None = None,
     ) -> PrepareResult:
-        """Prepare every selected project that has a Dolby or 360RA source."""
+        """Prepare every selected audiost project with a Dolby or 360RA source."""
         prepared: list[str] = []
         skipped: list[str] = []
-        for track in select_tracks(album, track_number):
-            project = album.project_name(track)
-            if self._prepare_project(album, track, force, on_output):
-                prepared.append(project)
+        for track in select_tracks(workspace, track_number):
+            audiost_project = workspace.audiost_project_name(track)
+            if self._prepare_project(workspace, track, force, on_output):
+                prepared.append(audiost_project)
             else:
-                skipped.append(project)
+                skipped.append(audiost_project)
         return PrepareResult(prepared=tuple(prepared), skipped=tuple(skipped))
 
     def _prepare_project(
         self,
-        album: Album,
+        workspace: Workspace,
         track: Track,
         force: bool,
         on_output: Callable[[str], None] | None,
     ) -> bool:
-        project = album.project_name(track)
-        project_dir = self._input_dir / project
+        audiost_project = workspace.audiost_project_name(track)
+        project_dir = self._input_dir / audiost_project
         if not project_dir.is_dir():
-            msg = f"project folder not found: {project_dir}; run l16a acquire first"
+            msg = f"audiost project folder not found: {project_dir}; run l16a acquire first"
             raise FileNotFoundError(msg)
         stages = local_stages(project_dir)
         did_work = False
         if Stage.ATMOS in stages:
-            self._announce(on_output, f"{project}: Dolby/Atmos")
-            self._preparer.prepare_dolby(project, force=force, on_output=on_output)
-            self._validate_dolby(project_dir, project)
+            self._announce(on_output, f"{audiost_project}: Dolby/Atmos")
+            self._preparer.prepare_dolby(audiost_project, force=force, on_output=on_output)
+            self._validate_dolby(project_dir, audiost_project)
             did_work = True
         if Stage.REALITY_AUDIO in stages:
-            self._announce(on_output, f"{project}: 360RA")
-            self._preparer.prepare_360ra(project, on_output=on_output)
-            self._validate_360ra(project_dir, project)
+            self._announce(on_output, f"{audiost_project}: 360RA")
+            self._preparer.prepare_360ra(audiost_project, on_output=on_output)
+            self._validate_360ra(project_dir, audiost_project)
             did_work = True
         return did_work
 

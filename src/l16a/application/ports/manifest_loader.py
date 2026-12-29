@@ -1,14 +1,14 @@
-"""Album manifest loading contract."""
+"""Workspace manifest loading contract."""
 
 from pathlib import Path
 from typing import Protocol
 
-from l16a.domain.album import Album
+from l16a.domain.workspace import Workspace
 
 
 class ManifestLoader(Protocol):
-    """Read an album manifest from disk."""
+    """Read a workspace manifest from disk."""
 
-    def load(self, path: Path) -> Album:
-        """Return the album described by the manifest at `path`."""
+    def load(self, path: Path) -> Workspace:
+        """Return the workspace described by the manifest at `path`."""
         ...

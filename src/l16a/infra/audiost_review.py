@@ -33,13 +33,13 @@ class AudiostReviewCatalog:
         self._input_root = input_root.resolve()
         self._output_root = output_root.resolve()
 
-    def catalog(self, project: str) -> ReviewCatalog:
-        """Return every audio file in the input and output folders of `project`."""
-        _validate_project_name(project)
-        input_project = self._input_root / project
-        output_project = self._output_root / project
+    def catalog(self, audiost_project: str) -> ReviewCatalog:
+        """Return every audio file in the input and output folders of `audiost_project`."""
+        _validate_audiost_project_name(audiost_project)
+        input_project = self._input_root / audiost_project
+        output_project = self._output_root / audiost_project
         if not input_project.is_dir() and not output_project.is_dir():
-            msg = f"project not found: {project}"
+            msg = f"audiost project not found: {audiost_project}"
             raise FileNotFoundError(msg)
         input_artifacts = _load_artifacts(input_project)
         output_artifacts = _load_artifacts(output_project)
@@ -53,7 +53,7 @@ class AudiostReviewCatalog:
             if output_project.is_dir()
             else ()
         )
-        return ReviewCatalog(project=project, inputs=inputs, outputs=outputs)
+        return ReviewCatalog(audiost_project=audiost_project, inputs=inputs, outputs=outputs)
 
     def resolve_file(self, file_id: str) -> Path:
         """Resolve a catalog file id to one of the configured audio roots."""
@@ -68,9 +68,13 @@ class AudiostReviewCatalog:
         return path
 
 
-def _validate_project_name(project: str) -> None:
-    if not project or project in {".", ".."} or Path(project).name != project:
-        msg = f"invalid project name: {project!r}"
+def _validate_audiost_project_name(audiost_project: str) -> None:
+    if (
+        not audiost_project
+        or audiost_project in {".", ".."}
+        or Path(audiost_project).name != audiost_project
+    ):
+        msg = f"invalid audiost project name: {audiost_project!r}"
         raise ValueError(msg)
 
 

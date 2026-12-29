@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 from l16a.application.ports.audio_downloader import DownloadRequest
-from l16a.domain.album import Album, Track
 from l16a.domain.match import MatchStatus, ProviderState
+from l16a.domain.workspace import Track, Workspace
 from l16a.infra.gomusic import GomusicConfig, GomusicDownloader, GomusicMatcher
 from l16a.infra.process import CommandError, CommandOutput
 
@@ -32,15 +32,26 @@ class FakeRunner:
         return self.output
 
 
-def _album() -> Album:
-    return Album(
-        artist="LISA",
-        title="Christmas Came Early",
-        year=2026,
-        cover=Path("cover.jpg"),
+def _workspace() -> Workspace:
+    return Workspace(
+        name="Christmas Came Early",
         tracks=(
-            Track(number=1, title="Christmas Came Early"),
-            Track(number=2, title="Leave With Me"),
+            Track(
+                number=1,
+                title="Christmas Came Early",
+                artist="LISA",
+                album="Christmas Came Early",
+                year=2026,
+                cover=Path("cover.jpg"),
+            ),
+            Track(
+                number=2,
+                title="Leave With Me",
+                artist="LISA",
+                album="Christmas Came Early",
+                year=2026,
+                cover=Path("cover.jpg"),
+            ),
         ),
     )
 
@@ -107,13 +118,13 @@ def _match_response() -> str:
     )
 
 
-def test_matcher_sends_the_album_request_and_parses_all_roles() -> None:
-    """The adapter sends the album metadata over stdin and maps every outcome."""
+def test_matcher_sends_the_release_request_and_parses_all_roles() -> None:
+    """The adapter sends each release metadata over stdin and maps every outcome."""
     runner = FakeRunner(CommandOutput(stdout=_match_response(), stderr="", returncode=0))
     config_file = Path("cfg") / "config.toml"
     config = GomusicConfig(executable="gomusic.exe", config=config_file)
 
-    report = GomusicMatcher(config, runner).match(_album(), ("tidal", "qobuz"))
+    report = GomusicMatcher(config, runner).match(_workspace(), ("tidal", "qobuz"))
 
     arguments, stdin, cwd = runner.calls[0]
     assert cwd == config_file.parent
@@ -166,7 +177,7 @@ def test_matcher_omits_config_flag_when_no_config_is_configured() -> None:
     """The executable is called directly when there is no config file."""
     runner = FakeRunner(CommandOutput(stdout=_match_response(), stderr="", returncode=0))
 
-    GomusicMatcher(runner=runner).match(_album(), ("tidal",))
+    GomusicMatcher(runner=runner).match(_workspace(), ("tidal",))
 
     arguments, _, cwd = runner.calls[0]
     assert cwd is None
@@ -178,7 +189,7 @@ def test_matcher_raises_a_command_error_with_stderr() -> None:
     runner = FakeRunner(CommandOutput(stdout="", stderr="boom", returncode=2))
 
     with pytest.raises(CommandError, match="boom"):
-        GomusicMatcher(runner=runner).match(_album(), ("tidal",))
+        GomusicMatcher(runner=runner).match(_workspace(), ("tidal",))
 
 
 def test_matcher_defaults_360ra_to_missing_for_older_responses() -> None:
@@ -187,7 +198,7 @@ def test_matcher_defaults_360ra_to_missing_for_older_responses() -> None:
     del payload["tracks"][0]["360ra"]
     runner = FakeRunner(CommandOutput(stdout=json.dumps(payload), stderr="", returncode=0))
 
-    report = GomusicMatcher(runner=runner).match(_album(), ("tidal",))
+    report = GomusicMatcher(runner=runner).match(_workspace(), ("tidal",))
 
     assert report.tracks[0].studio.id == "584791181"
     assert report.tracks[0].sony_360ra.status is MatchStatus.MISSING
@@ -198,7 +209,7 @@ def test_matcher_raises_when_gomusic_prints_invalid_json() -> None:
     runner = FakeRunner(CommandOutput(stdout="not json", stderr="", returncode=0))
 
     with pytest.raises(RuntimeError, match="invalid gomusic match output"):
-        GomusicMatcher(runner=runner).match(_album(), ("tidal",))
+        GomusicMatcher(runner=runner).match(_workspace(), ("tidal",))
 
 
 def _download_request(tmp_path: Path, name: str = "studio") -> DownloadRequest:

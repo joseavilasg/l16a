@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  layoutNameSlug,
+  layoutPath,
+  layoutRouteSlugs,
   parseTrackNumber,
   parseVariantSlug,
-  resolveWorkspaceIndex,
+  resolveLayoutIndex,
   reviewPath,
   variantSlug,
-  workspaceNameSlug,
-  workspacePath,
-  workspaceRouteSlugs,
 } from "./routes";
 
 describe("routes", () => {
@@ -23,29 +23,29 @@ describe("routes", () => {
     expect(parseTrackNumber("abc")).toBeNull();
   });
 
-  it("builds workspace slugs from names and disambiguates duplicates", () => {
-    expect(workspaceNameSlug("Studio instrumentals")).toBe("studio-instrumentals");
-    expect(workspaceNameSlug("  Mix #2  ")).toBe("mix-2");
-    expect(workspaceNameSlug("!!!")).toBe("workspace");
+  it("builds layout slugs from names and disambiguates duplicates", () => {
+    expect(layoutNameSlug("Studio instrumentals")).toBe("studio-instrumentals");
+    expect(layoutNameSlug("  Mix #2  ")).toBe("mix-2");
+    expect(layoutNameSlug("!!!")).toBe("layout");
     expect(
-      workspaceRouteSlugs([
+      layoutRouteSlugs([
         { name: "Studio instrumentals" },
         { name: "Other" },
         { name: "Studio instrumentals" },
       ]),
     ).toEqual(["studio-instrumentals", "other", "studio-instrumentals-2"]);
-    const workspaces = [{ name: "Studio instrumentals" }, { name: "Other" }];
-    expect(resolveWorkspaceIndex(workspaces, "other")).toBe(1);
-    expect(resolveWorkspaceIndex(workspaces, "missing")).toBe(0);
-    expect(resolveWorkspaceIndex(workspaces, undefined)).toBe(0);
+    const layouts = [{ name: "Studio instrumentals" }, { name: "Other" }];
+    expect(resolveLayoutIndex(layouts, "other")).toBe(1);
+    expect(resolveLayoutIndex(layouts, "missing")).toBe(0);
+    expect(resolveLayoutIndex(layouts, undefined)).toBe(0);
   });
 
-  it("builds review and workspace paths", () => {
+  it("builds review and layout paths", () => {
     expect(reviewPath("christmas-came-early", 1, "Instrumental")).toBe(
-      "/albums/christmas-came-early/tracks/1/instrumental",
+      "/workspaces/christmas-came-early/tracks/1/instrumental",
     );
-    expect(workspacePath("christmas-came-early", 1, "Instrumental", "studio-instrumentals")).toBe(
-      "/albums/christmas-came-early/tracks/1/instrumental/studio-instrumentals",
+    expect(layoutPath("christmas-came-early", 1, "Instrumental", "studio-instrumentals")).toBe(
+      "/workspaces/christmas-came-early/tracks/1/instrumental/studio-instrumentals",
     );
   });
 });

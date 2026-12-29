@@ -1,4 +1,4 @@
-"""Album manifest vocabulary."""
+"""Workspace manifest vocabulary."""
 
 from __future__ import annotations
 
@@ -15,14 +15,14 @@ _WHITESPACE = re.compile(r"\s+")
 
 
 class SourceRole(StrEnum):
-    """Inputs that audiost consumes for one project."""
+    """Inputs that audiost consumes for one audiost project."""
 
     STUDIO = "studio"
     ATMOS = "atmos"
     SONY_360RA = "360ra"
 
     @property
-    def project_stem(self) -> str:
+    def source_stem(self) -> str:
         """Return the base filename gomusic writes for this role."""
         if self is SourceRole.ATMOS:
             return "dolby"
@@ -101,8 +101,8 @@ class TrackVersion:
     audio: Path
 
 
-def sanitize_project_name(value: str) -> str:
-    """Return an ASCII, Windows-safe form of `value` suitable as a folder name."""
+def sanitize_audiost_project_name(value: str) -> str:
+    """Return an ASCII, Windows-safe form of `value` suitable as an audiost folder name."""
     decomposed = unicodedata.normalize("NFKD", value)
     ascii_value = decomposed.encode("ascii", "ignore").decode("ascii")
     cleaned = _PROJECT_DISALLOWED.sub("", ascii_value)
@@ -111,98 +111,99 @@ def sanitize_project_name(value: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class Track:
-    """One song, its sources, its project name and the versions to publish."""
+    """One track, its release metadata, sources and versions to publish."""
 
     number: int
     title: str
+    artist: str
+    album: str
+    year: int
+    cover: Path
     versions: tuple[TrackVersion, ...] = ()
-    project: str | None = None
+    audiost_project: str | None = None
     sources: TrackSources = field(default_factory=TrackSources)
 
     def __post_init__(self) -> None:
-        """Validate the track numbering, title and explicit project name."""
+        """Validate the track numbering, release metadata and audiost folder name."""
         if self.number < 1:
             msg = "track number must be a positive integer"
             raise ValueError(msg)
         if not self.title.strip():
             msg = "track title must not be empty"
             raise ValueError(msg)
-        if self.project is not None:
-            _validate_project_name(self.project)
+        if not self.artist.strip():
+            msg = "track artist must not be empty"
+            raise ValueError(msg)
+        if not self.album.strip():
+            msg = "track album must not be empty"
+            raise ValueError(msg)
+        if self.year <= 0:
+            msg = "track year must be a positive integer"
+            raise ValueError(msg)
+        if self.audiost_project is not None:
+            _validate_audiost_project_name(self.audiost_project)
 
 
-def _validate_project_name(project: str) -> None:
-    if not project or project.strip() != project:
-        msg = "project must be a non-empty name without surrounding spaces"
+def _validate_audiost_project_name(audiost_project: str) -> None:
+    if not audiost_project or audiost_project.strip() != audiost_project:
+        msg = "audiost_project must be a non-empty name without surrounding spaces"
         raise ValueError(msg)
-    if not project.isascii():
-        msg = f"project must be ASCII: {project!r}"
+    if not audiost_project.isascii():
+        msg = f"audiost_project must be ASCII: {audiost_project!r}"
         raise ValueError(msg)
-    if _PROJECT_DISALLOWED.search(project):
-        msg = f"project contains characters not allowed in a file name: {project!r}"
+    if _PROJECT_DISALLOWED.search(audiost_project):
+        msg = f"audiost_project contains characters not allowed in a file name: {audiost_project!r}"
         raise ValueError(msg)
-    if project.endswith("."):
-        msg = f"project must not end with a dot: {project!r}"
+    if audiost_project.endswith("."):
+        msg = f"audiost_project must not end with a dot: {audiost_project!r}"
         raise ValueError(msg)
-    if project in {".", ".."}:
-        msg = f"project is not a valid folder name: {project!r}"
+    if audiost_project in {".", ".."}:
+        msg = f"audiost_project is not a valid folder name: {audiost_project!r}"
         raise ValueError(msg)
 
 
 @dataclass(frozen=True, slots=True)
-class Album:
-    """Everything an album needs to resolve, acquire and publish its tracks."""
+class Workspace:
+    """Top-level l16a container with a list of tracks."""
 
-    artist: str
-    title: str
-    year: int
-    cover: Path
-    tracks: tuple[Track, ...]
+    name: str
+    tracks: tuple[Track, ...] = ()
 
     def __post_init__(self) -> None:
-        """Validate the album metadata, the track list and unique project names."""
-        if not self.artist.strip():
-            msg = "artist must not be empty"
-            raise ValueError(msg)
-        if not self.title.strip():
-            msg = "album title must not be empty"
-            raise ValueError(msg)
-        if not self.tracks:
-            msg = "an album needs at least one track"
+        """Validate the workspace name and unique audiost project names."""
+        if not self.name.strip():
+            msg = "workspace name must not be empty"
             raise ValueError(msg)
         seen: dict[str, int] = {}
         for track in self.tracks:
-            name = self.project_name(track)
+            name = self.audiost_project_name(track)
             if name in seen:
                 first = seen[name]
                 msg = (
-                    f"duplicate project name {name!r} for tracks {first:02d} and {track.number:02d}"
+                    f"duplicate audiost_project {name!r} for tracks "
+                    f"{first:02d} and {track.number:02d}"
                 )
                 raise ValueError(msg)
             seen[name] = track.number
 
     def release_name(self, track: Track, version: TrackVersion) -> str:
         """Return the shared file name for one track version, without extension."""
-        return f"{self.artist} - {track.title} [{version.label.value}] ({track.number:02d})"
+        return f"{track.artist} - {track.title} [{version.label.value}] ({track.number:02d})"
 
-    def project_name(self, track: Track) -> str:
-        """Return the explicit project name of `track`, or the default one."""
-        if track.project is not None:
-            return track.project
-        raw = f"{track.number:02d}. {self.artist} - {track.title}"
-        name = sanitize_project_name(raw)
+    def audiost_project_name(self, track: Track) -> str:
+        """Return the explicit audiost folder name of `track`, or the default one."""
+        if track.audiost_project is not None:
+            return track.audiost_project
+        raw = f"{track.number:02d}. {track.artist} - {track.title}"
+        name = sanitize_audiost_project_name(raw)
         return name or f"{track.number:02d}"
 
-    def with_resolved_projects(self) -> Album:
-        """Return an album whose missing project names are filled in."""
+    def with_resolved_audiost_projects(self) -> Workspace:
+        """Return a workspace whose missing audiost project names are filled in."""
         tracks = tuple(
-            track if track.project is not None else replace(track, project=self.project_name(track))
+            track
+            if track.audiost_project is not None
+            else replace(track, audiost_project=self.audiost_project_name(track))
             for track in self.tracks
         )
-        return Album(
-            artist=self.artist,
-            title=self.title,
-            year=self.year,
-            cover=self.cover,
-            tracks=tracks,
-        )
+        return Workspace(name=self.name, tracks=tracks)

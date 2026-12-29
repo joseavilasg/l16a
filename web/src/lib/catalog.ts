@@ -68,7 +68,7 @@ const DEFAULT_PATTERNS: Record<ReviewVariant, RegExp> = {
   "Vocals Only": /studio_vocals_mix/,
 };
 
-const DEFAULT_WORKSPACE_NAMES: Record<ReviewVariant, string> = {
+const DEFAULT_LAYOUT_NAMES: Record<ReviewVariant, string> = {
   "360RA Mix": "360RA mix",
   "Dolby Atmos Mix": "Atmos minus vocals",
   Instrumental: "Studio instrumentals",
@@ -439,20 +439,17 @@ export function filterCatalog(catalog: ReviewCatalog, query: string): ReviewCata
     return words.every((word) => haystack.includes(word));
   };
   return {
+    audiost_project: catalog.audiost_project,
     inputs: catalog.inputs.filter(matches),
     outputs: catalog.outputs.filter(matches),
-    project: catalog.project,
   };
 }
 
-export function defaultWorkspaceName(variant: ReviewVariant): string {
-  return DEFAULT_WORKSPACE_NAMES[variant];
+export function defaultLayoutName(variant: ReviewVariant): string {
+  return DEFAULT_LAYOUT_NAMES[variant];
 }
 
-export function defaultWorkspaceFiles(
-  catalog: ReviewCatalog,
-  variant: ReviewVariant,
-): ReviewFile[] {
+export function defaultLayoutFiles(catalog: ReviewCatalog, variant: ReviewVariant): ReviewFile[] {
   const pattern = DEFAULT_PATTERNS[variant];
   return catalog.outputs
     .filter((file) => file.area === "postprocessed" && pattern.test(file.name))

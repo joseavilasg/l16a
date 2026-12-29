@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { ReviewFile } from "../../api/review";
-import type { TrackMixMap } from "../WorkspacePanel/trackMix";
+import type { TrackMixMap } from "../LayoutPanel/trackMix";
 import { SubtractPanel, type SubtractPanelProps } from "./SubtractPanel";
 
 const fileA: ReviewFile = {
@@ -36,6 +36,7 @@ function renderPanel(overrides: Partial<SubtractPanelProps> = {}) {
     error: null,
     formulas: [],
     labelFor: (id) => `label:${id}`,
+    layoutFiles: [fileA, fileB, virtualFile],
     mixState: {},
     onAddTerms: vi.fn(),
     onCancel: vi.fn(),
@@ -51,7 +52,6 @@ function renderPanel(overrides: Partial<SubtractPanelProps> = {}) {
       { id: "a", label: "Label A" },
       { id: "b", label: "Label B" },
     ],
-    workspaceFiles: [fileA, fileB, virtualFile],
     ...overrides,
   };
   return { props, ...render(<SubtractPanel {...props} />) };
@@ -123,7 +123,7 @@ describe("SubtractPanel", () => {
     expect(subtractZone).toHaveAttribute("data-drop-state", "idle");
   });
 
-  it("adds audible, muted and selected workspace rows in bulk", async () => {
+  it("adds audible, muted and selected layout rows in bulk", async () => {
     const user = userEvent.setup();
     const onAddTerms = vi.fn();
     const mixState: TrackMixMap = {

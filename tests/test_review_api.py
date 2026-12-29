@@ -21,14 +21,14 @@ from l16a.infra.review_store import JsonReviewStore
 from l16a.infra.settings import PathsSettings, Settings
 from l16a.infra.yaml_manifest import YamlManifestLoader, YamlManifestWriter
 from l16a.presentation.review_api import (
-    AlbumSchema,
     CatalogSchema,
     ReviewServices,
+    WorkspaceSchema,
     create_review_app,
 )
 
-PROJECT = "01. Artist - Demo"
-ALBUM_SLUG = "demo"
+AUDIOST_PROJECT = "01. Artist - Demo"
+WORKSPACE_SLUG = "demo"
 COVER_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII="
 )
@@ -47,39 +47,42 @@ def _write_wav(path: Path) -> None:
 def _settings(tmp_path: Path) -> Settings:
     return Settings(
         paths=PathsSettings(
-            albums_in=tmp_path / "in",
-            albums_out=tmp_path / "out",
+            workspaces_in=tmp_path / "in",
+            workspaces_out=tmp_path / "out",
             audiost_input=tmp_path / "audiost" / "input",
             audiost_output=tmp_path / "audiost" / "output",
         )
     )
 
 
-def _project_tree(tmp_path: Path) -> Settings:
+def _workspace_tree(tmp_path: Path) -> Settings:
     settings = _settings(tmp_path)
-    album_dir = settings.paths.albums_in / ALBUM_SLUG
-    album_dir.mkdir(parents=True)
-    (album_dir / "cover.png").write_bytes(COVER_PNG)
-    (album_dir / "album.yaml").write_text(
-        "artist: Artist\n"
-        "album: Demo\n"
-        "year: 2026\n"
-        "cover: cover.png\n"
+    workspace_dir = settings.paths.workspaces_in / WORKSPACE_SLUG
+    workspace_dir.mkdir(parents=True)
+    (workspace_dir / "cover.png").write_bytes(COVER_PNG)
+    (workspace_dir / "workspace.yaml").write_text(
+        "name: Demo\n"
         "tracks:\n"
         "  - number: 1\n"
         "    title: Demo\n"
-        f"    project: {PROJECT}\n",
+        "    artist: Artist\n"
+        "    album: Demo\n"
+        "    year: 2026\n"
+        "    cover: cover.png\n"
+        f"    audiost_project: {AUDIOST_PROJECT}\n",
         encoding="utf-8",
     )
     input_dir = settings.paths.audiost_input
     output_dir = settings.paths.audiost_output
     assert input_dir is not None
     assert output_dir is not None
-    _write_wav(input_dir / PROJECT / "studio.wav")
-    _write_wav(output_dir / PROJECT / "BS-Rofo-SW-Fixed" / "studio" / "inferences" / "a.wav")
+    _write_wav(input_dir / AUDIOST_PROJECT / "studio.wav")
+    _write_wav(
+        output_dir / AUDIOST_PROJECT / "BS-Rofo-SW-Fixed" / "studio" / "inferences" / "a.wav"
+    )
     _write_wav(
         output_dir
-        / PROJECT
+        / AUDIOST_PROJECT
         / "BS-Rofo-SW-Fixed"
         / "studio"
         / "postprocessed"
@@ -99,7 +102,7 @@ def _client(settings: Settings) -> TestClient:
             ReviewServices(
                 catalog=catalog,
                 manifest_loader=loader,
-                review_store=JsonReviewStore(settings.paths.albums_in),
+                review_store=JsonReviewStore(settings.paths.workspaces_in),
                 set_final_version=SetFinalVersion(catalog, loader, YamlManifestWriter()),
                 subtractor=FfmpegAudioSubtractor(catalog),
             ),
@@ -119,12 +122,12 @@ def _json(response: _TextResponse) -> object:
 
 def test_catalog_discovers_inputs_postprocessed_and_inference(tmp_path: Path) -> None:
     """The catalog separates inputs, postprocessed files and inference files."""
-    settings = _project_tree(tmp_path)
+    settings = _workspace_tree(tmp_path)
     catalog = AudiostReviewCatalog(
         settings.paths.audiost_input or Path(), settings.paths.audiost_output or Path()
     )
 
-    result = catalog.catalog(PROJECT)
+    result = catalog.catalog(AUDIOST_PROJECT)
 
     assert [item.relative_path for item in result.inputs] == ["studio.wav"]
     assert [(item.relative_path, item.area.value) for item in result.outputs] == [
@@ -135,20 +138,20 @@ def test_catalog_discovers_inputs_postprocessed_and_inference(tmp_path: Path) ->
     assert result.inputs[0].id
 
 
-def test_catalog_rejects_invalid_project_names(tmp_path: Path) -> None:
+def test_catalog_rejects_invalid_audiost_project_names(tmp_path: Path) -> None:
     """Path components cannot escape the configured roots."""
-    settings = _project_tree(tmp_path)
+    settings = _workspace_tree(tmp_path)
     catalog = AudiostReviewCatalog(
         settings.paths.audiost_input or Path(), settings.paths.audiost_output or Path()
     )
 
-    with pytest.raises(ValueError, match="invalid project name"):
+    with pytest.raises(ValueError, match="invalid audiost project name"):
         catalog.catalog("../escape")
 
 
 def test_review_api_serves_the_spa_for_deep_links(tmp_path: Path) -> None:
     """Built frontend deep links return index.html while unknown API paths stay 404."""
-    settings = _project_tree(tmp_path)
+    settings = _workspace_tree(tmp_path)
     static_dir = tmp_path / "dist"
     assets = static_dir / "assets"
     assets.mkdir(parents=True)
@@ -163,14 +166,14 @@ def test_review_api_serves_the_spa_for_deep_links(tmp_path: Path) -> None:
         ReviewServices(
             catalog=catalog,
             manifest_loader=loader,
-            review_store=JsonReviewStore(settings.paths.albums_in),
+            review_store=JsonReviewStore(settings.paths.workspaces_in),
             set_final_version=SetFinalVersion(catalog, loader, YamlManifestWriter()),
             subtractor=FfmpegAudioSubtractor(catalog),
         ),
         static_dir=static_dir,
     )
     with TestClient(app, raise_server_exceptions=True) as client:
-        deep_link = client.get(f"/albums/{ALBUM_SLUG}/tracks/1/instrumental/workspace-1")
+        deep_link = client.get(f"/workspaces/{WORKSPACE_SLUG}/tracks/1/instrumental/workspace-1")
         assert deep_link.status_code == 200
         assert "root" in deep_link.text
         assert client.get("/assets/app.js").status_code == 200
@@ -218,16 +221,16 @@ def _read_float_wav(path: Path) -> tuple[int, int, int, list[int]]:
 )
 def test_review_api_computes_and_caches_subtractions(tmp_path: Path) -> None:
     """The subtraction endpoint mixes float audio, validates terms and caches results."""
-    settings = _project_tree(tmp_path)
+    settings = _workspace_tree(tmp_path)
     input_dir = settings.paths.audiost_input
     assert input_dir is not None
-    subtract_path = input_dir / PROJECT / "subtract.wav"
+    subtract_path = input_dir / AUDIOST_PROJECT / "subtract.wav"
     _write_pcm16_frame(subtract_path, (400, 200))
-    channel_path = input_dir / PROJECT / "channels.wav"
+    channel_path = input_dir / AUDIOST_PROJECT / "channels.wav"
     _write_pcm16_frame(channel_path, (100, 200, 300, 400))
     with _client(settings) as client:
         catalog = CatalogSchema.model_validate(
-            _json(client.get(f"/api/projects/{PROJECT}/catalog"))
+            _json(client.get(f"/api/audiost-projects/{AUDIOST_PROJECT}/catalog"))
         )
         studio_id = next(item.id for item in catalog.inputs if item.name == "studio.wav")
         subtract_id = next(item.id for item in catalog.inputs if item.name == "subtract.wav")
@@ -285,29 +288,29 @@ def test_review_api_computes_and_caches_subtractions(tmp_path: Path) -> None:
         assert channel_samples[1] == pytest.approx(600 / 32768, abs=1e-5)
 
 
-def test_review_api_lists_album_catalog_and_audio(tmp_path: Path) -> None:
-    """The API exposes the album, its real catalog and range-served audio."""
-    settings = _project_tree(tmp_path)
+def test_review_api_lists_workspace_catalog_and_audio(tmp_path: Path) -> None:
+    """The API exposes workspaces, the real catalog and range-served audio."""
+    settings = _workspace_tree(tmp_path)
     with _client(settings) as client:
-        albums_response = client.get("/api/albums")
-        assert albums_response.status_code == 200
-        assert _json(albums_response) == [
+        workspaces_response = client.get("/api/workspaces")
+        assert workspaces_response.status_code == 200
+        assert _json(workspaces_response) == [
             {
-                "slug": ALBUM_SLUG,
-                "artist": "Artist",
-                "album": "Demo",
-                "year": 2026,
+                "slug": WORKSPACE_SLUG,
+                "name": "Demo",
                 "track_count": 1,
             }
         ]
 
-        album_response = client.get("/api/albums/demo")
-        assert album_response.status_code == 200
-        album = AlbumSchema.model_validate(_json(album_response))
-        assert album.tracks[0].project == PROJECT
-        assert album.tracks[0].versions == []
+        workspace_response = client.get("/api/workspaces/demo")
+        assert workspace_response.status_code == 200
+        workspace = WorkspaceSchema.model_validate(_json(workspace_response))
+        assert workspace.tracks[0].audiost_project == AUDIOST_PROJECT
+        assert workspace.tracks[0].artist == "Artist"
+        assert workspace.tracks[0].cover.endswith("cover.png")
+        assert workspace.tracks[0].versions == []
 
-        catalog_response = client.get(f"/api/projects/{PROJECT}/catalog")
+        catalog_response = client.get(f"/api/audiost-projects/{AUDIOST_PROJECT}/catalog")
         assert catalog_response.status_code == 200
         catalog = CatalogSchema.model_validate(_json(catalog_response))
         assert len(catalog.inputs) == 1
@@ -320,25 +323,25 @@ def test_review_api_lists_album_catalog_and_audio(tmp_path: Path) -> None:
 
 def test_review_api_errors_are_typed(tmp_path: Path) -> None:
     """Missing resources return 404 and malformed ids return 400."""
-    settings = _project_tree(tmp_path)
+    settings = _workspace_tree(tmp_path)
     with _client(settings) as client:
-        assert client.get("/api/albums/missing").status_code == 404
-        assert client.get("/api/projects/missing/catalog").status_code == 404
+        assert client.get("/api/workspaces/missing").status_code == 404
+        assert client.get("/api/audiost-projects/missing/catalog").status_code == 404
         assert client.get("/api/files/not-a-real-id/audio").status_code == 400
 
 
 def test_review_api_exposes_artifact_manifests(tmp_path: Path) -> None:
     """Input and output manifests enrich catalog files without hiding unlisted files."""
-    settings = _project_tree(tmp_path)
+    settings = _workspace_tree(tmp_path)
     input_root = settings.paths.audiost_input
     output_root = settings.paths.audiost_output
     assert input_root is not None
     assert output_root is not None
-    (input_root / PROJECT / "artifacts.json").write_text(
+    (input_root / AUDIOST_PROJECT / "artifacts.json").write_text(
         json.dumps(
             {
                 "version": 1,
-                "project": PROJECT,
+                "project": AUDIOST_PROJECT,
                 "artifacts": [
                     {
                         "path": "studio.wav",
@@ -350,11 +353,11 @@ def test_review_api_exposes_artifact_manifests(tmp_path: Path) -> None:
         ),
         encoding="utf-8",
     )
-    (output_root / PROJECT / "artifacts.json").write_text(
+    (output_root / AUDIOST_PROJECT / "artifacts.json").write_text(
         json.dumps(
             {
                 "version": 1,
-                "project": PROJECT,
+                "project": AUDIOST_PROJECT,
                 "artifacts": [
                     {
                         "path": (
@@ -371,7 +374,7 @@ def test_review_api_exposes_artifact_manifests(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     with _client(settings) as client:
-        response = client.get(f"/api/projects/{PROJECT}/catalog")
+        response = client.get(f"/api/audiost-projects/{AUDIOST_PROJECT}/catalog")
         assert response.status_code == 200
         catalog = CatalogSchema.model_validate(_json(response))
         assert catalog.inputs[0].artifact is not None
@@ -391,19 +394,19 @@ def test_review_api_exposes_artifact_manifests(tmp_path: Path) -> None:
 
 def test_review_api_has_no_peaks_route(tmp_path: Path) -> None:
     """Waveforms are rendered from decoded audio, not a peaks endpoint."""
-    settings = _project_tree(tmp_path)
+    settings = _workspace_tree(tmp_path)
     with _client(settings) as client:
         response = client.get("/api/files/anything/peaks")
         assert response.status_code == 404
 
 
-def test_review_api_stores_comments_in_album_output(tmp_path: Path) -> None:
-    """Review comments round-trip through in/<album>/review.json."""
-    settings = _project_tree(tmp_path)
+def test_review_api_stores_comments_in_workspace_input(tmp_path: Path) -> None:
+    """Review comments round-trip through in/<workspace>/review.json."""
+    settings = _workspace_tree(tmp_path)
     payload = {
         "version": 1,
         "tracks": {
-            PROJECT: {
+            AUDIOST_PROJECT: {
                 "variants": {
                     "Instrumental": {
                         "comments": [
@@ -420,43 +423,43 @@ def test_review_api_stores_comments_in_album_output(tmp_path: Path) -> None:
                                 "track": None,
                             },
                         ],
-                        "workspaces": [],
+                        "layouts": [],
                     }
                 }
             }
         },
     }
     with _client(settings) as client:
-        empty = client.get(f"/api/albums/{ALBUM_SLUG}/review")
+        empty = client.get(f"/api/workspaces/{WORKSPACE_SLUG}/review")
         assert empty.status_code == 200
         assert _json(empty) == {"version": 1, "tracks": {}}
 
-        saved = client.put(f"/api/albums/{ALBUM_SLUG}/review", json=payload)
+        saved = client.put(f"/api/workspaces/{WORKSPACE_SLUG}/review", json=payload)
         assert saved.status_code == 200
         assert _json(saved) == payload
 
-        path = settings.paths.albums_in / ALBUM_SLUG / "review.json"
+        path = settings.paths.workspaces_in / WORKSPACE_SLUG / "review.json"
         assert path.is_file()
         assert json.loads(path.read_text(encoding="utf-8")) == payload
-        assert not (settings.paths.albums_out / ALBUM_SLUG / "review.json").exists()
+        assert not (settings.paths.workspaces_out / WORKSPACE_SLUG / "review.json").exists()
         assert not list(path.parent.glob(".review-*.tmp"))
 
-        loaded = client.get(f"/api/albums/{ALBUM_SLUG}/review")
+        loaded = client.get(f"/api/workspaces/{WORKSPACE_SLUG}/review")
         assert loaded.status_code == 200
         assert _json(loaded) == payload
 
 
 def test_review_api_rejects_invalid_review_requests(tmp_path: Path) -> None:
-    """Invalid slugs, albums and review payloads are rejected."""
-    settings = _project_tree(tmp_path)
+    """Invalid slugs, workspaces and review payloads are rejected."""
+    settings = _workspace_tree(tmp_path)
     with _client(settings) as client:
-        assert client.get("/api/albums/missing/review").status_code == 404
-        assert client.get("/api/albums/bad%20slug/review").status_code in {400, 404}
-        with pytest.raises(ValueError, match="invalid album slug"):
-            JsonReviewStore(settings.paths.albums_in).load("../escape")
+        assert client.get("/api/workspaces/missing/review").status_code == 404
+        assert client.get("/api/workspaces/bad%20slug/review").status_code in {400, 404}
+        with pytest.raises(ValueError, match="invalid workspace slug"):
+            JsonReviewStore(settings.paths.workspaces_in).load("../escape")
         assert (
             client.put(
-                "/api/albums/missing/review",
+                "/api/workspaces/missing/review",
                 json={"version": 1, "tracks": {}},
             ).status_code
             == 404
@@ -464,18 +467,18 @@ def test_review_api_rejects_invalid_review_requests(tmp_path: Path) -> None:
         blank = {
             "version": 1,
             "tracks": {
-                PROJECT: {
+                AUDIOST_PROJECT: {
                     "variants": {
                         "Instrumental": {"comments": [{"id": "c1", "text": " ", "time_seconds": 1}]}
                     }
                 }
             },
         }
-        assert client.put(f"/api/albums/{ALBUM_SLUG}/review", json=blank).status_code == 422
+        assert client.put(f"/api/workspaces/{WORKSPACE_SLUG}/review", json=blank).status_code == 422
         blank_track = {
             "version": 1,
             "tracks": {
-                PROJECT: {
+                AUDIOST_PROJECT: {
                     "variants": {
                         "Instrumental": {
                             "comments": [
@@ -491,11 +494,14 @@ def test_review_api_rejects_invalid_review_requests(tmp_path: Path) -> None:
                 }
             },
         }
-        assert client.put(f"/api/albums/{ALBUM_SLUG}/review", json=blank_track).status_code == 422
+        assert (
+            client.put(f"/api/workspaces/{WORKSPACE_SLUG}/review", json=blank_track).status_code
+            == 422
+        )
         negative = {
             "version": 1,
             "tracks": {
-                PROJECT: {
+                AUDIOST_PROJECT: {
                     "variants": {
                         "Instrumental": {
                             "comments": [{"id": "c1", "text": "ok", "time_seconds": -1}]
@@ -504,11 +510,13 @@ def test_review_api_rejects_invalid_review_requests(tmp_path: Path) -> None:
                 }
             },
         }
-        assert client.put(f"/api/albums/{ALBUM_SLUG}/review", json=negative).status_code == 422
+        assert (
+            client.put(f"/api/workspaces/{WORKSPACE_SLUG}/review", json=negative).status_code == 422
+        )
         duplicate = {
             "version": 1,
             "tracks": {
-                PROJECT: {
+                AUDIOST_PROJECT: {
                     "variants": {
                         "Instrumental": {
                             "comments": [
@@ -520,13 +528,16 @@ def test_review_api_rejects_invalid_review_requests(tmp_path: Path) -> None:
                 }
             },
         }
-        assert client.put(f"/api/albums/{ALBUM_SLUG}/review", json=duplicate).status_code == 422
-        corrupt = settings.paths.albums_in / ALBUM_SLUG / "review.json"
+        assert (
+            client.put(f"/api/workspaces/{WORKSPACE_SLUG}/review", json=duplicate).status_code
+            == 422
+        )
+        corrupt = settings.paths.workspaces_in / WORKSPACE_SLUG / "review.json"
         corrupt.parent.mkdir(parents=True, exist_ok=True)
         corrupt.write_text("not json", encoding="utf-8")
-        assert client.get(f"/api/albums/{ALBUM_SLUG}/review").status_code == 422
+        assert client.get(f"/api/workspaces/{WORKSPACE_SLUG}/review").status_code == 422
         saved = client.put(
-            f"/api/albums/{ALBUM_SLUG}/review",
+            f"/api/workspaces/{WORKSPACE_SLUG}/review",
             json={"version": 1, "tracks": {}},
         )
         assert saved.status_code == 200
@@ -534,15 +545,15 @@ def test_review_api_rejects_invalid_review_requests(tmp_path: Path) -> None:
 
 def test_review_api_stores_workspaces_with_mix_state(tmp_path: Path) -> None:
     """Workspaces round-trip with row order and mix controls."""
-    settings = _project_tree(tmp_path)
+    settings = _workspace_tree(tmp_path)
     payload = {
         "version": 1,
         "tracks": {
-            PROJECT: {
+            AUDIOST_PROJECT: {
                 "variants": {
                     "Instrumental": {
                         "comments": [],
-                        "workspaces": [
+                        "layouts": [
                             {
                                 "id": "ws-1",
                                 "name": "SW vs Res",
@@ -570,14 +581,14 @@ def test_review_api_stores_workspaces_with_mix_state(tmp_path: Path) -> None:
         },
     }
     with _client(settings) as client:
-        saved = client.put(f"/api/albums/{ALBUM_SLUG}/review", json=payload)
+        saved = client.put(f"/api/workspaces/{WORKSPACE_SLUG}/review", json=payload)
         assert saved.status_code == 200
         assert _json(saved) == payload
-        loaded = client.get(f"/api/albums/{ALBUM_SLUG}/review")
+        loaded = client.get(f"/api/workspaces/{WORKSPACE_SLUG}/review")
         assert loaded.status_code == 200
         assert _json(loaded) == payload
 
-        path = settings.paths.albums_in / ALBUM_SLUG / "review.json"
+        path = settings.paths.workspaces_in / WORKSPACE_SLUG / "review.json"
         data = json.loads(path.read_text(encoding="utf-8"))
         assert data == payload
 
@@ -585,22 +596,24 @@ def test_review_api_stores_workspaces_with_mix_state(tmp_path: Path) -> None:
             json.dumps(
                 {
                     "version": 1,
-                    "tracks": {PROJECT: {"variants": {"Instrumental": {"comments": []}}}},
+                    "tracks": {AUDIOST_PROJECT: {"variants": {"Instrumental": {"comments": []}}}},
                 }
             ),
             encoding="utf-8",
         )
-        old = client.get(f"/api/albums/{ALBUM_SLUG}/review")
+        old = client.get(f"/api/workspaces/{WORKSPACE_SLUG}/review")
         assert old.status_code == 200
         assert _json(old) == {
             "version": 1,
-            "tracks": {PROJECT: {"variants": {"Instrumental": {"comments": [], "workspaces": []}}}},
+            "tracks": {
+                AUDIOST_PROJECT: {"variants": {"Instrumental": {"comments": [], "layouts": []}}}
+            },
         }
 
 
 def test_review_api_rejects_invalid_workspaces(tmp_path: Path) -> None:
     """Workspace ids, rows, names and mix ranges are validated."""
-    settings = _project_tree(tmp_path)
+    settings = _workspace_tree(tmp_path)
     base_row: dict[str, object] = {
         "file_id": "sw",
         "mute": False,
@@ -635,40 +648,43 @@ def test_review_api_rejects_invalid_workspaces(tmp_path: Path) -> None:
             payload = {
                 "version": 1,
                 "tracks": {
-                    PROJECT: {
+                    AUDIOST_PROJECT: {
                         "variants": {
                             "Instrumental": {
                                 "comments": [],
-                                "workspaces": [workspace],
+                                "layouts": [workspace],
                             }
                         }
                     }
                 },
             }
-            assert client.put(f"/api/albums/{ALBUM_SLUG}/review", json=payload).status_code == 422
+            assert (
+                client.put(f"/api/workspaces/{WORKSPACE_SLUG}/review", json=payload).status_code
+                == 422
+            )
 
 
-def test_review_api_keeps_relative_paths_with_relative_album_settings(
+def test_review_api_keeps_relative_paths_with_relative_workspace_settings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Saving a final version with a relative manifest does not duplicate folders."""
     monkeypatch.chdir(tmp_path)
-    settings = _project_tree(Path())
+    settings = _workspace_tree(Path())
     with _client(settings) as client:
-        catalog_response = client.get(f"/api/projects/{PROJECT}/catalog")
+        catalog_response = client.get(f"/api/audiost-projects/{AUDIOST_PROJECT}/catalog")
         catalog = CatalogSchema.model_validate(_json(catalog_response))
         selected = next(
             item for item in catalog.outputs if item.name == "studio_instrumental_mix.wav"
         )
         chosen = client.put(
-            f"/api/albums/{ALBUM_SLUG}/tracks/1/final",
+            f"/api/workspaces/{WORKSPACE_SLUG}/tracks/1/final",
             json={"variant": "Instrumental", "file_id": selected.id},
         )
         assert chosen.status_code == 200
 
-    manifest = tmp_path / "in" / ALBUM_SLUG / "album.yaml"
+    manifest = tmp_path / "in" / WORKSPACE_SLUG / "workspace.yaml"
     written = yaml.safe_load(manifest.read_text(encoding="utf-8"))
-    assert written["cover"] == "cover.png"
+    assert written["tracks"][0]["cover"] == "cover.png"
     audio = written["tracks"][0]["versions"][0]["audio"]
     assert not Path(audio).is_absolute()
     assert not audio.startswith("in/")
@@ -676,52 +692,52 @@ def test_review_api_keeps_relative_paths_with_relative_album_settings(
 
 
 def test_review_api_sets_and_clears_final_version(tmp_path: Path) -> None:
-    """The final selection is written to album.yaml and can be cleared."""
-    settings = _project_tree(tmp_path)
+    """The final selection is written to workspace.yaml and can be cleared."""
+    settings = _workspace_tree(tmp_path)
     with _client(settings) as client:
-        catalog_response = client.get(f"/api/projects/{PROJECT}/catalog")
+        catalog_response = client.get(f"/api/audiost-projects/{AUDIOST_PROJECT}/catalog")
         catalog = CatalogSchema.model_validate(_json(catalog_response))
         selected = next(
             item for item in catalog.outputs if item.name == "studio_instrumental_mix.wav"
         )
         chosen = client.put(
-            f"/api/albums/{ALBUM_SLUG}/tracks/1/final",
+            f"/api/workspaces/{WORKSPACE_SLUG}/tracks/1/final",
             json={"variant": "Instrumental", "file_id": selected.id},
         )
         assert chosen.status_code == 200
-        album = AlbumSchema.model_validate(_json(chosen))
+        album = WorkspaceSchema.model_validate(_json(chosen))
         assert album.tracks[0].versions[0].label == "INSTRUMENTAL"
-        manifest = settings.paths.albums_in / ALBUM_SLUG / "album.yaml"
+        manifest = settings.paths.workspaces_in / WORKSPACE_SLUG / "workspace.yaml"
         manifest_text = manifest.read_text(encoding="utf-8")
         assert "INSTRUMENTAL" in manifest_text
         assert "studio_instrumental_mix.wav" in manifest_text
         written = yaml.safe_load(manifest_text)
-        assert written["cover"] == "cover.png"
+        assert written["tracks"][0]["cover"] == "cover.png"
         audio = written["tracks"][0]["versions"][0]["audio"]
         assert not Path(audio).is_absolute()
         assert (manifest.parent / audio).is_file()
         assert (manifest.parent / album.tracks[0].versions[0].audio).is_file()
 
-        loaded = client.get(f"/api/albums/{ALBUM_SLUG}")
+        loaded = client.get(f"/api/workspaces/{WORKSPACE_SLUG}")
         assert loaded.status_code == 200
-        loaded_album = AlbumSchema.model_validate(_json(loaded))
+        loaded_album = WorkspaceSchema.model_validate(_json(loaded))
         assert [version.label for version in loaded_album.tracks[0].versions] == ["INSTRUMENTAL"]
 
         cleared = client.put(
-            f"/api/albums/{ALBUM_SLUG}/tracks/1/final",
+            f"/api/workspaces/{WORKSPACE_SLUG}/tracks/1/final",
             json={"variant": "Instrumental", "file_id": None},
         )
         assert cleared.status_code == 200
-        cleared_album = AlbumSchema.model_validate(_json(cleared))
+        cleared_album = WorkspaceSchema.model_validate(_json(cleared))
         assert cleared_album.tracks[0].versions == []
 
         bad_variant = client.put(
-            f"/api/albums/{ALBUM_SLUG}/tracks/1/final",
+            f"/api/workspaces/{WORKSPACE_SLUG}/tracks/1/final",
             json={"variant": "Unknown", "file_id": selected.id},
         )
         assert bad_variant.status_code == 422
         bad_file = client.put(
-            f"/api/albums/{ALBUM_SLUG}/tracks/1/final",
+            f"/api/workspaces/{WORKSPACE_SLUG}/tracks/1/final",
             json={"variant": "Instrumental", "file_id": "missing"},
         )
         assert bad_file.status_code == 422

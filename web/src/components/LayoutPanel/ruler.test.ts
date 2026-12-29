@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatRulerTime, rulerStep, rulerTicks } from "./WorkspacePanel";
+import { formatRulerTime, rulerStep, rulerTicks } from "./LayoutPanel";
 
 describe("ruler ticks", () => {
   it("uses microsecond precision at sample zoom", () => {

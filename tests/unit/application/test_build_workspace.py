@@ -1,16 +1,16 @@
-"""Tests for the album build use case."""
+"""Tests for the workspace build use case."""
 
 from pathlib import Path
 
 import pytest
 
-from l16a.application.use_cases.build_album import BuildAlbum
+from l16a.application.use_cases.build_workspace import BuildWorkspace
 from l16a.application.use_cases.render_thumbnail import RenderThumbnail
 from l16a.application.use_cases.render_video import RenderVideo
-from l16a.domain.album import Album, Track, TrackVersion
 from l16a.domain.progress import ProgressCallback, RenderProgress
 from l16a.domain.render import Loudness, RenderResult, RenderSpec
 from l16a.domain.thumbnail import ThumbnailLabel, ThumbnailSize, ThumbnailSpec
+from l16a.domain.workspace import Track, TrackVersion, Workspace
 
 
 class FakeThumbnailRenderer:
@@ -83,20 +83,21 @@ class FakeObserver:
         self.events.append(("finished", result.output.name))
 
 
-def _album(tmp_path: Path) -> Album:
+def _workspace(tmp_path: Path) -> Workspace:
     vocals = tmp_path / "vocals.wav"
     instrumental = tmp_path / "instrumental.wav"
     vocals.write_bytes(b"")
     instrumental.write_bytes(b"")
-    return Album(
-        artist="LISA",
-        title="Christmas Came Early",
-        year=2026,
-        cover=tmp_path / "cover.jpg",
+    return Workspace(
+        name="Christmas Came Early",
         tracks=(
             Track(
                 number=1,
                 title="Christmas Came Early",
+                artist="LISA",
+                album="Christmas Came Early",
+                year=2026,
+                cover=tmp_path / "cover.jpg",
                 versions=(
                     TrackVersion(label=ThumbnailLabel.VOCALS_ONLY, audio=vocals),
                     TrackVersion(label=ThumbnailLabel.INSTRUMENTAL, audio=instrumental),
@@ -109,8 +110,8 @@ def _album(tmp_path: Path) -> Album:
 def _build(
     thumbnails: FakeThumbnailRenderer,
     videos: FakeVideoRenderer,
-) -> BuildAlbum:
-    return BuildAlbum(
+) -> BuildWorkspace:
+    return BuildWorkspace(
         RenderThumbnail(thumbnails),
         RenderVideo(FakeAnalyzer(), videos),
         FakeProbe(),
@@ -123,7 +124,7 @@ def test_execute_writes_a_thumbnail_and_a_video_per_version(tmp_path: Path) -> N
     videos = FakeVideoRenderer()
     output_dir = tmp_path / "publish"
 
-    produced = _build(thumbnails, videos).execute(_album(tmp_path), output_dir)
+    produced = _build(thumbnails, videos).execute(_workspace(tmp_path), output_dir)
 
     assert produced == [
         output_dir / "LISA - Christmas Came Early [VOCALS ONLY] (01) - 1920x1080.png",
@@ -144,7 +145,7 @@ def test_the_video_uses_the_generated_thumbnail_as_its_frame(tmp_path: Path) -> 
     thumbnails = FakeThumbnailRenderer()
     videos = FakeVideoRenderer()
 
-    _build(thumbnails, videos).execute(_album(tmp_path), tmp_path / "publish")
+    _build(thumbnails, videos).execute(_workspace(tmp_path), tmp_path / "publish")
 
     video = videos.specs[0]
     assert (
@@ -160,7 +161,7 @@ def test_the_size_preset_drives_thumbnail_and_frame_size(tmp_path: Path) -> None
     videos = FakeVideoRenderer()
 
     produced = _build(thumbnails, videos).execute(
-        _album(tmp_path),
+        _workspace(tmp_path),
         tmp_path / "publish",
         ThumbnailSize.QHD,
     )
@@ -171,17 +172,23 @@ def test_the_size_preset_drives_thumbnail_and_frame_size(tmp_path: Path) -> None
 
 def test_execute_rejects_tracks_without_versions(tmp_path: Path) -> None:
     """Build refuses to run until every track has a chosen version."""
-    album = Album(
-        artist="LISA",
-        title="Christmas Came Early",
-        year=2026,
-        cover=tmp_path / "cover.jpg",
-        tracks=(Track(number=2, title="Song"),),
+    workspace = Workspace(
+        name="Christmas Came Early",
+        tracks=(
+            Track(
+                number=2,
+                title="Song",
+                artist="LISA",
+                album="Christmas Came Early",
+                year=2026,
+                cover=tmp_path / "cover.jpg",
+            ),
+        ),
     )
     output_dir = tmp_path / "publish"
 
     with pytest.raises(ValueError, match="tracks without versions: 02"):
-        _build(FakeThumbnailRenderer(), FakeVideoRenderer()).execute(album, output_dir)
+        _build(FakeThumbnailRenderer(), FakeVideoRenderer()).execute(workspace, output_dir)
 
     assert not output_dir.exists()
 
@@ -191,7 +198,7 @@ def test_execute_reports_each_version_to_the_observer(tmp_path: Path) -> None:
     observer = FakeObserver()
 
     _build(FakeThumbnailRenderer(), FakeVideoRenderer()).execute(
-        _album(tmp_path),
+        _workspace(tmp_path),
         tmp_path / "publish",
         observer=observer,
     )

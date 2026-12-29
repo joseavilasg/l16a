@@ -3,8 +3,8 @@ import type { ReviewArtifact, ReviewCatalog, ReviewFile } from "../api/review";
 import {
   buildInputGroups,
   buildOutputAreas,
-  defaultWorkspaceFiles,
-  defaultWorkspaceName,
+  defaultLayoutFiles,
+  defaultLayoutName,
   filterCatalog,
   libraryStage,
   modelInfo,
@@ -282,6 +282,7 @@ describe("library catalog", () => {
 
   it("filters with every word over the derived formula text", () => {
     const catalog: ReviewCatalog = {
+      audiost_project: "demo",
       inputs: [
         file({
           area: "input",
@@ -314,7 +315,6 @@ describe("library catalog", () => {
           relative_path: "BS-Rofo-SW-Fixed/studio/inferences/drums.wav",
         }),
       ],
-      project: "demo",
     };
 
     expect(filterCatalog(catalog, "more_vocals rest").outputs.map((item) => item.id)).toEqual([
@@ -324,11 +324,15 @@ describe("library catalog", () => {
     expect(filterCatalog(catalog, "pair 3-4").inputs.map((item) => item.id)).toEqual(["pair"]);
     expect(filterCatalog(catalog, "drums").outputs.map((item) => item.id)).toEqual(["drums"]);
     expect(filterCatalog(catalog, "atmos").inputs.map((item) => item.id)).toEqual(["dolby"]);
-    expect(filterCatalog(catalog, "missing")).toEqual({ inputs: [], outputs: [], project: "demo" });
+    expect(filterCatalog(catalog, "missing")).toEqual({
+      audiost_project: "demo",
+      inputs: [],
+      outputs: [],
+    });
     expect(filterCatalog(catalog, "   ")).toBe(catalog);
   });
 
-  it("exposes stage matching, model info and default workspaces", () => {
+  it("exposes stage matching, model info and default layouts", () => {
     const studio = file({ area: "input", id: "s", relative_path: "studio.flac" });
     const atmos = file({ area: "input", id: "a", relative_path: "dolby.m4a" });
     const ra = file({ area: "input", id: "r", relative_path: "360ra.mp4" });
@@ -363,6 +367,7 @@ describe("library catalog", () => {
     });
 
     const catalog: ReviewCatalog = {
+      audiost_project: "demo",
       inputs: [],
       outputs: [
         file({
@@ -388,12 +393,11 @@ describe("library catalog", () => {
             "BS-Rofo-SW-Fixed/360ra/postprocessed/360ra_stereo_minus_more_vocals_primary_x.wav",
         }),
       ],
-      project: "demo",
     };
-    expect(defaultWorkspaceName("Vocals Only")).toBe("Studio vocals");
-    expect(defaultWorkspaceFiles(catalog, "Instrumental").map((item) => item.id)).toEqual(["6"]);
-    expect(defaultWorkspaceFiles(catalog, "Dolby Atmos Mix").map((item) => item.id)).toEqual(["5"]);
-    expect(defaultWorkspaceFiles(catalog, "360RA Mix").map((item) => item.id)).toEqual(["8"]);
-    expect(defaultWorkspaceFiles(catalog, "Vocals Only").map((item) => item.id)).toEqual(["7"]);
+    expect(defaultLayoutName("Vocals Only")).toBe("Studio vocals");
+    expect(defaultLayoutFiles(catalog, "Instrumental").map((item) => item.id)).toEqual(["6"]);
+    expect(defaultLayoutFiles(catalog, "Dolby Atmos Mix").map((item) => item.id)).toEqual(["5"]);
+    expect(defaultLayoutFiles(catalog, "360RA Mix").map((item) => item.id)).toEqual(["8"]);
+    expect(defaultLayoutFiles(catalog, "Vocals Only").map((item) => item.id)).toEqual(["7"]);
   });
 });

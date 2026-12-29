@@ -8,10 +8,9 @@ import typer
 import uvicorn
 
 from l16a import __version__
-from l16a.application.use_cases.acquire_album import AcquireResult
+from l16a.application.use_cases.acquire_workspace import AcquireResult
 from l16a.composition import (
     build_acquire_use_case,
-    build_album_use_case,
     build_manifest_loader,
     build_match_use_case,
     build_media_probe,
@@ -23,8 +22,8 @@ from l16a.composition import (
     build_separate_use_case,
     build_settings,
     build_thumbnail_use_case,
+    build_workspace_use_case,
 )
-from l16a.domain.album import Album
 from l16a.domain.match import (
     DEFAULT_PROVIDERS,
     MatchReport,
@@ -33,6 +32,7 @@ from l16a.domain.match import (
 )
 from l16a.domain.render import RenderSpec
 from l16a.domain.thumbnail import ThumbnailLabel, ThumbnailSize, ThumbnailSpec
+from l16a.domain.workspace import Workspace
 from l16a.infra.settings import Settings
 from l16a.presentation.progress import (
     AcquireProgress,
@@ -42,9 +42,9 @@ from l16a.presentation.progress import (
     render_summary,
 )
 
-MANIFEST_NAME: Final = "album.yaml"
-INVALID_ALBUM_CHARS: Final = '/\\:*?"<>|'
-ALBUM_ARG_HELP: Final = "Album folder name under the input directory."
+MANIFEST_NAME: Final = "workspace.yaml"
+INVALID_WORKSPACE_CHARS: Final = '/\\:*?"<>|'
+WORKSPACE_ARG_HELP: Final = "Workspace folder name under the input directory."
 
 app = typer.Typer(
     add_completion=False,
@@ -140,22 +140,22 @@ def render(
     progress.finish(render_summary(result))
 
 
-def _validate_album_name(album: str) -> None:
+def _validate_workspace_name(workspace: str) -> None:
     if (
-        not album
-        or album in {".", ".."}
-        or album != album.strip()
-        or any(char in album for char in INVALID_ALBUM_CHARS)
+        not workspace
+        or workspace in {".", ".."}
+        or workspace != workspace.strip()
+        or any(char in workspace for char in INVALID_WORKSPACE_CHARS)
     ):
-        typer.echo(f"invalid album name: {album!r}", err=True)
+        typer.echo(f"invalid workspace name: {workspace!r}", err=True)
         raise typer.Exit(code=1)
 
 
-def _resolve_album(settings: Settings, album: str) -> tuple[Album, Path]:
-    _validate_album_name(album)
-    manifest = (settings.paths.albums_in / album / MANIFEST_NAME).resolve()
+def _resolve_workspace(settings: Settings, workspace: str) -> tuple[Workspace, Path]:
+    _validate_workspace_name(workspace)
+    manifest = (settings.paths.workspaces_in / workspace / MANIFEST_NAME).resolve()
     if not manifest.is_file():
-        typer.echo(f"album manifest not found: {manifest}", err=True)
+        typer.echo(f"workspace manifest not found: {manifest}", err=True)
         raise typer.Exit(code=1)
     try:
         return build_manifest_loader().load(manifest), manifest
@@ -166,7 +166,7 @@ def _resolve_album(settings: Settings, album: str) -> tuple[Album, Path]:
 
 @app.command()
 def build(
-    album: str = typer.Argument(..., help=ALBUM_ARG_HELP),
+    workspace: str = typer.Argument(..., help=WORKSPACE_ARG_HELP),
     size: ThumbnailSize = typer.Option(
         ThumbnailSize.STANDARD,
         "--size",
@@ -174,18 +174,18 @@ def build(
         help="Thumbnail resolution; the video adopts its frame size.",
     ),
 ) -> None:
-    """Build every thumbnail and video listed in an album manifest."""
+    """Build every thumbnail and video listed in a workspace manifest."""
     settings = build_settings()
-    album_data, _ = _resolve_album(settings, album)
-    out = settings.paths.albums_out / album
+    workspace_data, _ = _resolve_workspace(settings, workspace)
+    out = settings.paths.workspaces_out / workspace
 
-    versions = sum(len(track.versions) for track in album_data.tracks)
+    versions = sum(len(track.versions) for track in workspace_data.tracks)
     typer.echo(
-        f"Building {album_data.artist} - {album_data.title}: "
-        f"{len(album_data.tracks)} track(s), {versions} version(s)"
+        f"Building {workspace_data.name}: "
+        f"{len(workspace_data.tracks)} track(s), {versions} version(s)"
     )
     try:
-        produced = build_album_use_case().execute(album_data, out, size, BuildProgress())
+        produced = build_workspace_use_case().execute(workspace_data, out, size, BuildProgress())
     except ValueError as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(code=1) from error
@@ -194,7 +194,7 @@ def build(
 
 @app.command()
 def match(
-    album: str = typer.Argument(..., help=ALBUM_ARG_HELP),
+    workspace: str = typer.Argument(..., help=WORKSPACE_ARG_HELP),
     providers: str = typer.Option(
         ",".join(DEFAULT_PROVIDERS),
         "--providers",
@@ -206,19 +206,17 @@ def match(
         help="Replace provider ids already stored in the manifest.",
     ),
 ) -> None:
-    """Resolve studio, Atmos and 360RA ids for every track of an album."""
+    """Resolve studio, Atmos and 360RA ids for every track of a workspace."""
     provider_list = tuple(item.strip().lower() for item in providers.split(",") if item.strip())
     if not provider_list:
         typer.echo("no providers given", err=True)
         raise typer.Exit(code=1)
     settings = build_settings()
-    album_data, manifest = _resolve_album(settings, album)
-    typer.echo(
-        f"Matching {album_data.artist} - {album_data.title} with {', '.join(provider_list)}..."
-    )
+    workspace_data, manifest = _resolve_workspace(settings, workspace)
+    typer.echo(f"Matching {workspace_data.name} with {', '.join(provider_list)}...")
     try:
         report = build_match_use_case(settings).execute(
-            album_data,
+            workspace_data,
             manifest,
             provider_list,
             force=force,
@@ -263,7 +261,7 @@ def echo_resolution(label: str, resolution: MatchResolution) -> None:
 
 @app.command()
 def acquire(
-    album: str = typer.Argument(..., help=ALBUM_ARG_HELP),
+    workspace: str = typer.Argument(..., help=WORKSPACE_ARG_HELP),
     input_dir: Path | None = typer.Option(
         None,
         "--input",
@@ -273,16 +271,16 @@ def acquire(
 ) -> None:
     """Download resolved sources into audiost project folders."""
     settings = build_settings()
-    album_data, manifest = _resolve_album(settings, album)
+    workspace_data, manifest = _resolve_workspace(settings, workspace)
     root = input_dir if input_dir is not None else settings.paths.audiost_input
     if root is None:
         typer.echo("pass --input or set paths.audiost_input in l16a.toml", err=True)
         raise typer.Exit(code=1)
 
-    typer.echo(f"Acquiring {album_data.artist} - {album_data.title} into {root}")
+    typer.echo(f"Acquiring {workspace_data.name} into {root}")
     try:
         result = build_acquire_use_case(settings).execute(
-            album_data,
+            workspace_data,
             manifest,
             root,
             AcquireProgress(),
@@ -316,7 +314,7 @@ def _parse_models(value: str | None, default: tuple[str, ...]) -> tuple[str, ...
 
 @app.command()
 def prepare(
-    album: str = typer.Argument(..., help=ALBUM_ARG_HELP),
+    workspace: str = typer.Argument(..., help=WORKSPACE_ARG_HELP),
     track: int | None = typer.Option(None, "--track", min=1, help="Track number to prepare."),
     force: bool = typer.Option(
         False,
@@ -326,44 +324,44 @@ def prepare(
 ) -> None:
     """Generate audiost Dolby and 360RA work artifacts locally."""
     settings = build_settings()
-    album_data, _ = _resolve_album(settings, album)
-    typer.echo(f"Preparing {album_data.artist} - {album_data.title} locally")
+    workspace_data, _ = _resolve_workspace(settings, workspace)
+    typer.echo(f"Preparing {workspace_data.name} locally")
     try:
         result = build_prepare_use_case(settings).execute(
-            album_data, track, force=force, on_output=_echo_prep_line
+            workspace_data, track, force=force, on_output=_echo_prep_line
         )
     except (RuntimeError, ValueError, FileNotFoundError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(code=1) from error
-    for project in result.prepared:
-        typer.echo(f"Prepared: {project}")
-    for project in result.skipped:
-        typer.echo(f"Skipped (no Dolby or 360RA source): {project}")
-    typer.echo(f"Done: {len(result.prepared)} project(s)")
+    for audiost_project in result.prepared:
+        typer.echo(f"Prepared: {audiost_project}")
+    for audiost_project in result.skipped:
+        typer.echo(f"Skipped (no Dolby or 360RA source): {audiost_project}")
+    typer.echo(f"Done: {len(result.prepared)} audiost project(s)")
 
 
 @app.command()
 def push(
-    album: str = typer.Argument(..., help=ALBUM_ARG_HELP),
+    workspace: str = typer.Argument(..., help=WORKSPACE_ARG_HELP),
     track: int | None = typer.Option(None, "--track", min=1, help="Track number to push."),
 ) -> None:
     """Upload each selected audiost input project to the remote storage."""
     settings = build_settings()
-    album_data, _ = _resolve_album(settings, album)
-    typer.echo(f"Pushing {album_data.artist} - {album_data.title} to {settings.rclone.remote}")
+    workspace_data, _ = _resolve_workspace(settings, workspace)
+    typer.echo(f"Pushing {workspace_data.name} to {settings.rclone.remote}")
     progress = TransferProgress("Uploading")
     try:
-        pushed = build_push_use_case(settings).execute(album_data, track, on_stats=progress)
+        pushed = build_push_use_case(settings).execute(workspace_data, track, on_stats=progress)
     except (RuntimeError, ValueError, FileNotFoundError) as error:
         progress.finish("")
         typer.echo(str(error), err=True)
         raise typer.Exit(code=1) from error
-    progress.finish(f"Done: {len(pushed)} project(s) pushed")
+    progress.finish(f"Done: {len(pushed)} audiost project(s) pushed")
 
 
 @app.command()
 def separate(
-    album: str = typer.Argument(..., help=ALBUM_ARG_HELP),
+    workspace: str = typer.Argument(..., help=WORKSPACE_ARG_HELP),
     track: int | None = typer.Option(None, "--track", min=1, help="Track number to separate."),
     models: str | None = typer.Option(
         None,
@@ -371,28 +369,28 @@ def separate(
         help="Comma-separated audiost model names; defaults to audiost.models.",
     ),
 ) -> None:
-    """Run audiost on Colab for projects already pushed to the remote."""
+    """Run audiost on Colab for audiost projects already pushed to the remote."""
     settings = build_settings()
-    album_data, _ = _resolve_album(settings, album)
+    workspace_data, _ = _resolve_workspace(settings, workspace)
     model_list = _parse_models(models, tuple(settings.audiost.models))
-    typer.echo(f"Separating {album_data.artist} - {album_data.title} on Colab")
+    typer.echo(f"Separating {workspace_data.name} on Colab")
 
     def echo_log(chunk: str) -> None:
         typer.echo(chunk, nl=False)
 
     try:
         projects = build_separate_use_case(settings).execute(
-            album_data, track, model_list, echo_log
+            workspace_data, track, model_list, echo_log
         )
     except (RuntimeError, ValueError, FileNotFoundError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(code=1) from error
-    typer.echo(f"Done: {len(projects)} project(s) separated")
+    typer.echo(f"Done: {len(projects)} audiost project(s) separated")
 
 
 @app.command()
 def pull(
-    album: str = typer.Argument(..., help=ALBUM_ARG_HELP),
+    workspace: str = typer.Argument(..., help=WORKSPACE_ARG_HELP),
     track: int | None = typer.Option(None, "--track", min=1, help="Track number to pull."),
     model: str | None = typer.Option(
         None,
@@ -402,11 +400,13 @@ def pull(
 ) -> None:
     """Download separated outputs from the remote storage."""
     settings = build_settings()
-    album_data, _ = _resolve_album(settings, album)
-    typer.echo(f"Pulling {album_data.artist} - {album_data.title} from {settings.rclone.remote}")
+    workspace_data, _ = _resolve_workspace(settings, workspace)
+    typer.echo(f"Pulling {workspace_data.name} from {settings.rclone.remote}")
     progress = TransferProgress("Downloading")
     try:
-        result = build_pull_use_case(settings).execute(album_data, track, model, on_stats=progress)
+        result = build_pull_use_case(settings).execute(
+            workspace_data, track, model, on_stats=progress
+        )
     except (RuntimeError, ValueError, FileNotFoundError) as error:
         progress.finish("")
         typer.echo(str(error), err=True)
@@ -417,7 +417,7 @@ def pull(
 
 @app.command()
 def run(
-    album: str = typer.Argument(..., help=ALBUM_ARG_HELP),
+    workspace: str = typer.Argument(..., help=WORKSPACE_ARG_HELP),
     track: int | None = typer.Option(None, "--track", min=1, help="Track number to process."),
     models: str | None = typer.Option(
         None,
@@ -442,7 +442,7 @@ def run(
 ) -> None:
     """Run match, acquire, prepare, push, separate and pull in order."""
     settings = build_settings()
-    album_data, manifest = _resolve_album(settings, album)
+    workspace_data, manifest = _resolve_workspace(settings, workspace)
     provider_list = tuple(item.strip().lower() for item in providers.split(",") if item.strip())
     if not provider_list:
         typer.echo("no providers given", err=True)
@@ -452,46 +452,45 @@ def run(
         typer.echo("set paths.audiost_input in l16a.toml", err=True)
         raise typer.Exit(code=1)
     try:
-        if rematch or any(track_item.sources.is_empty() for track_item in album_data.tracks):
-            typer.echo(
-                f"Matching {album_data.artist} - {album_data.title} "
-                f"with {', '.join(provider_list)}..."
-            )
+        if rematch or any(track_item.sources.is_empty() for track_item in workspace_data.tracks):
+            typer.echo(f"Matching {workspace_data.name} with {', '.join(provider_list)}...")
             report = build_match_use_case(settings).execute(
-                album_data, manifest, provider_list, force=rematch
+                workspace_data, manifest, provider_list, force=rematch
             )
             echo_match_report(report)
-            album_data = build_manifest_loader().load(manifest)
-        typer.echo(f"Acquiring {album_data.artist} - {album_data.title} into {input_dir}")
+            workspace_data = build_manifest_loader().load(manifest)
+        typer.echo(f"Acquiring {workspace_data.name} into {input_dir}")
         acquired = build_acquire_use_case(settings).execute(
-            album_data, manifest, input_dir, AcquireProgress()
+            workspace_data, manifest, input_dir, AcquireProgress()
         )
         for number in acquired.skipped:
             typer.echo(f"Track {number:02d}: no resolved sources; skipped")
         _echo_acquire_summary(acquired)
-        album_data = build_manifest_loader().load(manifest)
-        typer.echo(f"Preparing {album_data.artist} - {album_data.title} locally")
+        workspace_data = build_manifest_loader().load(manifest)
+        typer.echo(f"Preparing {workspace_data.name} locally")
         prepared = build_prepare_use_case(settings).execute(
-            album_data, track, force=force_prepare, on_output=_echo_prep_line
+            workspace_data, track, force=force_prepare, on_output=_echo_prep_line
         )
-        for project in prepared.skipped:
-            typer.echo(f"Skipped (no Dolby or 360RA source): {project}")
-        typer.echo(f"Done: {len(prepared.prepared)} project(s)")
+        for audiost_project in prepared.skipped:
+            typer.echo(f"Skipped (no Dolby or 360RA source): {audiost_project}")
+        typer.echo(f"Done: {len(prepared.prepared)} audiost project(s)")
         upload = TransferProgress("Uploading")
-        pushed = build_push_use_case(settings).execute(album_data, track, on_stats=upload)
-        upload.finish(f"Done: {len(pushed)} project(s) pushed")
+        pushed = build_push_use_case(settings).execute(workspace_data, track, on_stats=upload)
+        upload.finish(f"Done: {len(pushed)} audiost project(s) pushed")
         model_list = _parse_models(models, tuple(settings.audiost.models))
-        typer.echo(f"Separating {album_data.artist} - {album_data.title} on Colab")
+        typer.echo(f"Separating {workspace_data.name} on Colab")
 
         def echo_log(chunk: str) -> None:
             typer.echo(chunk, nl=False)
 
         separated = build_separate_use_case(settings).execute(
-            album_data, track, model_list, echo_log
+            workspace_data, track, model_list, echo_log
         )
-        typer.echo(f"Done: {len(separated)} project(s) separated")
+        typer.echo(f"Done: {len(separated)} audiost project(s) separated")
         download = TransferProgress("Downloading")
-        pulled = build_pull_use_case(settings).execute(album_data, track, None, on_stats=download)
+        pulled = build_pull_use_case(settings).execute(
+            workspace_data, track, None, on_stats=download
+        )
         output = settings.paths.audiost_output
         download.finish(f"Done: {pulled.files} file(s) in {output}")
     except (RuntimeError, ValueError, FileNotFoundError) as error:
@@ -504,14 +503,14 @@ def review(
     host: str = typer.Option("127.0.0.1", "--host", help="Host to bind the local review server."),
     port: int = typer.Option(8000, "--port", help="Port to bind the local review server."),
 ) -> None:
-    """Serve the local review workspace API and built frontend."""
+    """Serve the local review screen API and built frontend."""
     settings = build_settings()
     try:
         review_app = build_review_app(settings)
     except (FileNotFoundError, ValueError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(code=1) from error
-    typer.echo(f"Review workspace: http://{host}:{port}")
+    typer.echo(f"Review screen: http://{host}:{port}")
     uvicorn.run(review_app, host=host, port=port)
 
 

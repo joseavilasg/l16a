@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewFile } from "../../api/review";
 import { FakeAudioContext, resetAudioFakes } from "../../test/audioFakes";
-import { WorkspacePanel } from "./WorkspacePanel";
+import { LayoutPanel } from "./LayoutPanel";
 
 const swFile: ReviewFile = {
   area: "postprocessed",
@@ -30,24 +30,24 @@ function jsonResponse(data: unknown): Response {
   });
 }
 
-function renderPanel(overrides: Partial<Parameters<typeof WorkspacePanel>[0]> = {}) {
-  const props: Parameters<typeof WorkspacePanel>[0] = {
-    activeWorkspaceId: "ws-1",
+function renderPanel(overrides: Partial<Parameters<typeof LayoutPanel>[0]> = {}) {
+  const props: Parameters<typeof LayoutPanel>[0] = {
+    activeLayoutId: "ws-1",
     files: [swFile, resFile],
+    layouts: [{ id: "ws-1", name: "Studio instrumentals" }],
     onDropFileId: vi.fn(),
-    onNewWorkspace: vi.fn(),
+    onNewLayout: vi.fn(),
     onRemoveFile: vi.fn(),
-    onRemoveWorkspace: vi.fn(),
-    onRenameWorkspace: vi.fn(),
-    onSelectWorkspace: vi.fn(),
+    onRemoveLayout: vi.fn(),
+    onRenameLayout: vi.fn(),
+    onSelectLayout: vi.fn(),
     variant: "Instrumental",
-    workspaces: [{ id: "ws-1", name: "Studio instrumentals" }],
     ...overrides,
   };
-  return { props, ...render(<WorkspacePanel {...props} />) };
+  return { props, ...render(<LayoutPanel {...props} />) };
 }
 
-describe("WorkspacePanel", () => {
+describe("LayoutPanel", () => {
   beforeEach(() => {
     resetAudioFakes();
     vi.stubGlobal("AudioContext", FakeAudioContext);
@@ -142,7 +142,7 @@ describe("WorkspacePanel", () => {
 
     const user = userEvent.setup();
     await user.click(within(row).getByRole("button", { name: "Remove Virtual: SW - Res" }));
-    rerender(<WorkspacePanel {...props} files={[swFile, resFile]} />);
+    rerender(<LayoutPanel {...props} files={[swFile, resFile]} />);
     const swRow = screen.getByTestId("track-row-sw");
     const resRow = screen.getByTestId("track-row-res");
     expect(within(swRow).getByRole("button", { name: "Mute" })).toHaveAttribute(
@@ -410,7 +410,7 @@ describe("WorkspacePanel", () => {
     expect(guitarGain?.gain.value).toBe(0);
   });
 
-  it("selects rows and handles workspace and drop actions", async () => {
+  it("selects rows and handles layout and drop actions", async () => {
     const user = userEvent.setup();
     const { props } = renderPanel();
 
@@ -419,11 +419,11 @@ describe("WorkspacePanel", () => {
     expect(row.className).toMatch(/selectedRow/);
 
     await user.click(screen.getByRole("button", { name: "Studio instrumentals" }));
-    expect(props.onSelectWorkspace).toHaveBeenCalledWith("ws-1");
+    expect(props.onSelectLayout).toHaveBeenCalledWith("ws-1");
     await user.click(screen.getByRole("button", { name: "Remove Studio instrumentals" }));
-    expect(props.onRemoveWorkspace).toHaveBeenCalledWith("ws-1");
-    await user.click(screen.getByRole("button", { name: "New workspace" }));
-    expect(props.onNewWorkspace).toHaveBeenCalled();
+    expect(props.onRemoveLayout).toHaveBeenCalledWith("ws-1");
+    await user.click(screen.getByRole("button", { name: "New layout" }));
+    expect(props.onNewLayout).toHaveBeenCalled();
 
     const data = {
       effectAllowed: "",
@@ -503,7 +503,7 @@ describe("WorkspacePanel", () => {
     fireEvent.click(wave, { clientX: 50 });
     await waitFor(() => expect(onSelectionTimeChange).toHaveBeenLastCalledWith(0.5));
 
-    rerender(<WorkspacePanel {...props} seekRequest={{ time: 1.5, token: 1 }} />);
+    rerender(<LayoutPanel {...props} seekRequest={{ time: 1.5, token: 1 }} />);
     await waitFor(() =>
       expect(screen.getByTestId("transport-time")).toHaveTextContent("00:01.500"),
     );
@@ -772,7 +772,7 @@ describe("WorkspacePanel", () => {
     expect(screen.queryByText(/Could not load audio/)).not.toBeInTheDocument();
   });
 
-  it("renames workspaces inline and cancels with Escape", async () => {
+  it("renames layouts inline and cancels with Escape", async () => {
     const user = userEvent.setup();
     const { props } = renderPanel();
 
@@ -781,7 +781,7 @@ describe("WorkspacePanel", () => {
     await user.clear(input);
     await user.type(input, "Mix A");
     await user.keyboard("{Enter}");
-    expect(props.onRenameWorkspace).toHaveBeenCalledWith("ws-1", "Mix A");
+    expect(props.onRenameLayout).toHaveBeenCalledWith("ws-1", "Mix A");
 
     await user.click(screen.getByRole("button", { name: "Rename Studio instrumentals" }));
     await user.type(screen.getByRole("textbox", { name: "Rename Studio instrumentals" }), "Cancel");
@@ -789,7 +789,7 @@ describe("WorkspacePanel", () => {
     expect(
       screen.queryByRole("textbox", { name: "Rename Studio instrumentals" }),
     ).not.toBeInTheDocument();
-    expect(props.onRenameWorkspace).toHaveBeenCalledTimes(1);
+    expect(props.onRenameLayout).toHaveBeenCalledTimes(1);
   });
 
   it("draws stereo waves, zooms with the wheel and creates a loop region", async () => {
@@ -966,7 +966,7 @@ describe("WorkspacePanel", () => {
     expect(screen.getByTestId("ruler-end-label")).toHaveTextContent("00:01.6");
   });
 
-  it("renders canvas waveforms for every workspace track", async () => {
+  it("renders canvas waveforms for every layout track", async () => {
     renderPanel();
     await waitFor(() => expect(screen.getAllByTestId("waveform")).toHaveLength(2));
     for (const waveform of screen.getAllByTestId("waveform")) {
@@ -1081,7 +1081,7 @@ describe("WorkspacePanel", () => {
     if (context) {
       context.currentTime = 1.4;
     }
-    rerender(<WorkspacePanel {...props} files={[swFile, resFile]} />);
+    rerender(<LayoutPanel {...props} files={[swFile, resFile]} />);
     await waitFor(() => {
       expect(context?.sources).toHaveLength(2);
     });

@@ -33,14 +33,14 @@ import {
   useState,
 } from "react";
 import { audioUrl, type ReviewComment, type ReviewFile } from "../../api/review";
-import { WorkspaceMixer } from "../../audio/mixer";
+import { LayoutMixer } from "../../audio/mixer";
 import { modelInfo, type ReviewVariant, trackDisplayLabel } from "../../lib/catalog";
 import { formatNoteTime, snapTimeToSample } from "../../lib/time";
 import { Icon } from "../icons/Icon";
+import styles from "./LayoutPanel.module.css";
 import { DEFAULT_TRACK_MIX_STATE, type TrackMixMap } from "./trackMix";
 import { useTrackMix } from "./useTrackMix";
 import { WaveformCanvas } from "./WaveformCanvas";
-import styles from "./WorkspacePanel.module.css";
 import {
   MIN_VISIBLE_SAMPLES,
   WAVEFORM_FULL_SCALE,
@@ -48,19 +48,19 @@ import {
   waveformFromBuffer,
 } from "./waveform";
 
-interface WorkspaceTab {
+interface LayoutTab {
   id: string;
   name: string;
 }
 
-interface WorkspacePanelProps {
+interface LayoutPanelProps {
   variant: ReviewVariant;
-  workspaces: WorkspaceTab[];
-  activeWorkspaceId: string;
-  onSelectWorkspace: (id: string) => void;
-  onNewWorkspace: () => void;
-  onRemoveWorkspace: (id: string) => void;
-  onRenameWorkspace: (id: string, name: string) => void;
+  layouts: LayoutTab[];
+  activeLayoutId: string;
+  onSelectLayout: (id: string) => void;
+  onNewLayout: () => void;
+  onRemoveLayout: (id: string) => void;
+  onRenameLayout: (id: string, name: string) => void;
   onSetFinal?: (fileId: string | null) => void;
   finalFileId?: string | null;
   files: ReviewFile[];
@@ -639,14 +639,14 @@ function TrackRow({
   );
 }
 
-export function WorkspacePanel({
+export function LayoutPanel({
   variant,
-  workspaces,
-  activeWorkspaceId,
-  onSelectWorkspace,
-  onNewWorkspace,
-  onRemoveWorkspace,
-  onRenameWorkspace,
+  layouts,
+  activeLayoutId,
+  onSelectLayout,
+  onNewLayout,
+  onRemoveLayout,
+  onRenameLayout,
   onSetFinal,
   savedMix = EMPTY_MIX,
   onMixChange,
@@ -666,7 +666,7 @@ export function WorkspacePanel({
   onSelectComment,
   seekRequest = null,
   selectFileRequest = null,
-}: WorkspacePanelProps) {
+}: LayoutPanelProps) {
   const [waveformsByFile, setWaveformsByFile] = useState<Record<string, WaveformSource | null>>({});
   const [waveformErrorsByFile, setWaveformErrorsByFile] = useState<Record<string, string>>({});
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
@@ -680,7 +680,7 @@ export function WorkspacePanel({
   const [loopRegion, setLoopRegion] = useState<LoopRegion | null>(null);
   const [visibleStart, setVisibleStart] = useState(0);
   const [visibleSpan, setVisibleSpan] = useState(180);
-  const [editingWorkspaceId, setEditingWorkspaceId] = useState<string | null>(null);
+  const [editingLayoutId, setEditingLayoutId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
   const [starredId, setStarredId] = useState<string | null>(null);
   const [scrollbarWidth, setScrollbarWidth] = useState(0);
@@ -691,7 +691,7 @@ export function WorkspacePanel({
   audioUrlsRef.current = audioUrls ?? {};
   const [mixer] = useState(
     () =>
-      new WorkspaceMixer({
+      new LayoutMixer({
         audioUrlFor: (fileId) => audioUrlsRef.current[fileId] ?? audioUrl(fileId),
       }),
   );
@@ -714,7 +714,7 @@ export function WorkspacePanel({
   const commentDragCleanupRef = useRef<(() => void) | null>(null);
   const suppressCommentClickRef = useRef<string | null>(null);
   const [draggingComments, setDraggingComments] = useState<Record<string, number> | null>(null);
-  const previousWorkspaceRef = useRef(activeWorkspaceId);
+  const previousLayoutRef = useRef(activeLayoutId);
   const previousTimeRef = useRef(0);
   const viewRef = useRef({ duration: 0, minSpan: 0, visibleSpan: 180, visibleStart: 0 });
   const pendingViewRef = useRef<{ span: number; start: number } | null>(null);
@@ -817,24 +817,24 @@ export function WorkspacePanel({
   }, [mixStates]);
 
   useEffect(() => {
-    if (editingWorkspaceId) {
+    if (editingLayoutId) {
       renameInputRef.current?.focus();
       renameInputRef.current?.select();
     }
-  }, [editingWorkspaceId]);
+  }, [editingLayoutId]);
 
   useEffect(() => {
-    if (previousWorkspaceRef.current === activeWorkspaceId) {
+    if (previousLayoutRef.current === activeLayoutId) {
       return;
     }
-    previousWorkspaceRef.current = activeWorkspaceId;
+    previousLayoutRef.current = activeLayoutId;
     mixer.reset();
     setPlaybackState("stopped");
     setAnchorTime(0);
     setCurrentTime(0);
     setSelectedFileIds([]);
     setSelectionAnchorId(null);
-  }, [activeWorkspaceId, mixer]);
+  }, [activeLayoutId, mixer]);
 
   useEffect(() => {
     for (const file of files) {
@@ -1514,17 +1514,17 @@ export function WorkspacePanel({
     }
   };
 
-  const startRenaming = (workspace: WorkspaceTab) => {
-    setEditingWorkspaceId(workspace.id);
-    setEditingName(workspace.name);
+  const startRenaming = (layout: LayoutTab) => {
+    setEditingLayoutId(layout.id);
+    setEditingName(layout.name);
   };
 
   const commitRename = () => {
     const trimmed = editingName.trim();
-    if (editingWorkspaceId && trimmed) {
-      onRenameWorkspace(editingWorkspaceId, trimmed);
+    if (editingLayoutId && trimmed) {
+      onRenameLayout(editingLayoutId, trimmed);
     }
-    setEditingWorkspaceId(null);
+    setEditingLayoutId(null);
   };
 
   const renderTrackRow = (file: ReviewFile) => {
@@ -1588,25 +1588,25 @@ export function WorkspacePanel({
 
   return (
     <section className={styles.root}>
-      <div className={styles.workspaceBar}>
-        {workspaces.map((workspace) => {
-          const active = workspace.id === activeWorkspaceId;
+      <div className={styles.layoutBar}>
+        {layouts.map((layout) => {
+          const active = layout.id === activeLayoutId;
           return (
             <div
-              className={`${styles.workspaceTab} ${active ? styles.workspaceTabActive : ""}`}
-              key={workspace.id}
+              className={`${styles.layoutTab} ${active ? styles.layoutTabActive : ""}`}
+              key={layout.id}
             >
-              {editingWorkspaceId === workspace.id ? (
+              {editingLayoutId === layout.id ? (
                 <input
-                  aria-label={`Rename ${workspace.name}`}
-                  className={styles.workspaceRenameInput}
+                  aria-label={`Rename ${layout.name}`}
+                  className={styles.layoutRenameInput}
                   onBlur={commitRename}
                   onChange={(event) => setEditingName(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") {
                       event.currentTarget.blur();
                     } else if (event.key === "Escape") {
-                      setEditingWorkspaceId(null);
+                      setEditingLayoutId(null);
                     }
                   }}
                   ref={renameInputRef}
@@ -1615,26 +1615,26 @@ export function WorkspacePanel({
               ) : (
                 <button
                   aria-pressed={active}
-                  className={styles.workspaceTabName}
-                  onClick={() => onSelectWorkspace(workspace.id)}
-                  onDoubleClick={() => startRenaming(workspace)}
+                  className={styles.layoutTabName}
+                  onClick={() => onSelectLayout(layout.id)}
+                  onDoubleClick={() => startRenaming(layout)}
                   type="button"
                 >
-                  {workspace.name}
+                  {layout.name}
                 </button>
               )}
               <button
-                aria-label={`Rename ${workspace.name}`}
-                className={styles.workspaceTabButton}
-                onClick={() => startRenaming(workspace)}
+                aria-label={`Rename ${layout.name}`}
+                className={styles.layoutTabButton}
+                onClick={() => startRenaming(layout)}
                 type="button"
               >
                 <Icon icon={Pencil} size="sm" />
               </button>
               <button
-                aria-label={`Remove ${workspace.name}`}
-                className={styles.workspaceTabButton}
-                onClick={() => onRemoveWorkspace(workspace.id)}
+                aria-label={`Remove ${layout.name}`}
+                className={styles.layoutTabButton}
+                onClick={() => onRemoveLayout(layout.id)}
                 type="button"
               >
                 <Icon icon={X} size="sm" />
@@ -1642,8 +1642,8 @@ export function WorkspacePanel({
             </div>
           );
         })}
-        <button className={styles.newWorkspaceButton} onClick={onNewWorkspace} type="button">
-          <Icon icon={Plus} size="sm" /> New workspace
+        <button className={styles.newLayoutButton} onClick={onNewLayout} type="button">
+          <Icon icon={Plus} size="sm" /> New layout
         </button>
       </div>
 
@@ -1873,7 +1873,7 @@ export function WorkspacePanel({
                   const groupFiles = files.filter(
                     (item) => item.channel?.sourceFileId === group.sourceFileId,
                   );
-                  const groupKey = `${activeWorkspaceId}:${group.sourceFileId}`;
+                  const groupKey = `${activeLayoutId}:${group.sourceFileId}`;
                   const collapsed = collapsedGroups[groupKey] === true;
                   return (
                     <div className={styles.channelGroup} key={groupKey}>

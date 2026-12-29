@@ -155,7 +155,7 @@ def test_plan_runs_all_stages_when_remote_output_is_empty(tmp_path: Path) -> Non
     assert plan is not None
 
     assert plan == SeparationPlan(
-        project="proj",
+        audiost_project="proj",
         models=(
             ModelWork("a", (Stage.STUDIO, Stage.ATMOS, Stage.REALITY_AUDIO)),
             ModelWork("b", (Stage.STUDIO, Stage.ATMOS, Stage.REALITY_AUDIO)),

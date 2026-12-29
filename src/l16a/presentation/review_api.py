@@ -1,4 +1,4 @@
-"""FastAPI application for the local review workspace."""
+"""FastAPI application for the local review screen."""
 
 from __future__ import annotations
 
@@ -16,23 +16,23 @@ from l16a.application.ports.manifest_loader import ManifestLoader
 from l16a.application.ports.review_catalog import ReviewCatalogPort
 from l16a.application.ports.review_store import ReviewStorePort
 from l16a.application.use_cases.set_final_version import SetFinalVersion
-from l16a.domain.album import Album
 from l16a.domain.review import (
     REVIEW_STATE_VERSION,
-    AlbumSummary,
     ReviewCatalog,
     ReviewComment,
     ReviewFile,
+    ReviewLayout,
+    ReviewLayoutRow,
     ReviewState,
     ReviewVariantState,
-    ReviewWorkspace,
-    ReviewWorkspaceRow,
+    WorkspaceSummary,
 )
 from l16a.domain.subtraction import SubtractionExpression, SubtractionTermError
+from l16a.domain.workspace import Workspace
 from l16a.infra.settings import Settings
 
-MANIFEST_NAME: Final = "album.yaml"
-ALBUM_MANIFEST_NOT_FOUND: Final = "album manifest not found"
+MANIFEST_NAME: Final = "workspace.yaml"
+WORKSPACE_MANIFEST_NOT_FOUND: Final = "workspace manifest not found"
 AUDIO_MP4: Final = "audio/mp4"
 MEDIA_TYPES: Final[dict[str, str]] = {
     ".wav": "audio/wav",
@@ -42,14 +42,14 @@ MEDIA_TYPES: Final[dict[str, str]] = {
     ".mp4": AUDIO_MP4,
     ".mhas": AUDIO_MP4,
 }
-ALBUM_ERROR_RESPONSES: Final[dict[int | str, dict[str, object]]] = {
-    400: {"description": "Invalid album slug."},
-    404: {"description": "Album manifest not found."},
-    422: {"description": "Invalid album manifest or review state."},
+WORKSPACE_ERROR_RESPONSES: Final[dict[int | str, dict[str, object]]] = {
+    400: {"description": "Invalid workspace slug."},
+    404: {"description": "Workspace manifest not found."},
+    422: {"description": "Invalid workspace manifest or review state."},
 }
 CATALOG_ERROR_RESPONSES: Final[dict[int | str, dict[str, object]]] = {
-    400: {"description": "Invalid project or file id."},
-    404: {"description": "Project or file not found."},
+    400: {"description": "Invalid audiost project or file id."},
+    404: {"description": "Audiost project or file not found."},
 }
 SUBTRACTION_ERROR_RESPONSES: Final[dict[int | str, dict[str, object]]] = {
     404: {"description": "Subtraction result or audio source not found."},
@@ -82,9 +82,9 @@ class ReviewFileSchema(BaseModel):
 
 
 class CatalogSchema(BaseModel):
-    """All input and output audio files of one project."""
+    """All input and output audio files of one audiost project."""
 
-    project: str
+    audiost_project: str
     inputs: list[ReviewFileSchema]
     outputs: list[ReviewFileSchema]
 
@@ -109,44 +109,43 @@ class SubtractionResultSchema(BaseModel):
 
 
 class VersionSchema(BaseModel):
-    """One release version declared in the album manifest."""
+    """One release version declared in the workspace manifest."""
 
     label: str
     audio: str
 
 
 class TrackSchema(BaseModel):
-    """One track returned by the album endpoint."""
+    """One track returned by the workspace endpoint."""
 
     number: int
     title: str
-    project: str
-    versions: list[VersionSchema]
-
-
-class AlbumSchema(BaseModel):
-    """Album metadata and its tracks for the review UI."""
-
-    slug: str
     artist: str
     album: str
     year: int
     cover: str
+    audiost_project: str
+    versions: list[VersionSchema]
+
+
+class WorkspaceSchema(BaseModel):
+    """Workspace metadata and its tracks for the review UI."""
+
+    slug: str
+    name: str
     tracks: list[TrackSchema]
 
 
-class AlbumSummarySchema(BaseModel):
-    """Compact album entry for the album picker."""
+class WorkspaceSummarySchema(BaseModel):
+    """Compact workspace entry for the workspace picker."""
 
     slug: str
-    artist: str
-    album: str
-    year: int
+    name: str
     track_count: int
 
 
 class ReviewCommentSchema(BaseModel):
-    """One review comment in the album review file."""
+    """One review comment in the workspace review file."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -172,8 +171,8 @@ class ReviewCommentSchema(BaseModel):
         return value
 
 
-class ReviewWorkspaceRowSchema(BaseModel):
-    """One track row stored inside a saved workspace."""
+class ReviewLayoutRowSchema(BaseModel):
+    """One track row stored inside a saved layout."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -186,25 +185,25 @@ class ReviewWorkspaceRowSchema(BaseModel):
     @model_validator(mode="after")
     def _solo_and_mute_are_exclusive(self) -> Self:
         if self.mute and self.solo:
-            msg = "a workspace row cannot be both mute and solo"
+            msg = "a layout row cannot be both mute and solo"
             raise ValueError(msg)
         return self
 
 
-class ReviewWorkspaceSchema(BaseModel):
-    """A named workspace saved for one variant."""
+class ReviewLayoutSchema(BaseModel):
+    """A named layout saved for one variant."""
 
     model_config = ConfigDict(extra="forbid")
 
     id: str = Field(min_length=1)
     name: str = Field(min_length=1)
-    rows: list[ReviewWorkspaceRowSchema] = Field(default_factory=list[ReviewWorkspaceRowSchema])
+    rows: list[ReviewLayoutRowSchema] = Field(default_factory=list[ReviewLayoutRowSchema])
 
     @field_validator("name")
     @classmethod
     def _name_has_content(cls, value: str) -> str:
         if not value.strip():
-            msg = "workspace name cannot be blank"
+            msg = "layout name cannot be blank"
             raise ValueError(msg)
         return value
 
@@ -215,11 +214,11 @@ class ReviewVariantStateSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     comments: list[ReviewCommentSchema] = Field(default_factory=list[ReviewCommentSchema])
-    workspaces: list[ReviewWorkspaceSchema] = Field(default_factory=list[ReviewWorkspaceSchema])
+    layouts: list[ReviewLayoutSchema] = Field(default_factory=list[ReviewLayoutSchema])
 
 
 class ReviewTrackStateSchema(BaseModel):
-    """Review state stored for one track project."""
+    """Review state stored for one audiost project."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -236,7 +235,7 @@ class FinalVersionSchema(BaseModel):
 
 
 class ReviewStateSchema(BaseModel):
-    """Review state stored for one album."""
+    """Review state stored for one workspace."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -300,8 +299,8 @@ def _register_frontend_routes(app: FastAPI, static_dir: Path) -> None:
 def _register_routes(app: FastAPI, settings: Settings, services: ReviewServices) -> None:
     """Attach the review API routes to `app`."""
     _register_health_route(app)
-    _register_list_albums_route(app, settings, services.manifest_loader)
-    _register_get_album_route(app, settings, services.manifest_loader)
+    _register_list_workspaces_route(app, settings, services.manifest_loader)
+    _register_get_workspace_route(app, settings, services.manifest_loader)
     _register_final_version_route(app, settings, services.set_final_version)
     _register_review_route(app, settings, services.review_store)
     _register_catalog_route(app, services.catalog)
@@ -315,47 +314,47 @@ def _register_health_route(app: FastAPI) -> None:
         return {"status": "ok"}
 
 
-def _register_list_albums_route(
+def _register_list_workspaces_route(
     app: FastAPI,
     settings: Settings,
     manifest_loader: ManifestLoader,
 ) -> None:
-    @app.get("/api/albums")
-    def list_albums() -> list[AlbumSummarySchema]:
-        albums: list[AlbumSummarySchema] = []
-        in_root = settings.paths.albums_in
+    @app.get("/api/workspaces")
+    def list_workspaces() -> list[WorkspaceSummarySchema]:
+        workspaces: list[WorkspaceSummarySchema] = []
+        in_root = settings.paths.workspaces_in
         if not in_root.is_dir():
-            return albums
-        for album_dir in sorted(
+            return workspaces
+        for workspace_dir in sorted(
             (entry for entry in in_root.iterdir() if entry.is_dir()), key=lambda item: item.name
         ):
-            manifest = album_dir / MANIFEST_NAME
+            manifest = workspace_dir / MANIFEST_NAME
             if not manifest.is_file():
                 continue
             try:
-                album = manifest_loader.load(manifest)
+                workspace = manifest_loader.load(manifest)
             except ValueError:
                 continue
-            albums.append(_album_summary(album_dir.name, album))
-        return albums
+            workspaces.append(_workspace_summary(workspace_dir.name, workspace))
+        return workspaces
 
 
-def _register_get_album_route(
+def _register_get_workspace_route(
     app: FastAPI,
     settings: Settings,
     manifest_loader: ManifestLoader,
 ) -> None:
-    @app.get("/api/albums/{album_slug}", responses=ALBUM_ERROR_RESPONSES)
-    def get_album(album_slug: str) -> AlbumSchema:
-        _validate_album_slug(album_slug)
-        manifest = settings.paths.albums_in / album_slug / MANIFEST_NAME
+    @app.get("/api/workspaces/{workspace_slug}", responses=WORKSPACE_ERROR_RESPONSES)
+    def get_workspace(workspace_slug: str) -> WorkspaceSchema:
+        _validate_workspace_slug(workspace_slug)
+        manifest = settings.paths.workspaces_in / workspace_slug / MANIFEST_NAME
         if not manifest.is_file():
-            raise HTTPException(status_code=404, detail=ALBUM_MANIFEST_NOT_FOUND)
+            raise HTTPException(status_code=404, detail=WORKSPACE_MANIFEST_NOT_FOUND)
         try:
-            album = manifest_loader.load(manifest)
+            workspace = manifest_loader.load(manifest)
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
-        return _album_schema(album_slug, album)
+        return _workspace_schema(workspace_slug, workspace)
 
 
 def _register_review_route(
@@ -363,20 +362,20 @@ def _register_review_route(
     settings: Settings,
     review_store: ReviewStorePort,
 ) -> None:
-    @app.get("/api/albums/{album_slug}/review", responses=ALBUM_ERROR_RESPONSES)
-    def get_review(album_slug: str) -> ReviewStateSchema:
-        _require_album_manifest(settings, album_slug)
+    @app.get("/api/workspaces/{workspace_slug}/review", responses=WORKSPACE_ERROR_RESPONSES)
+    def get_review(workspace_slug: str) -> ReviewStateSchema:
+        _require_workspace_manifest(settings, workspace_slug)
         try:
-            state = review_store.load(album_slug)
+            state = review_store.load(workspace_slug)
         except (TypeError, ValueError) as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         return _review_schema(state)
 
-    @app.put("/api/albums/{album_slug}/review", responses=ALBUM_ERROR_RESPONSES)
-    def put_review(album_slug: str, payload: ReviewStateSchema) -> ReviewStateSchema:
-        _require_album_manifest(settings, album_slug)
+    @app.put("/api/workspaces/{workspace_slug}/review", responses=WORKSPACE_ERROR_RESPONSES)
+    def put_review(workspace_slug: str, payload: ReviewStateSchema) -> ReviewStateSchema:
+        _require_workspace_manifest(settings, workspace_slug)
         state = _review_state(payload)
-        review_store.save(album_slug, state)
+        review_store.save(workspace_slug, state)
         return _review_schema(state)
 
 
@@ -386,29 +385,33 @@ def _register_final_version_route(
     use_case: SetFinalVersion,
 ) -> None:
     @app.put(
-        "/api/albums/{album_slug}/tracks/{track_number}/final", responses=ALBUM_ERROR_RESPONSES
+        "/api/workspaces/{workspace_slug}/tracks/{track_number}/final",
+        responses=WORKSPACE_ERROR_RESPONSES,
     )
     def put_final_version(
-        album_slug: str, track_number: int, payload: FinalVersionSchema
-    ) -> AlbumSchema:
-        _validate_album_slug(album_slug)
-        manifest = settings.paths.albums_in / album_slug / MANIFEST_NAME
+        workspace_slug: str, track_number: int, payload: FinalVersionSchema
+    ) -> WorkspaceSchema:
+        _validate_workspace_slug(workspace_slug)
+        manifest = settings.paths.workspaces_in / workspace_slug / MANIFEST_NAME
         if not manifest.is_file():
-            raise HTTPException(status_code=404, detail=ALBUM_MANIFEST_NOT_FOUND)
+            raise HTTPException(status_code=404, detail=WORKSPACE_MANIFEST_NOT_FOUND)
         try:
-            album = use_case.execute(manifest, track_number, payload.variant, payload.file_id)
+            workspace = use_case.execute(manifest, track_number, payload.variant, payload.file_id)
         except FileNotFoundError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
-        return _album_schema(album_slug, album)
+        return _workspace_schema(workspace_slug, workspace)
 
 
 def _register_catalog_route(app: FastAPI, catalog: ReviewCatalogPort) -> None:
-    @app.get("/api/projects/{project}/catalog", responses=CATALOG_ERROR_RESPONSES)
-    def get_catalog(project: str) -> CatalogSchema:
+    @app.get(
+        "/api/audiost-projects/{audiost_project}/catalog",
+        responses=CATALOG_ERROR_RESPONSES,
+    )
+    def get_catalog(audiost_project: str) -> CatalogSchema:
         try:
-            found = catalog.catalog(project)
+            found = catalog.catalog(audiost_project)
         except FileNotFoundError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
         except ValueError as error:
@@ -467,27 +470,27 @@ def _subtraction_schema(result: SubtractionAudio) -> SubtractionResultSchema:
     )
 
 
-def _require_album_manifest(settings: Settings, album_slug: str) -> None:
-    _validate_album_slug(album_slug)
-    manifest = settings.paths.albums_in / album_slug / MANIFEST_NAME
+def _require_workspace_manifest(settings: Settings, workspace_slug: str) -> None:
+    _validate_workspace_slug(workspace_slug)
+    manifest = settings.paths.workspaces_in / workspace_slug / MANIFEST_NAME
     if not manifest.is_file():
-        raise HTTPException(status_code=404, detail=ALBUM_MANIFEST_NOT_FOUND)
+        raise HTTPException(status_code=404, detail=WORKSPACE_MANIFEST_NOT_FOUND)
 
 
-def _validate_album_slug(album_slug: str) -> None:
+def _validate_workspace_slug(workspace_slug: str) -> None:
     if (
-        not album_slug
-        or album_slug in {".", ".."}
-        or album_slug != album_slug.strip()
-        or any(separator in album_slug for separator in ("/", "\\"))
+        not workspace_slug
+        or workspace_slug in {".", ".."}
+        or workspace_slug != workspace_slug.strip()
+        or any(separator in workspace_slug for separator in ("/", "\\"))
     ):
-        raise HTTPException(status_code=400, detail="invalid album slug")
+        raise HTTPException(status_code=400, detail="invalid workspace slug")
 
 
 def _review_schema(state: ReviewState) -> ReviewStateSchema:
     tracks: dict[str, ReviewTrackStateSchema] = {}
-    for project, variants in state.tracks.items():
-        tracks[project] = ReviewTrackStateSchema(
+    for audiost_project, variants in state.tracks.items():
+        tracks[audiost_project] = ReviewTrackStateSchema(
             variants={
                 variant: _variant_schema(variant_state)
                 for variant, variant_state in variants.items()
@@ -507,35 +510,35 @@ def _variant_schema(variant_state: ReviewVariantState) -> ReviewVariantStateSche
             )
             for comment in variant_state.comments
         ],
-        workspaces=[
-            ReviewWorkspaceSchema(
-                id=workspace.id,
-                name=workspace.name,
+        layouts=[
+            ReviewLayoutSchema(
+                id=layout.id,
+                name=layout.name,
                 rows=[
-                    ReviewWorkspaceRowSchema(
+                    ReviewLayoutRowSchema(
                         balance=row.balance,
                         file_id=row.file_id,
                         gain=row.gain,
                         mute=row.mute,
                         solo=row.solo,
                     )
-                    for row in workspace.rows
+                    for row in layout.rows
                 ],
             )
-            for workspace in variant_state.workspaces
+            for layout in variant_state.layouts
         ],
     )
 
 
 def _review_state(schema: ReviewStateSchema) -> ReviewState:
     tracks: dict[str, dict[str, ReviewVariantState]] = {}
-    for project, track in schema.tracks.items():
-        _validate_review_key(project, "project")
+    for audiost_project, track in schema.tracks.items():
+        _validate_review_key(audiost_project, "audiost_project")
         variants: dict[str, ReviewVariantState] = {}
         for variant, variant_state in track.variants.items():
             _validate_review_key(variant, "variant")
             variants[variant] = _variant_state(variant_state)
-        tracks[project] = variants
+        tracks[audiost_project] = variants
     return ReviewState(version=schema.version, tracks=tracks)
 
 
@@ -554,20 +557,20 @@ def _variant_state(schema: ReviewVariantStateSchema) -> ReviewVariantState:
                 track=comment.track,
             )
         )
-    seen_workspaces: set[str] = set()
-    workspaces: list[ReviewWorkspace] = []
-    for workspace in schema.workspaces:
-        if workspace.id in seen_workspaces:
-            raise HTTPException(status_code=422, detail="duplicate workspace id")
-        seen_workspaces.add(workspace.id)
+    seen_layouts: set[str] = set()
+    layouts: list[ReviewLayout] = []
+    for layout in schema.layouts:
+        if layout.id in seen_layouts:
+            raise HTTPException(status_code=422, detail="duplicate layout id")
+        seen_layouts.add(layout.id)
         seen_files: set[str] = set()
-        rows: list[ReviewWorkspaceRow] = []
-        for row in workspace.rows:
+        rows: list[ReviewLayoutRow] = []
+        for row in layout.rows:
             if row.file_id in seen_files:
-                raise HTTPException(status_code=422, detail="duplicate workspace row")
+                raise HTTPException(status_code=422, detail="duplicate layout row")
             seen_files.add(row.file_id)
             rows.append(
-                ReviewWorkspaceRow(
+                ReviewLayoutRow(
                     balance=row.balance,
                     file_id=row.file_id,
                     gain=row.gain,
@@ -575,8 +578,8 @@ def _variant_state(schema: ReviewVariantStateSchema) -> ReviewVariantState:
                     solo=row.solo,
                 )
             )
-        workspaces.append(ReviewWorkspace(id=workspace.id, name=workspace.name, rows=tuple(rows)))
-    return ReviewVariantState(comments=tuple(comments), workspaces=tuple(workspaces))
+        layouts.append(ReviewLayout(id=layout.id, name=layout.name, rows=tuple(rows)))
+    return ReviewVariantState(comments=tuple(comments), layouts=tuple(layouts))
 
 
 def _validate_review_key(value: str, label: str) -> None:
@@ -584,49 +587,42 @@ def _validate_review_key(value: str, label: str) -> None:
         raise HTTPException(status_code=422, detail=f"invalid {label} name")
 
 
-def _album_summary(slug: str, album: Album) -> AlbumSummarySchema:
-    summary = AlbumSummary(
+def _workspace_summary(slug: str, workspace: Workspace) -> WorkspaceSummarySchema:
+    summary = WorkspaceSummary(
         slug=slug,
-        artist=album.artist,
-        title=album.title,
-        year=album.year,
-        track_count=len(album.tracks),
+        name=workspace.name,
+        track_count=len(workspace.tracks),
     )
-    return AlbumSummarySchema(
+    return WorkspaceSummarySchema(
         slug=summary.slug,
-        artist=summary.artist,
-        album=summary.title,
-        year=summary.year,
+        name=summary.name,
         track_count=summary.track_count,
     )
 
 
-def _album_schema(slug: str, album: Album) -> AlbumSchema:
+def _workspace_schema(slug: str, workspace: Workspace) -> WorkspaceSchema:
     tracks = [
         TrackSchema(
             number=track.number,
             title=track.title,
-            project=album.project_name(track),
+            artist=track.artist,
+            album=track.album,
+            year=track.year,
+            cover=track.cover.as_posix(),
+            audiost_project=workspace.audiost_project_name(track),
             versions=[
                 VersionSchema(label=version.label.value, audio=version.audio.as_posix())
                 for version in track.versions
             ],
         )
-        for track in album.tracks
+        for track in workspace.tracks
     ]
-    return AlbumSchema(
-        slug=slug,
-        artist=album.artist,
-        album=album.title,
-        year=album.year,
-        cover=album.cover.as_posix(),
-        tracks=tracks,
-    )
+    return WorkspaceSchema(slug=slug, name=workspace.name, tracks=tracks)
 
 
 def _catalog_schema(found: ReviewCatalog) -> CatalogSchema:
     return CatalogSchema(
-        project=found.project,
+        audiost_project=found.audiost_project,
         inputs=[_file_schema(item) for item in found.inputs],
         outputs=[_file_schema(item) for item in found.outputs],
     )

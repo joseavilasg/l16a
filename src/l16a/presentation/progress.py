@@ -4,9 +4,9 @@ import sys
 from pathlib import Path
 from typing import TextIO
 
-from l16a.domain.album import SourceRole
 from l16a.domain.progress import RenderProgress
 from l16a.domain.render import RenderResult
+from l16a.domain.workspace import SourceRole
 
 
 def format_clock(seconds: float) -> str:
@@ -132,9 +132,9 @@ class AcquireProgress:
         """Configure where the output is written."""
         self._stream = stream if stream is not None else sys.stdout
 
-    def file_started(self, project: str, role: SourceRole) -> None:
-        """Print the project and role that are about to download."""
-        self._stream.write(f"Fetching {project} [{role.value}]\n")
+    def file_started(self, audiost_project: str, role: SourceRole) -> None:
+        """Print the audiost project and role that are about to download."""
+        self._stream.write(f"Fetching {audiost_project} [{role.value}]\n")
         self._stream.flush()
 
     def file_finished(self, role: SourceRole, path: Path) -> None:
@@ -142,7 +142,7 @@ class AcquireProgress:
         self._stream.write(f"Done [{role.value}]: {path}\n")
         self._stream.flush()
 
-    def file_reused(self, project: str, role: SourceRole, path: Path) -> None:
-        """Print the existing source file reused for the project and role."""
-        self._stream.write(f"Found existing {project} [{role.value}]: {path}\n")
+    def file_reused(self, audiost_project: str, role: SourceRole, path: Path) -> None:
+        """Print the existing source file reused for the audiost project and role."""
+        self._stream.write(f"Found existing {audiost_project} [{role.value}]: {path}\n")
         self._stream.flush()

@@ -151,7 +151,7 @@ def stage_complete(
 
 
 def build_separation_plan(
-    project: str,
+    audiost_project: str,
     project_dir: Path,
     models: Sequence[str],
     remote_outputs: Mapping[str, int],
@@ -166,10 +166,10 @@ def build_separation_plan(
         missing = tuple(
             stage
             for stage in stages
-            if not stage_complete(remote_outputs, project, model, stage, profiles)
+            if not stage_complete(remote_outputs, audiost_project, model, stage, profiles)
         )
         if missing:
             work.append(ModelWork(model=model, stages=missing))
     if not work:
         return None
-    return SeparationPlan(project=project, models=tuple(work))
+    return SeparationPlan(audiost_project=audiost_project, models=tuple(work))

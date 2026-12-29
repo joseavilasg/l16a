@@ -1,12 +1,12 @@
-"""Tests for the album acquisition use case."""
+"""Tests for the workspace acquisition use case."""
 
 from pathlib import Path
 
 import pytest
 
 from l16a.application.ports.audio_downloader import DownloadRequest, DownloadResult
-from l16a.application.use_cases.acquire_album import AcquireAlbum
-from l16a.domain.album import Album, SourceRole, Track, TrackSource, TrackSources
+from l16a.application.use_cases.acquire_workspace import AcquireWorkspace
+from l16a.domain.workspace import SourceRole, Track, TrackSource, TrackSources, Workspace
 
 
 class FakeDownloader:
@@ -30,10 +30,10 @@ class FakeWriter:
     """Record every manifest save."""
 
     def __init__(self) -> None:
-        self.saves: list[tuple[Path, Album]] = []
+        self.saves: list[tuple[Path, Workspace]] = []
 
-    def save(self, path: Path, album: Album) -> None:
-        self.saves.append((path, album))
+    def save(self, path: Path, workspace: Workspace) -> None:
+        self.saves.append((path, workspace))
 
 
 class FakeObserver:
@@ -42,24 +42,18 @@ class FakeObserver:
     def __init__(self) -> None:
         self.events: list[tuple[str, str]] = []
 
-    def file_started(self, project: str, role: SourceRole) -> None:
-        self.events.append(("started", f"{project} [{role.value}]"))
+    def file_started(self, audiost_project: str, role: SourceRole) -> None:
+        self.events.append(("started", f"{audiost_project} [{role.value}]"))
 
     def file_finished(self, role: SourceRole, path: Path) -> None:
         self.events.append(("finished", f"{role.value}: {path.name}"))
 
-    def file_reused(self, project: str, role: SourceRole, path: Path) -> None:
-        self.events.append(("reused", f"{project} [{role.value}]: {path.name}"))
+    def file_reused(self, audiost_project: str, role: SourceRole, path: Path) -> None:
+        self.events.append(("reused", f"{audiost_project} [{role.value}]: {path.name}"))
 
 
-def _album(*tracks: Track) -> Album:
-    return Album(
-        artist="LISA",
-        title="Christmas Came Early",
-        year=2026,
-        cover=Path("cover.jpg"),
-        tracks=tracks,
-    )
+def _workspace(*tracks: Track) -> Workspace:
+    return Workspace(name="Christmas Came Early", tracks=tracks)
 
 
 def _sources(
@@ -76,11 +70,15 @@ def _sources(
 
 def test_acquire_downloads_both_roles_into_the_project_folder(tmp_path: Path) -> None:
     """Studio and Atmos are requested with their file names under the project."""
-    album = _album(
+    workspace = _workspace(
         Track(
             number=1,
             title="Christmas Came Early",
-            project="p",
+            artist="LISA",
+            album="Christmas Came Early",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="p",
             sources=_sources(studio=("tidal", "584791181"), atmos=("tidal", "584792237")),
         )
     )
@@ -89,8 +87,8 @@ def test_acquire_downloads_both_roles_into_the_project_folder(tmp_path: Path) ->
     observer = FakeObserver()
     input_dir = tmp_path / "input"
 
-    result = AcquireAlbum(downloader, writer).execute(
-        album, Path("album.yaml"), input_dir, observer
+    result = AcquireWorkspace(downloader, writer).execute(
+        workspace, Path("workspace.yaml"), input_dir, observer
     )
 
     project_dir = input_dir / "p"
@@ -124,35 +122,45 @@ def test_acquire_downloads_both_roles_into_the_project_folder(tmp_path: Path) ->
 
 def test_acquire_creates_the_project_directory(tmp_path: Path) -> None:
     """The project folder is created under the audiost input directory."""
-    album = _album(
+    workspace = _workspace(
         Track(
             number=1,
             title="Song",
-            project="p",
+            artist="LISA",
+            album="Christmas Came Early",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="p",
             sources=_sources(studio=("tidal", "1")),
         )
     )
     input_dir = tmp_path / "input"
 
-    AcquireAlbum(FakeDownloader(), FakeWriter()).execute(album, Path("album.yaml"), input_dir)
+    AcquireWorkspace(FakeDownloader(), FakeWriter()).execute(
+        workspace, Path("workspace.yaml"), input_dir
+    )
 
     assert (input_dir / "p" / "studio.m4a").is_file()
 
 
 def test_acquire_downloads_sony_360ra_with_its_role_name(tmp_path: Path) -> None:
     """A resolved 360RA source downloads to 360ra.* in the project folder."""
-    album = _album(
+    workspace = _workspace(
         Track(
             number=1,
             title="Christmas Came Early",
-            project="p",
+            artist="LISA",
+            album="Christmas Came Early",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="p",
             sources=_sources(sony_360ra=("amazon", "B0HTGSD8FG")),
         )
     )
     downloader = FakeDownloader()
 
-    result = AcquireAlbum(downloader, FakeWriter()).execute(
-        album, Path("album.yaml"), tmp_path / "input"
+    result = AcquireWorkspace(downloader, FakeWriter()).execute(
+        workspace, Path("workspace.yaml"), tmp_path / "input"
     )
 
     assert downloader.requests == [
@@ -170,11 +178,15 @@ def test_acquire_downloads_sony_360ra_with_its_role_name(tmp_path: Path) -> None
 
 def test_acquire_reuses_an_existing_source_without_downloading(tmp_path: Path) -> None:
     """A file already present in the project folder is returned as-is."""
-    album = _album(
+    workspace = _workspace(
         Track(
             number=1,
             title="Christmas Came Early",
-            project="p",
+            artist="LISA",
+            album="Christmas Came Early",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="p",
             sources=_sources(
                 studio=("tidal", "1"),
                 atmos=("tidal", "2"),
@@ -194,8 +206,8 @@ def test_acquire_reuses_an_existing_source_without_downloading(tmp_path: Path) -
     downloader = FakeDownloader()
     observer = FakeObserver()
 
-    result = AcquireAlbum(downloader, FakeWriter()).execute(
-        album, Path("album.yaml"), input_dir, observer
+    result = AcquireWorkspace(downloader, FakeWriter()).execute(
+        workspace, Path("workspace.yaml"), input_dir, observer
     )
 
     assert downloader.requests == []
@@ -213,11 +225,15 @@ def test_acquire_reuses_an_existing_source_without_downloading(tmp_path: Path) -
 
 def test_acquire_rejects_ambiguous_existing_sources(tmp_path: Path) -> None:
     """Two files for the same role are reported instead of picking one."""
-    album = _album(
+    workspace = _workspace(
         Track(
             number=1,
             title="Song",
-            project="p",
+            artist="LISA",
+            album="Christmas Came Early",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="p",
             sources=_sources(studio=("tidal", "1")),
         )
     )
@@ -227,25 +243,29 @@ def test_acquire_rejects_ambiguous_existing_sources(tmp_path: Path) -> None:
     (project_dir / "studio.flac").write_bytes(b"a")
 
     with pytest.raises(ValueError, match="multiple source files"):
-        AcquireAlbum(FakeDownloader(), FakeWriter()).execute(
-            album, Path("album.yaml"), tmp_path / "input"
+        AcquireWorkspace(FakeDownloader(), FakeWriter()).execute(
+            workspace, Path("workspace.yaml"), tmp_path / "input"
         )
 
 
 def test_acquire_downloads_only_the_available_role(tmp_path: Path) -> None:
     """A track with only Atmos downloads dolby.m4a."""
-    album = _album(
+    workspace = _workspace(
         Track(
             number=1,
             title="Song",
-            project="p",
+            artist="LISA",
+            album="Christmas Came Early",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="p",
             sources=_sources(atmos=("tidal", "2")),
         )
     )
     downloader = FakeDownloader()
 
-    result = AcquireAlbum(downloader, FakeWriter()).execute(
-        album, Path("album.yaml"), tmp_path / "input"
+    result = AcquireWorkspace(downloader, FakeWriter()).execute(
+        workspace, Path("workspace.yaml"), tmp_path / "input"
     )
 
     assert [request.name for request in downloader.requests] == ["dolby"]
@@ -254,19 +274,31 @@ def test_acquire_downloads_only_the_available_role(tmp_path: Path) -> None:
 
 def test_acquire_skips_tracks_without_sources(tmp_path: Path) -> None:
     """Tracks without resolved ids are reported and left alone."""
-    album = _album(
-        Track(number=1, title="First", project="first"),
+    workspace = _workspace(
+        Track(
+            number=1,
+            title="First",
+            artist="LISA",
+            album="Christmas Came Early",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="first",
+        ),
         Track(
             number=2,
             title="Second",
-            project="second",
+            artist="LISA",
+            album="Christmas Came Early",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="second",
             sources=_sources(studio=("tidal", "2")),
         ),
     )
     input_dir = tmp_path / "input"
 
-    result = AcquireAlbum(FakeDownloader(), FakeWriter()).execute(
-        album, Path("album.yaml"), input_dir
+    result = AcquireWorkspace(FakeDownloader(), FakeWriter()).execute(
+        workspace, Path("workspace.yaml"), input_dir
     )
 
     assert result.skipped == (1,)
@@ -276,10 +308,14 @@ def test_acquire_skips_tracks_without_sources(tmp_path: Path) -> None:
 
 def test_acquire_resolves_default_projects_before_downloading(tmp_path: Path) -> None:
     """A missing project name is derived, saved and used as the folder."""
-    album = _album(
+    workspace = _workspace(
         Track(
             number=1,
             title="Christmas Came Early",
+            artist="LISA",
+            album="Christmas Came Early",
+            year=2026,
+            cover=Path("cover.jpg"),
             sources=_sources(studio=("tidal", "1")),
         )
     )
@@ -287,52 +323,66 @@ def test_acquire_resolves_default_projects_before_downloading(tmp_path: Path) ->
     writer = FakeWriter()
     input_dir = tmp_path / "input"
 
-    AcquireAlbum(downloader, writer).execute(album, Path("album.yaml"), input_dir)
+    AcquireWorkspace(downloader, writer).execute(workspace, Path("workspace.yaml"), input_dir)
 
     expected = "01. LISA - Christmas Came Early"
     assert downloader.requests[0].output_dir == input_dir / expected
     assert len(writer.saves) == 1
-    assert writer.saves[0][1].tracks[0].project == expected
+    assert writer.saves[0][1].tracks[0].audiost_project == expected
     assert (input_dir / expected / "studio.m4a").is_file()
 
 
 def test_acquire_does_not_save_when_projects_are_already_explicit(tmp_path: Path) -> None:
     """A manifest with explicit projects is not rewritten."""
-    album = _album(
+    workspace = _workspace(
         Track(
             number=1,
             title="Song",
-            project="p",
+            artist="LISA",
+            album="Christmas Came Early",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="p",
             sources=_sources(studio=("tidal", "1")),
         )
     )
     writer = FakeWriter()
 
-    AcquireAlbum(FakeDownloader(), writer).execute(album, Path("album.yaml"), tmp_path / "input")
+    AcquireWorkspace(FakeDownloader(), writer).execute(
+        workspace, Path("workspace.yaml"), tmp_path / "input"
+    )
 
     assert writer.saves == []
 
 
 def test_acquire_keeps_going_with_the_next_track_after_a_track(tmp_path: Path) -> None:
     """Each track is downloaded independently."""
-    album = _album(
+    workspace = _workspace(
         Track(
             number=1,
             title="First",
-            project="first",
+            artist="LISA",
+            album="Christmas Came Early",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="first",
             sources=_sources(studio=("tidal", "1")),
         ),
         Track(
             number=2,
             title="Second",
-            project="second",
+            artist="LISA",
+            album="Christmas Came Early",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="second",
             sources=_sources(studio=("tidal", "2")),
         ),
     )
     downloader = FakeDownloader()
 
-    result = AcquireAlbum(downloader, FakeWriter()).execute(
-        album, Path("album.yaml"), tmp_path / "input"
+    result = AcquireWorkspace(downloader, FakeWriter()).execute(
+        workspace, Path("workspace.yaml"), tmp_path / "input"
     )
 
     assert [request.track_id for request in downloader.requests] == ["1", "2"]
@@ -341,19 +391,23 @@ def test_acquire_keeps_going_with_the_next_track_after_a_track(tmp_path: Path) -
 
 def test_acquire_propagates_download_errors(tmp_path: Path) -> None:
     """A failed download stops the acquisition with its error."""
-    album = _album(
+    workspace = _workspace(
         Track(
             number=1,
             title="Song",
-            project="p",
+            artist="LISA",
+            album="Christmas Came Early",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="p",
             sources=_sources(studio=("tidal", "1"), atmos=("tidal", "2")),
         )
     )
     downloader = FakeDownloader(error_on="dolby")
 
     with pytest.raises(RuntimeError, match="download failed"):
-        AcquireAlbum(downloader, FakeWriter()).execute(
-            album, Path("album.yaml"), tmp_path / "input"
+        AcquireWorkspace(downloader, FakeWriter()).execute(
+            workspace, Path("workspace.yaml"), tmp_path / "input"
         )
 
     assert [request.name for request in downloader.requests] == ["studio", "dolby"]

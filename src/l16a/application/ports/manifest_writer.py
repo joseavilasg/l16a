@@ -1,14 +1,14 @@
-"""Album manifest persistence contract."""
+"""Workspace manifest persistence contract."""
 
 from pathlib import Path
 from typing import Protocol
 
-from l16a.domain.album import Album
+from l16a.domain.workspace import Workspace
 
 
 class ManifestWriter(Protocol):
-    """Write an album back to its manifest file."""
+    """Write a workspace back to its manifest file."""
 
-    def save(self, path: Path, album: Album) -> None:
-        """Persist `album` at `path`."""
+    def save(self, path: Path, workspace: Workspace) -> None:
+        """Persist `workspace` at `path`."""
         ...

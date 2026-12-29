@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeAudioContext, resetAudioFakes } from "../test/audioFakes";
-import { WorkspaceMixer } from "./mixer";
+import { LayoutMixer } from "./mixer";
 
 function audioResponse(id: string, duration = 5): Response {
   return new Response(JSON.stringify({ duration, id }), {
@@ -21,14 +21,14 @@ function makeFetch(override?: (url: string) => Promise<Response>) {
 }
 
 function makeMixer(fetchImpl = makeFetch()) {
-  const mixer = new WorkspaceMixer({
+  const mixer = new LayoutMixer({
     contextFactory: () => new FakeAudioContext() as unknown as AudioContext,
     fetchImpl: fetchImpl as unknown as typeof fetch,
   });
   return { fetchImpl, mixer };
 }
 
-describe("WorkspaceMixer", () => {
+describe("LayoutMixer", () => {
   beforeEach(() => {
     resetAudioFakes();
   });
@@ -202,7 +202,7 @@ describe("WorkspaceMixer", () => {
       override decodeAudioData = vi.fn(() => Promise.reject(new Error("decode failed")));
     }
     const fetchImpl = makeFetch();
-    const mixer = new WorkspaceMixer({
+    const mixer = new LayoutMixer({
       contextFactory: () => new DecodeFailContext() as unknown as AudioContext,
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });

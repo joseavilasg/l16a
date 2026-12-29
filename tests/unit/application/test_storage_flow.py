@@ -7,11 +7,11 @@ import pytest
 
 from l16a.application.ports.remote_storage import StatsCallback
 from l16a.application.use_cases.prepare_sources import PrepareSources
-from l16a.application.use_cases.pull_album import PullAlbum
-from l16a.application.use_cases.push_album import PushAlbum
-from l16a.application.use_cases.separate_album import SeparateAlbum
-from l16a.domain.album import Album, Track
+from l16a.application.use_cases.pull_workspace import PullWorkspace
+from l16a.application.use_cases.push_workspace import PushWorkspace
+from l16a.application.use_cases.separate_workspace import SeparateWorkspace
 from l16a.domain.separation import REALITY_AUDIO_PAIRS, ModelWork, Stage
+from l16a.domain.workspace import Track, Workspace
 
 
 class FakePreparer:
@@ -99,14 +99,8 @@ class FakeSeparator:
         self.calls.append((project, tuple(models), on_log))
 
 
-def _album(*tracks: Track) -> Album:
-    return Album(
-        artist="LISA",
-        title="Always Lalisa",
-        year=2026,
-        cover=Path("cover.jpg"),
-        tracks=tracks,
-    )
+def _workspace(*tracks: Track) -> Workspace:
+    return Workspace(name="Always Lalisa", tracks=tracks)
 
 
 def _project_dir(input_dir: Path, project: str, with_dolby: bool = True) -> Path:
@@ -120,9 +114,25 @@ def _project_dir(input_dir: Path, project: str, with_dolby: bool = True) -> Path
 
 def test_prepare_runs_only_projects_with_dolby_and_checks_work(tmp_path: Path) -> None:
     """Projects with dolby.m4a are prepared; the others are skipped."""
-    album = _album(
-        Track(number=1, title="One", project="one"),
-        Track(number=2, title="Two", project="two"),
+    workspace = _workspace(
+        Track(
+            number=1,
+            title="One",
+            artist="LISA",
+            album="Always Lalisa",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="one",
+        ),
+        Track(
+            number=2,
+            title="Two",
+            artist="LISA",
+            album="Always Lalisa",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="two",
+        ),
     )
     input_dir = tmp_path / "input"
     _project_dir(input_dir, "one")
@@ -130,7 +140,7 @@ def test_prepare_runs_only_projects_with_dolby_and_checks_work(tmp_path: Path) -
     preparer = FakePreparer()
     preparer.input_dir = input_dir
 
-    result = PrepareSources(preparer, input_dir).execute(album)
+    result = PrepareSources(preparer, input_dir).execute(workspace)
 
     assert preparer.calls == [("dolby", "one", False)]
     assert result.prepared == ("one",)
@@ -139,20 +149,40 @@ def test_prepare_runs_only_projects_with_dolby_and_checks_work(tmp_path: Path) -
 
 def test_prepare_passes_force_and_selects_one_track(tmp_path: Path) -> None:
     """A track option limits the work and force reaches the preparer."""
-    album = _album(Track(number=1, title="One", project="one"))
+    workspace = _workspace(
+        Track(
+            number=1,
+            title="One",
+            artist="LISA",
+            album="Always Lalisa",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="one",
+        )
+    )
     input_dir = tmp_path / "input"
     _project_dir(input_dir, "one")
     preparer = FakePreparer()
     preparer.input_dir = input_dir
 
-    PrepareSources(preparer, input_dir).execute(album, 1, force=True)
+    PrepareSources(preparer, input_dir).execute(workspace, 1, force=True)
 
     assert preparer.calls == [("dolby", "one", True)]
 
 
 def test_prepare_runs_dolby_and_360ra_for_a_project_with_both(tmp_path: Path) -> None:
     """Both local preparations run for a project that carries both sources."""
-    album = _album(Track(number=1, title="One", project="one"))
+    workspace = _workspace(
+        Track(
+            number=1,
+            title="One",
+            artist="LISA",
+            album="Always Lalisa",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="one",
+        )
+    )
     input_dir = tmp_path / "input"
     folder = _project_dir(input_dir, "one")
     (folder / "360ra.mp4").write_bytes(b"a")
@@ -162,7 +192,7 @@ def test_prepare_runs_dolby_and_360ra_for_a_project_with_both(tmp_path: Path) ->
     preparer = FakePreparer()
     preparer.input_dir = input_dir
 
-    result = PrepareSources(preparer, input_dir).execute(album)
+    result = PrepareSources(preparer, input_dir).execute(workspace)
 
     assert preparer.calls == [("dolby", "one", False), ("360ra", "one", False)]
     assert result.prepared == ("one",)
@@ -170,7 +200,17 @@ def test_prepare_runs_dolby_and_360ra_for_a_project_with_both(tmp_path: Path) ->
 
 def test_prepare_requires_360ra_variant_artifacts(tmp_path: Path) -> None:
     """A missing profile variant is reported instead of continuing silently."""
-    album = _album(Track(number=1, title="One", project="one"))
+    workspace = _workspace(
+        Track(
+            number=1,
+            title="One",
+            artist="LISA",
+            album="Always Lalisa",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="one",
+        )
+    )
     input_dir = tmp_path / "input"
     folder = _project_dir(input_dir, "one", with_dolby=False)
     (folder / "360ra.mp4").write_bytes(b"a")
@@ -181,18 +221,28 @@ def test_prepare_requires_360ra_variant_artifacts(tmp_path: Path) -> None:
     preparer.input_dir = input_dir
 
     with pytest.raises(RuntimeError, match="360ra_channels"):
-        PrepareSources(preparer, input_dir).execute(album)
+        PrepareSources(preparer, input_dir).execute(workspace)
 
 
 def test_prepare_skips_projects_without_dolby_or_360ra(tmp_path: Path) -> None:
     """A studio-only project needs no local source preparation."""
-    album = _album(Track(number=1, title="One", project="one"))
+    workspace = _workspace(
+        Track(
+            number=1,
+            title="One",
+            artist="LISA",
+            album="Always Lalisa",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="one",
+        )
+    )
     input_dir = tmp_path / "input"
     _project_dir(input_dir, "one", with_dolby=False)
     preparer = FakePreparer()
     preparer.input_dir = input_dir
 
-    result = PrepareSources(preparer, input_dir).execute(album)
+    result = PrepareSources(preparer, input_dir).execute(workspace)
 
     assert preparer.calls == []
     assert result.prepared == ()
@@ -201,28 +251,58 @@ def test_prepare_skips_projects_without_dolby_or_360ra(tmp_path: Path) -> None:
 
 def test_prepare_requires_an_acquired_project(tmp_path: Path) -> None:
     """Preparing before acquire is a clear error."""
-    album = _album(Track(number=1, title="One", project="one"))
+    workspace = _workspace(
+        Track(
+            number=1,
+            title="One",
+            artist="LISA",
+            album="Always Lalisa",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="one",
+        )
+    )
     preparer = FakePreparer()
 
     with pytest.raises(FileNotFoundError, match="run l16a acquire first"):
-        PrepareSources(preparer, tmp_path / "input").execute(album)
+        PrepareSources(preparer, tmp_path / "input").execute(workspace)
 
 
 def test_prepare_fails_when_audiost_writes_no_work_folder(tmp_path: Path) -> None:
     """A silent audiost failure is detected by checking dolby_channel.wav."""
-    album = _album(Track(number=1, title="One", project="one"))
+    workspace = _workspace(
+        Track(
+            number=1,
+            title="One",
+            artist="LISA",
+            album="Always Lalisa",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="one",
+        )
+    )
     input_dir = tmp_path / "input"
     _project_dir(input_dir, "one")
     preparer = FakePreparer(create_work=False)
     preparer.input_dir = input_dir
 
     with pytest.raises(RuntimeError, match="_atmos_work"):
-        PrepareSources(preparer, input_dir).execute(album)
+        PrepareSources(preparer, input_dir).execute(workspace)
 
 
 def test_push_copies_the_complete_project_input(tmp_path: Path) -> None:
     """Push sends every file under the project folder, including _atmos_work."""
-    album = _album(Track(number=1, title="One", project="one"))
+    workspace = _workspace(
+        Track(
+            number=1,
+            title="One",
+            artist="LISA",
+            album="Always Lalisa",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="one",
+        )
+    )
     input_dir = tmp_path / "input"
     folder = _project_dir(input_dir, "one")
     work = folder / "_atmos_work"
@@ -231,7 +311,9 @@ def test_push_copies_the_complete_project_input(tmp_path: Path) -> None:
     storage = FakeStorage()
     stats: list[str] = []
 
-    pushed = PushAlbum(storage, input_dir, "teldrive:audiost").execute(album, on_stats=stats.append)
+    pushed = PushWorkspace(storage, input_dir, "teldrive:audiost").execute(
+        workspace, on_stats=stats.append
+    )
 
     assert pushed == ("one",)
     assert storage.pushed == [(folder, "teldrive:audiost/input/one")]
@@ -244,29 +326,61 @@ def test_push_copies_the_complete_project_input(tmp_path: Path) -> None:
 
 def test_push_requires_the_local_project(tmp_path: Path) -> None:
     """Pushing a project that was never acquired fails."""
-    album = _album(Track(number=1, title="One", project="one"))
+    workspace = _workspace(
+        Track(
+            number=1,
+            title="One",
+            artist="LISA",
+            album="Always Lalisa",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="one",
+        )
+    )
 
     with pytest.raises(FileNotFoundError):
-        PushAlbum(FakeStorage(), tmp_path / "input", "teldrive:audiost").execute(album)
+        PushWorkspace(FakeStorage(), tmp_path / "input", "teldrive:audiost").execute(workspace)
 
 
 def test_separate_fails_when_project_is_not_pushed(tmp_path: Path) -> None:
     """Separate verifies remote input before creating any runtime."""
-    album = _album(Track(number=1, title="One", project="one"))
+    workspace = _workspace(
+        Track(
+            number=1,
+            title="One",
+            artist="LISA",
+            album="Always Lalisa",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="one",
+        )
+    )
     input_dir = tmp_path / "input"
     _project_dir(input_dir, "one")
     separator = FakeSeparator()
-    use_case = SeparateAlbum(FakeStorage(), separator, input_dir, "teldrive:audiost", ("model",))
+    use_case = SeparateWorkspace(
+        FakeStorage(), separator, input_dir, "teldrive:audiost", ("model",)
+    )
 
     with pytest.raises(ValueError, match="run l16a push first"):
-        use_case.execute(album)
+        use_case.execute(workspace)
 
     assert separator.calls == []
 
 
 def test_separate_fails_when_remote_differs_from_local(tmp_path: Path) -> None:
     """A changed local source requires pushing again."""
-    album = _album(Track(number=1, title="One", project="one"))
+    workspace = _workspace(
+        Track(
+            number=1,
+            title="One",
+            artist="LISA",
+            album="Always Lalisa",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="one",
+        )
+    )
     input_dir = tmp_path / "input"
     _project_dir(input_dir, "one")
     storage = FakeStorage()
@@ -274,16 +388,34 @@ def test_separate_fails_when_remote_differs_from_local(tmp_path: Path) -> None:
     separator = FakeSeparator()
 
     with pytest.raises(ValueError, match="run l16a push again"):
-        SeparateAlbum(storage, separator, input_dir, "teldrive:audiost", ("model",)).execute(album)
+        SeparateWorkspace(storage, separator, input_dir, "teldrive:audiost", ("model",)).execute(
+            workspace
+        )
 
     assert separator.calls == []
 
 
 def test_separate_runs_model_list_after_verifying_every_project(tmp_path: Path) -> None:
     """All selected projects are verified before the first runtime is created."""
-    album = _album(
-        Track(number=1, title="One", project="one"),
-        Track(number=2, title="Two", project="two"),
+    workspace = _workspace(
+        Track(
+            number=1,
+            title="One",
+            artist="LISA",
+            album="Always Lalisa",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="one",
+        ),
+        Track(
+            number=2,
+            title="Two",
+            artist="LISA",
+            album="Always Lalisa",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="two",
+        ),
     )
     input_dir = tmp_path / "input"
     _project_dir(input_dir, "one")
@@ -294,16 +426,16 @@ def test_separate_runs_model_list_after_verifying_every_project(tmp_path: Path) 
     logs: list[str] = []
 
     with pytest.raises(ValueError, match="project 'two' is not pushed"):
-        SeparateAlbum(storage, separator, input_dir, "teldrive:audiost", ("model",)).execute(
-            album, on_log=logs.append
+        SeparateWorkspace(storage, separator, input_dir, "teldrive:audiost", ("model",)).execute(
+            workspace, on_log=logs.append
         )
 
     assert separator.calls == []
 
     storage.remote["teldrive:audiost/input/two"] = {"dolby.m4a": 10, "studio.m4a": 20}
-    projects = SeparateAlbum(storage, separator, input_dir, "teldrive:audiost", ("model",)).execute(
-        album, models=("a", "b"), on_log=logs.append
-    )
+    projects = SeparateWorkspace(
+        storage, separator, input_dir, "teldrive:audiost", ("model",)
+    ).execute(workspace, models=("a", "b"), on_log=logs.append)
 
     assert projects == ("one", "two")
     assert [
@@ -317,47 +449,79 @@ def test_separate_runs_model_list_after_verifying_every_project(tmp_path: Path) 
 
 def test_separate_uses_default_models_and_rejects_empty_list(tmp_path: Path) -> None:
     """The configured models are the default and an empty list is rejected."""
-    album = _album(Track(number=1, title="One", project="one"))
+    workspace = _workspace(
+        Track(
+            number=1,
+            title="One",
+            artist="LISA",
+            album="Always Lalisa",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="one",
+        )
+    )
     input_dir = tmp_path / "input"
     _project_dir(input_dir, "one")
     storage = FakeStorage()
     storage.remote["teldrive:audiost/input/one"] = {"dolby.m4a": 10, "studio.m4a": 20}
     separator = FakeSeparator()
-    use_case = SeparateAlbum(storage, separator, input_dir, "teldrive:audiost", ("default-model",))
+    use_case = SeparateWorkspace(
+        storage, separator, input_dir, "teldrive:audiost", ("default-model",)
+    )
 
-    use_case.execute(album)
+    use_case.execute(workspace)
     work = separator.calls[0][1][0]
     assert work.model == "default-model"
 
     with pytest.raises(ValueError, match="no models selected"):
-        use_case.execute(album, models=())
+        use_case.execute(workspace, models=())
 
 
 def test_pull_copies_remote_output_and_counts_filtered_files(tmp_path: Path) -> None:
     """Pull downloads the model folder or everything under the project."""
-    album = _album(Track(number=1, title="One", project="one"))
+    workspace = _workspace(
+        Track(
+            number=1,
+            title="One",
+            artist="LISA",
+            album="Always Lalisa",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="one",
+        )
+    )
     storage = FakeStorage()
     storage.remote["teldrive:audiost/output/one"] = {
         "ModelA/a.wav": 1,
         "ModelB/b.wav": 2,
     }
     output_dir = tmp_path / "output"
-    use_case = PullAlbum(storage, output_dir, "teldrive:audiost")
+    use_case = PullWorkspace(storage, output_dir, "teldrive:audiost")
 
-    result = use_case.execute(album, model="ModelA")
+    result = use_case.execute(workspace, model="ModelA")
 
-    assert result.projects == ("one",)
+    assert result.audiost_projects == ("one",)
     assert result.files == 1
     assert storage.pulled == [("teldrive:audiost/output/one", output_dir / "one", ("ModelA/**",))]
 
 
 def test_pull_without_model_downloads_every_file(tmp_path: Path) -> None:
     """Without a model filter the include list is empty."""
-    album = _album(Track(number=1, title="One", project="one"))
+    workspace = _workspace(
+        Track(
+            number=1,
+            title="One",
+            artist="LISA",
+            album="Always Lalisa",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="one",
+        )
+    )
     storage = FakeStorage()
     storage.remote["teldrive:audiost/output/one"] = {"ModelA/a.wav": 1, "ModelB/b.wav": 2}
 
-    result = PullAlbum(storage, tmp_path / "output", "teldrive:audiost").execute(album)
+    result = PullWorkspace(storage, tmp_path / "output", "teldrive:audiost").execute(workspace)
 
     assert result.files == 2
     assert storage.pulled[0][2] == ()
@@ -365,21 +529,41 @@ def test_pull_without_model_downloads_every_file(tmp_path: Path) -> None:
 
 def test_pull_requires_remote_output_and_known_model(tmp_path: Path) -> None:
     """Missing outputs and unknown models produce different errors."""
-    album = _album(Track(number=1, title="One", project="one"))
+    workspace = _workspace(
+        Track(
+            number=1,
+            title="One",
+            artist="LISA",
+            album="Always Lalisa",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="one",
+        )
+    )
     storage = FakeStorage()
-    use_case = PullAlbum(storage, tmp_path / "output", "teldrive:audiost")
+    use_case = PullWorkspace(storage, tmp_path / "output", "teldrive:audiost")
 
     with pytest.raises(FileNotFoundError, match="run l16a separate first"):
-        use_case.execute(album)
+        use_case.execute(workspace)
 
     storage.remote["teldrive:audiost/output/one"] = {"ModelA/a.wav": 1}
     with pytest.raises(ValueError, match="not found"):
-        use_case.execute(album, model="ModelZ")
+        use_case.execute(workspace, model="ModelZ")
 
 
 def test_separate_skips_a_project_whose_outputs_are_complete(tmp_path: Path) -> None:
     """Complete remote outputs skip the runtime entirely."""
-    album = _album(Track(number=1, title="One", project="one"))
+    workspace = _workspace(
+        Track(
+            number=1,
+            title="One",
+            artist="LISA",
+            album="Always Lalisa",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="one",
+        )
+    )
     input_dir = tmp_path / "input"
     _project_dir(input_dir, "one")
     storage = FakeStorage()
@@ -394,9 +578,9 @@ def test_separate_skips_a_project_whose_outputs_are_complete(tmp_path: Path) -> 
     separator = FakeSeparator()
     logs: list[str] = []
 
-    projects = SeparateAlbum(storage, separator, input_dir, "teldrive:audiost", ("model",)).execute(
-        album, on_log=logs.append
-    )
+    projects = SeparateWorkspace(
+        storage, separator, input_dir, "teldrive:audiost", ("model",)
+    ).execute(workspace, on_log=logs.append)
 
     assert projects == ()
     assert separator.calls == []
@@ -405,7 +589,17 @@ def test_separate_skips_a_project_whose_outputs_are_complete(tmp_path: Path) -> 
 
 def test_separate_plans_only_missing_stages(tmp_path: Path) -> None:
     """When studio is complete, only the Atmos stage and its inputs are scheduled."""
-    album = _album(Track(number=1, title="One", project="one"))
+    workspace = _workspace(
+        Track(
+            number=1,
+            title="One",
+            artist="LISA",
+            album="Always Lalisa",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="one",
+        )
+    )
     input_dir = tmp_path / "input"
     _project_dir(input_dir, "one")
     storage = FakeStorage()
@@ -417,9 +611,9 @@ def test_separate_plans_only_missing_stages(tmp_path: Path) -> None:
     }
     separator = FakeSeparator()
 
-    projects = SeparateAlbum(storage, separator, input_dir, "teldrive:audiost", ("model",)).execute(
-        album
-    )
+    projects = SeparateWorkspace(
+        storage, separator, input_dir, "teldrive:audiost", ("model",)
+    ).execute(workspace)
 
     assert projects == ("one",)
     plan = separator.calls[0][1]

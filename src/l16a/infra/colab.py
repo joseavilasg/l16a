@@ -109,7 +109,7 @@ class ColabSeparator:
     def _job_payload(
         self, project: str, models: Sequence[ModelWork], token: str
     ) -> dict[str, object]:
-        plan = SeparationPlan(project=project, models=tuple(models))
+        plan = SeparationPlan(audiost_project=project, models=tuple(models))
         return {
             "project": project,
             "models": [

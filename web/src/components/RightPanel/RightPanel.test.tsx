@@ -12,6 +12,7 @@ function subtractProps(overrides: Partial<SubtractPanelProps> = {}): SubtractPan
     error: null,
     formulas: [],
     labelFor: (termId) => termId,
+    layoutFiles: [],
     mixState: {},
     onAddTerms: vi.fn(),
     onCancel: vi.fn(),
@@ -24,7 +25,6 @@ function subtractProps(overrides: Partial<SubtractPanelProps> = {}): SubtractPan
     selectedIds: [],
     subtract: [],
     termOptions: [],
-    workspaceFiles: [],
     ...overrides,
   };
 }
@@ -158,7 +158,7 @@ describe("RightPanel", () => {
     expect(onEditComment).toHaveBeenCalledTimes(1);
   });
 
-  it("creates general notes and tags notes with a workspace track", async () => {
+  it("creates general notes and tags notes with a layout track", async () => {
     const user = userEvent.setup();
     const onAddComment = vi.fn();
     renderPanel({

@@ -7,15 +7,15 @@ from fastapi import FastAPI
 from l16a.application.ports.manifest_loader import ManifestLoader
 from l16a.application.ports.media_probe import MediaProbe
 from l16a.application.ports.track_matcher import TrackMatcher
-from l16a.application.use_cases.acquire_album import AcquireAlbum
-from l16a.application.use_cases.build_album import BuildAlbum
-from l16a.application.use_cases.match_album import MatchAlbum
+from l16a.application.use_cases.acquire_workspace import AcquireWorkspace
+from l16a.application.use_cases.build_workspace import BuildWorkspace
+from l16a.application.use_cases.match_workspace import MatchWorkspace
 from l16a.application.use_cases.prepare_sources import PrepareSources
-from l16a.application.use_cases.pull_album import PullAlbum
-from l16a.application.use_cases.push_album import PushAlbum
+from l16a.application.use_cases.pull_workspace import PullWorkspace
+from l16a.application.use_cases.push_workspace import PushWorkspace
 from l16a.application.use_cases.render_thumbnail import RenderThumbnail
 from l16a.application.use_cases.render_video import RenderVideo
-from l16a.application.use_cases.separate_album import SeparateAlbum
+from l16a.application.use_cases.separate_workspace import SeparateWorkspace
 from l16a.application.use_cases.set_final_version import SetFinalVersion
 from l16a.infra.audiost import LocalAudiostPreparer
 from l16a.infra.audiost_review import AudiostReviewCatalog
@@ -52,7 +52,7 @@ def build_media_probe() -> MediaProbe:
 
 
 def build_manifest_loader() -> ManifestLoader:
-    """Build the loader that reads album manifests from YAML."""
+    """Build the loader that reads workspace manifests from YAML."""
     return YamlManifestLoader()
 
 
@@ -74,14 +74,14 @@ def build_matcher(settings: Settings) -> TrackMatcher:
     return GomusicMatcher(_gomusic_config(settings))
 
 
-def build_match_use_case(settings: Settings) -> MatchAlbum:
+def build_match_use_case(settings: Settings) -> MatchWorkspace:
     """Build the match use case with gomusic and the YAML manifest writer."""
-    return MatchAlbum(build_matcher(settings), YamlManifestWriter())
+    return MatchWorkspace(build_matcher(settings), YamlManifestWriter())
 
 
-def build_acquire_use_case(settings: Settings) -> AcquireAlbum:
+def build_acquire_use_case(settings: Settings) -> AcquireWorkspace:
     """Build the acquisition use case with gomusic and the YAML manifest writer."""
-    return AcquireAlbum(GomusicDownloader(_gomusic_config(settings)), YamlManifestWriter())
+    return AcquireWorkspace(GomusicDownloader(_gomusic_config(settings)), YamlManifestWriter())
 
 
 def _required_path(value: Path | None, name: str) -> Path:
@@ -105,17 +105,17 @@ def build_prepare_use_case(settings: Settings) -> PrepareSources:
     return PrepareSources(preparer, input_dir)
 
 
-def build_push_use_case(settings: Settings) -> PushAlbum:
-    """Build the use case that uploads input projects to the remote."""
+def build_push_use_case(settings: Settings) -> PushWorkspace:
+    """Build the use case that uploads audiost input projects to the remote."""
     input_dir = _required_path(settings.paths.audiost_input, AUDIOST_INPUT_SETTING)
-    return PushAlbum(build_rclone_storage(settings), input_dir, settings.rclone.remote)
+    return PushWorkspace(build_rclone_storage(settings), input_dir, settings.rclone.remote)
 
 
-def build_separate_use_case(settings: Settings) -> SeparateAlbum:
-    """Build the use case that separates projects on Colab."""
+def build_separate_use_case(settings: Settings) -> SeparateWorkspace:
+    """Build the use case that separates audiost projects on Colab."""
     input_dir = _required_path(settings.paths.audiost_input, AUDIOST_INPUT_SETTING)
     separator = ColabSeparator(settings.colab, settings.rclone)
-    return SeparateAlbum(
+    return SeparateWorkspace(
         build_rclone_storage(settings),
         separator,
         input_dir,
@@ -124,15 +124,15 @@ def build_separate_use_case(settings: Settings) -> SeparateAlbum:
     )
 
 
-def build_pull_use_case(settings: Settings) -> PullAlbum:
+def build_pull_use_case(settings: Settings) -> PullWorkspace:
     """Build the use case that downloads separated outputs."""
     output_dir = _required_path(settings.paths.audiost_output, "paths.audiost_output")
-    return PullAlbum(build_rclone_storage(settings), output_dir, settings.rclone.remote)
+    return PullWorkspace(build_rclone_storage(settings), output_dir, settings.rclone.remote)
 
 
-def build_album_use_case() -> BuildAlbum:
-    """Build the album build use case with all of its collaborators."""
-    return BuildAlbum(
+def build_workspace_use_case() -> BuildWorkspace:
+    """Build the workspace build use case with all of its collaborators."""
+    return BuildWorkspace(
         build_thumbnail_use_case(),
         build_render_use_case(),
         build_media_probe(),
@@ -147,8 +147,8 @@ def build_review_catalog(settings: Settings) -> AudiostReviewCatalog:
 
 
 def build_review_store(settings: Settings) -> JsonReviewStore:
-    """Build the JSON review store rooted at the album input folder."""
-    return JsonReviewStore(settings.paths.albums_in)
+    """Build the JSON review store rooted at the workspace input folder."""
+    return JsonReviewStore(settings.paths.workspaces_in)
 
 
 def build_review_app(settings: Settings) -> FastAPI:

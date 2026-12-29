@@ -74,7 +74,7 @@ export interface SubtractionResult {
 }
 
 export interface ReviewCatalog {
-  project: string;
+  audiost_project: string;
   inputs: ReviewFile[];
   outputs: ReviewFile[];
 }
@@ -93,19 +93,19 @@ export interface ReviewMixState {
   balance: number;
 }
 
-export interface ReviewWorkspaceRow extends ReviewMixState {
+export interface ReviewLayoutRow extends ReviewMixState {
   file_id: string;
 }
 
-export interface ReviewWorkspace {
+export interface ReviewLayout {
   id: string;
   name: string;
-  rows: ReviewWorkspaceRow[];
+  rows: ReviewLayoutRow[];
 }
 
 export interface ReviewVariantState {
   comments: ReviewComment[];
-  workspaces?: ReviewWorkspace[];
+  layouts?: ReviewLayout[];
 }
 
 export interface ReviewTrackState {
@@ -117,11 +117,9 @@ export interface ReviewState {
   tracks: Record<string, ReviewTrackState>;
 }
 
-export interface AlbumSummary {
+export interface WorkspaceSummary {
   slug: string;
-  artist: string;
-  album: string;
-  year: number;
+  name: string;
   track_count: number;
 }
 
@@ -133,16 +131,17 @@ export interface TrackVersion {
 export interface ReviewTrack {
   number: number;
   title: string;
-  project: string;
-  versions: TrackVersion[];
-}
-
-export interface ReviewAlbum {
-  slug: string;
   artist: string;
   album: string;
   year: number;
   cover: string;
+  audiost_project: string;
+  versions: TrackVersion[];
+}
+
+export interface ReviewWorkspace {
+  slug: string;
+  name: string;
   tracks: ReviewTrack[];
 }
 
@@ -154,24 +153,26 @@ async function getJson<T>(path: string): Promise<T> {
   return (await response.json()) as T;
 }
 
-export function fetchAlbums(): Promise<AlbumSummary[]> {
-  return getJson<AlbumSummary[]>("/api/albums");
+export function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
+  return getJson<WorkspaceSummary[]>("/api/workspaces");
 }
 
-export function fetchAlbum(slug: string): Promise<ReviewAlbum> {
-  return getJson<ReviewAlbum>(`/api/albums/${encodeURIComponent(slug)}`);
+export function fetchWorkspace(slug: string): Promise<ReviewWorkspace> {
+  return getJson<ReviewWorkspace>(`/api/workspaces/${encodeURIComponent(slug)}`);
 }
 
-export function fetchCatalog(project: string): Promise<ReviewCatalog> {
-  return getJson<ReviewCatalog>(`/api/projects/${encodeURIComponent(project)}/catalog`);
+export function fetchCatalog(audiostProject: string): Promise<ReviewCatalog> {
+  return getJson<ReviewCatalog>(
+    `/api/audiost-projects/${encodeURIComponent(audiostProject)}/catalog`,
+  );
 }
 
-export function fetchReview(albumSlug: string): Promise<ReviewState> {
-  return getJson<ReviewState>(`/api/albums/${encodeURIComponent(albumSlug)}/review`);
+export function fetchReview(workspaceSlug: string): Promise<ReviewState> {
+  return getJson<ReviewState>(`/api/workspaces/${encodeURIComponent(workspaceSlug)}/review`);
 }
 
-export async function saveReview(albumSlug: string, state: ReviewState): Promise<ReviewState> {
-  const response = await fetch(`/api/albums/${encodeURIComponent(albumSlug)}/review`, {
+export async function saveReview(workspaceSlug: string, state: ReviewState): Promise<ReviewState> {
+  const response = await fetch(`/api/workspaces/${encodeURIComponent(workspaceSlug)}/review`, {
     body: JSON.stringify(state),
     headers: { "Content-Type": "application/json" },
     method: "PUT",
@@ -232,13 +233,13 @@ export async function createSubtraction(
 }
 
 export async function saveFinalVersion(
-  albumSlug: string,
+  workspaceSlug: string,
   trackNumber: number,
   variant: string,
   fileId: string | null,
-): Promise<ReviewAlbum> {
+): Promise<ReviewWorkspace> {
   const response = await fetch(
-    `/api/albums/${encodeURIComponent(albumSlug)}/tracks/${trackNumber.toString()}/final`,
+    `/api/workspaces/${encodeURIComponent(workspaceSlug)}/tracks/${trackNumber.toString()}/final`,
     {
       body: JSON.stringify({ file_id: fileId, variant }),
       headers: { "Content-Type": "application/json" },
@@ -248,7 +249,7 @@ export async function saveFinalVersion(
   if (!response.ok) {
     throw new Error(`Request failed (${response.status.toString()}): final version`);
   }
-  return (await response.json()) as ReviewAlbum;
+  return (await response.json()) as ReviewWorkspace;
 }
 
 const CHANNEL_ROW_SEPARATOR = "::ch";

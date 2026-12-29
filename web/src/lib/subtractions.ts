@@ -25,8 +25,12 @@ interface FormulasDocument {
 
 const FORMULAS_STORAGE_KEY = "l16a.review.formulas";
 
-export function formulaScopeKey(albumSlug: string, trackNumber: number, variant: string): string {
-  return `${albumSlug}|${trackNumber.toString()}|${variant.toLowerCase()}`;
+export function formulaScopeKey(
+  workspaceSlug: string,
+  trackNumber: number,
+  variant: string,
+): string {
+  return `${workspaceSlug}|${trackNumber.toString()}|${variant.toLowerCase()}`;
 }
 
 export function formulaExpressionKey(add: string[], subtract: string[]): string {

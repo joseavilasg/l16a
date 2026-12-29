@@ -15,11 +15,11 @@ from l16a.presentation.cli import app
 def test_build_command_writes_the_thumbnail_and_the_video(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """One manifest entry produces both files in the album output folder."""
+    """One manifest entry produces both files in the workspace output folder."""
     monkeypatch.chdir(tmp_path)
-    album_dir = tmp_path / "in" / "christmas-came-early"
-    album_dir.mkdir(parents=True)
-    Image.new("RGB", (320, 180), (60, 20, 90)).save(album_dir / "cover.png")
+    workspace_dir = tmp_path / "in" / "christmas-came-early"
+    workspace_dir.mkdir(parents=True)
+    Image.new("RGB", (320, 180), (60, 20, 90)).save(workspace_dir / "cover.png")
     subprocess.run(  # noqa: S603
         [
             "ffmpeg",
@@ -33,19 +33,20 @@ def test_build_command_writes_the_thumbnail_and_the_video(
             "sine=frequency=440:sample_rate=48000:duration=1",
             "-c:a",
             "pcm_s16le",
-            str(album_dir / "vocals.wav"),
+            str(workspace_dir / "vocals.wav"),
         ],
         check=True,
     )
-    manifest = album_dir / "album.yaml"
+    manifest = workspace_dir / "workspace.yaml"
     manifest.write_text(
-        "artist: LISA\n"
-        "album: Christmas Came Early\n"
-        "year: 2026\n"
-        "cover: cover.png\n"
+        "name: Christmas Came Early\n"
         "tracks:\n"
         "  - number: 1\n"
         "    title: Christmas Came Early\n"
+        "    artist: LISA\n"
+        "    album: Christmas Came Early\n"
+        "    year: 2026\n"
+        "    cover: cover.png\n"
         "    versions:\n"
         "      - label: VOCALS ONLY\n"
         "        audio: vocals.wav\n",

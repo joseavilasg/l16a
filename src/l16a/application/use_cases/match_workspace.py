@@ -1,15 +1,15 @@
-"""Resolve provider ids for an album manifest."""
+"""Resolve provider ids for a workspace manifest."""
 
 from dataclasses import replace
 from pathlib import Path
 
 from l16a.application.ports.manifest_writer import ManifestWriter
 from l16a.application.ports.track_matcher import TrackMatcher
-from l16a.domain.album import Album, Track, TrackSource, TrackSources
 from l16a.domain.match import MatchReport, MatchResolution
+from l16a.domain.workspace import Track, TrackSource, TrackSources, Workspace
 
 
-class MatchAlbum:
+class MatchWorkspace:
     """Match every track, store the resolved ids and persist the manifest."""
 
     def __init__(self, matcher: TrackMatcher, writer: ManifestWriter) -> None:
@@ -19,16 +19,16 @@ class MatchAlbum:
 
     def execute(
         self,
-        album: Album,
+        workspace: Workspace,
         manifest: Path,
         providers: tuple[str, ...],
         *,
         force: bool = False,
     ) -> MatchReport:
-        """Resolve `album`, save the matched sources and return the report."""
-        report = self._matcher.match(album, providers)
+        """Resolve `workspace`, save the matched sources and return the report."""
+        report = self._matcher.match(workspace, providers)
         matches = {track_match.number: track_match for track_match in report.tracks}
-        resolved = album.with_resolved_projects()
+        resolved = workspace.with_resolved_audiost_projects()
         updated_tracks: list[Track] = []
         for track in resolved.tracks:
             track_match = matches.get(track.number)
@@ -47,14 +47,8 @@ class MatchAlbum:
                     ),
                 )
             )
-        updated = Album(
-            artist=resolved.artist,
-            title=resolved.title,
-            year=resolved.year,
-            cover=resolved.cover,
-            tracks=tuple(updated_tracks),
-        )
-        if updated != album:
+        updated = replace(resolved, tracks=tuple(updated_tracks))
+        if updated != workspace:
             self._writer.save(manifest, updated)
         return report
 

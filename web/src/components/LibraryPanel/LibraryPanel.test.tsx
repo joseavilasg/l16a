@@ -91,10 +91,10 @@ describe("LibraryPanel", () => {
       <LibraryPanel
         filter=""
         inputs={[studioFile, atmosFile]}
+        layoutIds={new Set()}
         onAddFile={onAddFile}
         onFilterChange={() => {}}
         outputs={[]}
-        workspaceIds={new Set()}
       />,
     );
 
@@ -104,9 +104,9 @@ describe("LibraryPanel", () => {
     expect(screen.getByText("original source, not playable here")).toBeInTheDocument();
     expect(screen.getByText("n/a")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Add studio.flac to workspace" }));
+    await user.click(screen.getByRole("button", { name: "Add studio.flac to layout" }));
     expect(onAddFile).toHaveBeenCalledWith(studioFile);
-    expect(screen.queryByRole("button", { name: "Add dolby.m4a to workspace" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add dolby.m4a to layout" })).toBeNull();
   });
 
   it("renders aligned model chips, hover detail and drag without adding", async () => {
@@ -122,10 +122,10 @@ describe("LibraryPanel", () => {
       <LibraryPanel
         filter=""
         inputs={[]}
+        layoutIds={new Set()}
         onAddFile={onAddFile}
         onFilterChange={() => {}}
         outputs={[swFile, resFile]}
-        workspaceIds={new Set()}
       />,
     );
 
@@ -173,10 +173,10 @@ describe("LibraryPanel", () => {
       <LibraryPanel
         filter="more_vocals"
         inputs={[studioFile, atmosFile]}
+        layoutIds={new Set([studioFile.id])}
         onAddFile={() => {}}
         onFilterChange={() => {}}
         outputs={[swFile, resFile]}
-        workspaceIds={new Set([studioFile.id])}
       />,
     );
 
@@ -193,7 +193,7 @@ describe("LibraryPanel", () => {
     expect(screen.getByRole("button", { name: "Copy failed" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "All" }));
-    expect(screen.getByRole("button", { name: "Add studio.flac to workspace" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add studio.flac to layout" })).toBeDisabled();
   });
 
   it("forces details open while filtering and records filter typing", async () => {
@@ -203,10 +203,10 @@ describe("LibraryPanel", () => {
       <LibraryPanel
         filter=""
         inputs={[studioFile]}
+        layoutIds={new Set()}
         onAddFile={() => {}}
         onFilterChange={onFilterChange}
         outputs={[]}
-        workspaceIds={new Set()}
       />,
     );
 
@@ -217,10 +217,10 @@ describe("LibraryPanel", () => {
       <LibraryPanel
         filter="studio"
         inputs={[studioFile]}
+        layoutIds={new Set()}
         onAddFile={() => {}}
         onFilterChange={onFilterChange}
         outputs={[]}
-        workspaceIds={new Set()}
       />,
     );
     const summaries = screen.getAllByText("INPUTS");

@@ -22,7 +22,7 @@ interface LibraryPanelProps {
   filter: string;
   onFilterChange: (value: string) => void;
   onAddFile: (file: ReviewFile) => void;
-  workspaceIds: ReadonlySet<string>;
+  layoutIds: ReadonlySet<string>;
 }
 
 const DEFAULT_OPEN_KEYS = ["Inputs", "Outputs", "Outputs/Postprocessed"];
@@ -63,14 +63,14 @@ function defaultOpenKeysFor(outputs: ReviewFile[]): Set<string> {
 interface RowHandlers {
   onShow: (item: LibraryItem) => void;
   onAddFile: (file: ReviewFile) => void;
-  workspaceIds: ReadonlySet<string>;
+  layoutIds: ReadonlySet<string>;
 }
 
-function AddButton({ item, onAddFile, onShow, workspaceIds }: RowHandlers & { item: LibraryItem }) {
-  const added = workspaceIds.has(item.file.id);
+function AddButton({ item, onAddFile, onShow, layoutIds }: RowHandlers & { item: LibraryItem }) {
+  const added = layoutIds.has(item.file.id);
   return (
     <button
-      aria-label={`Add ${item.file.name} to workspace`}
+      aria-label={`Add ${item.file.name} to layout`}
       className={styles.addButton}
       disabled={added}
       draggable={!added}
@@ -120,7 +120,7 @@ function OutputRow({
   models,
   onAddFile,
   onShow,
-  workspaceIds,
+  layoutIds,
 }: RowHandlers & {
   row: LibraryRow;
   models: string[];
@@ -165,9 +165,9 @@ function OutputRow({
               <AddButton
                 item={item}
                 key={item.id}
+                layoutIds={layoutIds}
                 onAddFile={onAddFile}
                 onShow={onShow}
-                workspaceIds={workspaceIds}
               />
             ))}
       </span>
@@ -175,7 +175,7 @@ function OutputRow({
   );
 }
 
-function InputRow({ row, onAddFile, onShow, workspaceIds }: RowHandlers & { row: LibraryRow }) {
+function InputRow({ row, onAddFile, onShow, layoutIds }: RowHandlers & { row: LibraryRow }) {
   const item = row.items[0];
   if (!item) {
     return null;
@@ -189,12 +189,7 @@ function InputRow({ row, onAddFile, onShow, workspaceIds }: RowHandlers & { row:
       </span>
       <span className={styles.cells}>
         {item.playable ? (
-          <AddButton
-            item={item}
-            onAddFile={onAddFile}
-            onShow={onShow}
-            workspaceIds={workspaceIds}
-          />
+          <AddButton item={item} layoutIds={layoutIds} onAddFile={onAddFile} onShow={onShow} />
         ) : (
           <small className={styles.unavailable}>n/a</small>
         )}
@@ -259,7 +254,7 @@ export function LibraryPanel({
   filter,
   onFilterChange,
   onAddFile,
-  workspaceIds,
+  layoutIds,
 }: LibraryPanelProps) {
   const [stageFilter, setStageFilter] = useState<LibraryStageFilter>("All");
   const [openKeys, setOpenKeys] = useState<Set<string>>(() => defaultOpenKeysFor(outputs));
@@ -321,11 +316,11 @@ export function LibraryPanel({
   const renderOutputRow = (row: LibraryRow, models: string[]): ReactNode => (
     <OutputRow
       key={row.id}
+      layoutIds={layoutIds}
       models={models}
       onAddFile={onAddFile}
       onShow={showDetail}
       row={row}
-      workspaceIds={workspaceIds}
     />
   );
 
@@ -388,10 +383,10 @@ export function LibraryPanel({
                 renderRow={(row) => (
                   <InputRow
                     key={row.id}
+                    layoutIds={layoutIds}
                     onAddFile={onAddFile}
                     onShow={showDetail}
                     row={row}
-                    workspaceIds={workspaceIds}
                   />
                 )}
               />
