@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
 from pathlib import Path
 from typing import cast
 
@@ -26,6 +27,7 @@ class JsonReviewStore:
     def __init__(self, albums_root: Path) -> None:
         """Store the root of the album input folders."""
         self._albums_root = albums_root.resolve()
+        self._lock = threading.Lock()
 
     def load(self, album_slug: str) -> ReviewState:
         """Return the stored review state, or an empty one when absent."""
@@ -41,23 +43,24 @@ class JsonReviewStore:
 
     def save(self, album_slug: str, state: ReviewState) -> None:
         """Persist `state` for `album_slug` atomically."""
-        path = self._path(album_slug)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        payload = _serialize_state(state)
-        text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
-        descriptor, temporary = tempfile.mkstemp(
-            dir=path.parent,
-            prefix=".review-",
-            suffix=".tmp",
-        )
-        temporary_path = Path(temporary)
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
-                handle.write(text)
-            temporary_path.replace(path)
-        except OSError:
-            temporary_path.unlink(missing_ok=True)
-            raise
+        with self._lock:
+            path = self._path(album_slug)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            payload = _serialize_state(state)
+            text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+            descriptor, temporary = tempfile.mkstemp(
+                dir=path.parent,
+                prefix=".review-",
+                suffix=".tmp",
+            )
+            temporary_path = Path(temporary)
+            try:
+                with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
+                    handle.write(text)
+                temporary_path.replace(path)
+            except OSError:
+                temporary_path.unlink(missing_ok=True)
+                raise
 
     def _path(self, album_slug: str) -> Path:
         _validate_album_slug(album_slug)

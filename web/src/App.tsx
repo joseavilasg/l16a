@@ -345,14 +345,53 @@ function ReviewShell() {
   const reviewStateRef = useRef<ReviewState | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const saveTokenRef = useRef(0);
+  const saveInFlightRef = useRef(false);
+  const pendingSaveRef = useRef<{ slug: string; next: ReviewState } | null>(null);
   const hydratedKeyRef = useRef<string | null>(null);
   const hydratedWorkspacesRef = useRef<Record<ReviewVariant, WorkspaceTab[]> | null>(null);
+  const pendingHydrationRef = useRef<Record<ReviewVariant, WorkspaceTab[]> | null>(null);
   const lastActiveWorkspaceIdRef = useRef("");
 
   const applyReviewState = useCallback((next: ReviewState | null) => {
     reviewStateRef.current = next;
     setReviewState(next);
   }, []);
+
+  const runReviewSave = useCallback(
+    function run(slug: string, next: ReviewState) {
+      const token = ++saveTokenRef.current;
+      saveInFlightRef.current = true;
+      saveReview(slug, next)
+        .then((saved) => {
+          if (token !== saveTokenRef.current) {
+            return;
+          }
+          saveInFlightRef.current = false;
+          const pending = pendingSaveRef.current;
+          if (pending) {
+            pendingSaveRef.current = null;
+            run(pending.slug, pending.next);
+            return;
+          }
+          applyReviewState(saved);
+          setReviewSaveStatus("saved");
+        })
+        .catch(() => {
+          if (token !== saveTokenRef.current) {
+            return;
+          }
+          saveInFlightRef.current = false;
+          const pending = pendingSaveRef.current;
+          if (pending) {
+            pendingSaveRef.current = null;
+            run(pending.slug, pending.next);
+            return;
+          }
+          setReviewSaveStatus("error");
+        });
+    },
+    [applyReviewState],
+  );
 
   const scheduleReviewSave = useCallback(
     (slug: string, next: ReviewState, immediate = false) => {
@@ -361,30 +400,21 @@ function ReviewShell() {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
       }
-      const run = () => {
+      if (saveInFlightRef.current) {
+        pendingSaveRef.current = { next, slug };
+        return;
+      }
+      const send = () => {
         saveTimerRef.current = null;
-        const token = ++saveTokenRef.current;
-        saveReview(slug, next)
-          .then((saved) => {
-            if (token !== saveTokenRef.current) {
-              return;
-            }
-            applyReviewState(saved);
-            setReviewSaveStatus("saved");
-          })
-          .catch(() => {
-            if (token === saveTokenRef.current) {
-              setReviewSaveStatus("error");
-            }
-          });
+        runReviewSave(slug, next);
       };
       if (immediate) {
-        run();
+        send();
       } else {
-        saveTimerRef.current = window.setTimeout(run, 350);
+        saveTimerRef.current = window.setTimeout(send, 350);
       }
     },
-    [applyReviewState],
+    [runReviewSave],
   );
 
   useEffect(() => {
@@ -481,11 +511,22 @@ function ReviewShell() {
     return () => {
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
       }
+      saveTokenRef.current += 1;
+      saveInFlightRef.current = false;
+      pendingSaveRef.current = null;
     };
   }, []);
 
   useEffect(() => {
+    saveTokenRef.current += 1;
+    saveInFlightRef.current = false;
+    pendingSaveRef.current = null;
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
     if (!albumSlug) {
       setAlbum(null);
       applyReviewState(null);
@@ -571,6 +612,7 @@ function ReviewShell() {
     const project = selectedTrack.project;
     hydratedKeyRef.current = null;
     hydratedWorkspacesRef.current = null;
+    pendingHydrationRef.current = null;
     setCatalog(null);
     setFilter("");
     setSelectedTime(0);
@@ -604,6 +646,7 @@ function ReviewShell() {
     const hydrated = hydrateWorkspaces(catalog, reviewState, selectedTrack.project);
     hydratedKeyRef.current = key;
     hydratedWorkspacesRef.current = hydrated;
+    pendingHydrationRef.current = hydrated;
     setWorkspacesByVariant(hydrated);
   }, [albumSlug, catalog, reviewState, selectedTrack]);
 
@@ -616,6 +659,10 @@ function ReviewShell() {
       return;
     }
     if (workspacesByVariant === hydratedWorkspacesRef.current) {
+      pendingHydrationRef.current = null;
+      return;
+    }
+    if (pendingHydrationRef.current !== null) {
       return;
     }
     const current = reviewStateRef.current ?? emptyReviewState();

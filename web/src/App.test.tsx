@@ -691,6 +691,63 @@ describe("App", () => {
     expect(await screen.findByText("Saved")).toBeInTheDocument();
   });
 
+  it("serializes review saves so a stale response cannot overwrite new notes", async () => {
+    const user = userEvent.setup();
+    const pendingPuts: { body: ReviewState; resolve: () => void }[] = [];
+    const baseFetch = vi.fn(mockFetch);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/albums/demo/review" && init?.method === "PUT") {
+          const body = JSON.parse(String(init.body)) as ReviewState;
+          return new Promise<Response>((resolve) => {
+            pendingPuts.push({
+              body,
+              resolve: () => {
+                serverReviewState = body;
+                resolve(jsonResponse(body));
+              },
+            });
+          });
+        }
+        return baseFetch(input, init);
+      }),
+    );
+    render(<App />);
+    await screen.findAllByText("studio_instrumental_mix_SW.wav");
+    const input = await screen.findByLabelText("Add note");
+    await waitFor(() => expect(screen.queryByText("Saving...")).not.toBeInTheDocument());
+    expect(pendingPuts).toHaveLength(0);
+
+    await user.type(input, "first note{Enter}");
+    expect(pendingPuts).toHaveLength(1);
+    expect(
+      pendingPuts[0]?.body.tracks["01. Artist - Demo"]?.variants.Instrumental?.comments,
+    ).toHaveLength(1);
+
+    await user.type(input, "second note{Enter}");
+    expect(pendingPuts).toHaveLength(1);
+
+    await act(async () => {
+      pendingPuts[0]?.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(pendingPuts).toHaveLength(2));
+    expect(
+      pendingPuts[1]?.body.tracks["01. Artist - Demo"]?.variants.Instrumental?.comments,
+    ).toHaveLength(2);
+
+    await act(async () => {
+      pendingPuts[1]?.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
+    expect(
+      serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.comments,
+    ).toHaveLength(2);
+  });
+
   it("edits and deletes saved comments", async () => {
     const user = userEvent.setup();
     serverReviewState = {
