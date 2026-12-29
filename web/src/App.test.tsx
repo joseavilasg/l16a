@@ -4,6 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import type { ReviewState } from "./api/review";
 
+function variantButton(name: RegExp): HTMLElement {
+  return within(screen.getByRole("navigation", { name: "Variants" })).getByRole("button", {
+    name,
+  });
+}
+
 const albums = [
   {
     album: "Demo",
@@ -140,6 +146,8 @@ function jsonResponse(data: unknown): Response {
 
 let serverReviewState: ReviewState = { tracks: {}, version: 1 };
 let serverAlbum: AppAlbum = initialAlbum();
+let subtractionRequests: { add: string[]; subtract: string[] }[] = [];
+let subtractionFailure: string | null = null;
 
 function mockFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input);
@@ -177,6 +185,35 @@ function mockFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
   if (url === "/api/projects/01.%20Artist%20-%20Demo/catalog") {
     return Promise.resolve(jsonResponse(catalog));
   }
+  if (url === "/api/subtractions" && init?.method === "POST") {
+    subtractionRequests.push(
+      JSON.parse(String(init.body)) as { add: string[]; subtract: string[] },
+    );
+    if (subtractionFailure) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ detail: subtractionFailure }), {
+          headers: { "Content-Type": "application/json" },
+          status: 422,
+        }),
+      );
+    }
+    return Promise.resolve(
+      jsonResponse({
+        audio_url: "/api/subtractions/sub-1/audio",
+        channels: 2,
+        duration_seconds: 2,
+        id: "sub-1",
+        sample_rate: 1000,
+      }),
+    );
+  }
+  if (url === "/api/subtractions/sub-1/audio") {
+    return Promise.resolve(
+      new Response(JSON.stringify({ channels: 2, duration: 2, sampleRate: 1000 }), {
+        status: 200,
+      }),
+    );
+  }
   return Promise.resolve(new Response("not found", { status: 404 }));
 }
 
@@ -184,6 +221,8 @@ describe("App", () => {
   beforeEach(() => {
     serverReviewState = { tracks: {}, version: 1 };
     serverAlbum = initialAlbum();
+    subtractionRequests = [];
+    subtractionFailure = null;
     window.history.replaceState(
       null,
       "",
@@ -203,11 +242,8 @@ describe("App", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "Demo" })).toBeInTheDocument();
     expect(screen.getByText("Artist · Demo")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Instrumental/ })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    expect(screen.getByRole("button", { name: /Vocals Only/ })).toBeInTheDocument();
+    expect(variantButton(/Instrumental/)).toHaveAttribute("aria-pressed", "true");
+    expect(variantButton(/Vocals Only/)).toBeInTheDocument();
     expect(await screen.findAllByText("studio_instrumental_mix_SW.wav")).not.toHaveLength(0);
     expect(screen.getByText("Studio instrumentals")).toBeInTheDocument();
     expect(document.documentElement.dataset.theme).toBe("swiss-poster-v3");
@@ -218,18 +254,15 @@ describe("App", () => {
     render(<App />);
     await screen.findAllByText("studio_instrumental_mix_SW.wav");
 
-    await user.click(screen.getByRole("button", { name: /Vocals Only/ }));
+    await user.click(variantButton(/Vocals Only/));
 
     expect(await screen.findByText("Studio vocals")).toBeInTheDocument();
     expect(screen.queryByText("Studio instrumentals")).not.toBeInTheDocument();
     expect(screen.getByText("Vocals Only notes")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Vocals Only/ })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    expect(variantButton(/Vocals Only/)).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("switches themes and toggles panels", async () => {
+  it("switches themes and toggles the right panel and its sections", async () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findAllByText("studio_instrumental_mix_SW.wav");
@@ -240,20 +273,23 @@ describe("App", () => {
 
     await user.click(screen.getByRole("button", { name: "Toggle library" }));
     expect(screen.getByLabelText("Filter files")).not.toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Toggle notes" }));
-    expect(screen.getByText("Instrumental notes")).not.toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Toggle subtract" }));
-    expect(screen.getByText("Create result")).not.toBeVisible();
     await user.click(screen.getByRole("button", { name: "Toggle library" }));
     expect(screen.getByLabelText("Filter files")).toBeVisible();
 
-    fireEvent.keyDown(window, { code: "KeyB", ctrlKey: true, key: "b" });
-    expect(screen.getByLabelText("Filter files")).not.toBeVisible();
-    fireEvent.keyDown(window, { code: "KeyB", ctrlKey: true, key: "b" });
-    expect(screen.getByLabelText("Filter files")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /Instrumental notes/ }));
+    expect(screen.getByLabelText("Add note")).not.toBeVisible();
+    await user.click(screen.getByRole("button", { name: /Instrumental notes/ }));
+    expect(screen.getByLabelText("Add note")).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: "Toggle notes" }));
-    await user.click(screen.getByRole("button", { name: "Toggle subtract" }));
+    await user.click(screen.getByRole("button", { name: /^Subtract\+/ }));
+    expect(screen.getByText("Create result")).not.toBeVisible();
+    await user.click(screen.getByRole("button", { name: /^Subtract\+/ }));
+    expect(screen.getByText("Create result")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Toggle right panel" }));
+    expect(screen.getByLabelText("Add note")).not.toBeVisible();
+    expect(screen.getByText("Create result")).not.toBeVisible();
+
     const altN = new KeyboardEvent("keydown", {
       altKey: true,
       bubbles: true,
@@ -265,10 +301,16 @@ describe("App", () => {
       window.dispatchEvent(altN);
     });
     expect(altN.defaultPrevented).toBe(true);
-    expect(screen.getByText("Instrumental notes")).not.toBeVisible();
-    fireEvent.keyDown(window, { altKey: true, code: "KeyN", key: "n" });
-    expect(screen.getByText("Instrumental notes")).toBeVisible();
+    expect(screen.getByLabelText("Add note")).toBeVisible();
+    expect(screen.getByText("Create result")).toBeVisible();
 
+    act(() => {
+      window.dispatchEvent(altN);
+    });
+    expect(screen.getByLabelText("Add note")).not.toBeVisible();
+    expect(screen.getByText("Create result")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Toggle right panel" }));
     const altJ = new KeyboardEvent("keydown", {
       altKey: true,
       bubbles: true,
@@ -280,29 +322,63 @@ describe("App", () => {
       window.dispatchEvent(altJ);
     });
     expect(altJ.defaultPrevented).toBe(true);
-    expect(screen.getByText("Create result")).not.toBeVisible();
-    fireEvent.keyDown(window, { altKey: true, code: "KeyJ", key: "j" });
     expect(screen.getByText("Create result")).toBeVisible();
+    act(() => {
+      window.dispatchEvent(altJ);
+    });
+    expect(screen.getByText("Create result")).not.toBeVisible();
+    expect(screen.getByLabelText("Add note")).toBeVisible();
+
+    const altR = new KeyboardEvent("keydown", {
+      altKey: true,
+      bubbles: true,
+      cancelable: true,
+      code: "KeyR",
+      key: "r",
+    });
+    act(() => {
+      window.dispatchEvent(altR);
+    });
+    expect(altR.defaultPrevented).toBe(true);
+    expect(screen.getByLabelText("Add note")).not.toBeVisible();
+    expect(screen.getByText("Create result")).not.toBeVisible();
+    act(() => {
+      window.dispatchEvent(altR);
+    });
+    expect(screen.getByLabelText("Add note")).toBeVisible();
+
+    fireEvent.keyDown(window, { code: "KeyB", ctrlKey: true, key: "b" });
+    expect(screen.getByLabelText("Filter files")).not.toBeVisible();
   });
 
   it("restores panel visibility from localStorage and persists toggles", async () => {
     const user = userEvent.setup();
     window.localStorage.setItem(
       "l16a.review.panels",
-      JSON.stringify({ library: false, notes: true, subtract: false }),
+      JSON.stringify({ library: false, notes: true, right: true, subtract: false }),
     );
     const { unmount } = render(<App />);
     await screen.findAllByText("studio_instrumental_mix_SW.wav");
 
     expect(screen.getByLabelText("Filter files")).not.toBeVisible();
     expect(screen.getByText("Create result")).not.toBeVisible();
-    expect(screen.getByText("Instrumental notes")).toBeVisible();
+    expect(screen.getByLabelText("Add note")).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: "Toggle notes" }));
+    await user.click(screen.getByRole("button", { name: /Instrumental notes/ }));
     expect(JSON.parse(window.localStorage.getItem("l16a.review.panels") ?? "{}")).toEqual({
       library: false,
       notes: false,
-      subtract: false,
+      right: true,
+      subtract: true,
+    });
+    expect(screen.getByText("Create result")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Toggle right panel" }));
+    expect(JSON.parse(window.localStorage.getItem("l16a.review.panels") ?? "{}")).toEqual({
+      library: false,
+      notes: false,
+      right: false,
+      subtract: true,
     });
 
     act(() => {
@@ -319,7 +395,8 @@ describe("App", () => {
     expect(JSON.parse(window.localStorage.getItem("l16a.review.panels") ?? "{}")).toEqual({
       library: true,
       notes: false,
-      subtract: false,
+      right: false,
+      subtract: true,
     });
 
     unmount();
@@ -523,7 +600,7 @@ describe("App", () => {
     await screen.findAllByText("studio_instrumental_mix_SW.wav");
 
     await user.click(
-      screen.getByRole("button", {
+      await screen.findByRole("button", {
         name: "Set studio_instrumental_mix_SW.wav as final version",
       }),
     );
@@ -540,7 +617,7 @@ describe("App", () => {
     expect(
       await screen.findByText("studio_instrumental_mix_SW.wav", { selector: "p" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Instrumental/ })).toHaveTextContent("Final set");
+    expect(variantButton(/Instrumental/)).toHaveTextContent("Final set");
 
     await user.click(
       screen.getByRole("button", {
@@ -552,7 +629,7 @@ describe("App", () => {
         serverAlbum.tracks[0]?.versions.some((version) => version.label === "INSTRUMENTAL"),
       ).toBe(false),
     );
-    expect(screen.getByRole("button", { name: /Instrumental/ })).toHaveTextContent("No final yet");
+    expect(variantButton(/Instrumental/)).toHaveTextContent("No final yet");
   });
 
   it("shows the manifest final version in its variant tab and notes", async () => {
@@ -560,9 +637,9 @@ describe("App", () => {
     render(<App />);
     await screen.findAllByText("studio_instrumental_mix_SW.wav");
 
-    await user.click(screen.getByRole("button", { name: /360RA Mix/ }));
+    await user.click(variantButton(/360RA Mix/));
 
-    expect(screen.getByRole("button", { name: /360RA Mix/ })).toHaveTextContent("Final set");
+    expect(variantButton(/360RA Mix/)).toHaveTextContent("Final set");
     expect(await screen.findByText("360RA Mix notes")).toBeInTheDocument();
     expect(
       screen.getAllByText("360ra_stereo_minus_more_vocals_primary.wav").length,
@@ -677,7 +754,7 @@ describe("App", () => {
     await user.selectOptions(screen.getByLabelText("Album"), "demo");
     await user.selectOptions(screen.getByLabelText("Track"), "1");
 
-    expect(screen.getByRole("button", { name: /Instrumental/ })).toBeInTheDocument();
+    expect(variantButton(/Instrumental/)).toBeInTheDocument();
     expect(within(screen.getByLabelText("Album")).getByText("Artist — Demo")).toBeInTheDocument();
   });
 
@@ -725,7 +802,7 @@ describe("App", () => {
     render(<App />);
     await screen.findAllByText("studio_instrumental_mix_SW.wav");
 
-    await user.click(screen.getByRole("button", { name: /Vocals Only/ }));
+    await user.click(variantButton(/Vocals Only/));
     await waitFor(() =>
       expect(window.location.pathname).toBe("/albums/demo/tracks/1/vocals-only/studio-vocals"),
     );
@@ -759,6 +836,202 @@ describe("App", () => {
       "aria-pressed",
       "true",
     );
+  });
+
+  it("creates a subtraction, persists its formula and manages the virtual row", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findAllByText("studio_instrumental_mix_SW.wav");
+
+    expect(screen.getByRole("button", { name: "Create result" })).toBeDisabled();
+    const picker = screen.getByLabelText("Choose a term");
+    await user.selectOptions(picker, "input-studio");
+    await user.click(screen.getByRole("button", { name: "Add term" }));
+    await user.selectOptions(picker, "sw-inst");
+    await user.click(screen.getByRole("button", { name: "Subtract term" }));
+    expect(screen.getByRole("button", { name: "Create result" })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: "Create result" }));
+    await waitFor(() => expect(screen.getAllByText(/^Virtual:/).length).toBeGreaterThan(0));
+    expect(subtractionRequests).toEqual([{ add: ["input-studio"], subtract: ["sw-inst"] }]);
+    expect(screen.getByText("Saved formulas · 1")).toBeInTheDocument();
+    const stored = JSON.parse(window.localStorage.getItem("l16a.review.formulas") ?? "{}") as {
+      scopes: Record<string, { add: string[]; subtract: string[] }[]>;
+    };
+    expect(stored.scopes["demo|1|instrumental"]?.[0]).toMatchObject({
+      add: ["input-studio"],
+      subtract: ["sw-inst"],
+    });
+
+    await user.click(screen.getByRole("button", { name: /^Rename studio/ }));
+    const renameInput = screen.getByRole("textbox", { name: /^Rename studio/ });
+    await user.clear(renameInput);
+    await user.type(renameInput, "My result");
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(screen.getAllByText(/^Virtual: My result/).length).toBeGreaterThan(0),
+    );
+    const renamed = JSON.parse(window.localStorage.getItem("l16a.review.formulas") ?? "{}") as {
+      scopes: Record<string, { name?: string }[]>;
+    };
+    expect(renamed.scopes["demo|1|instrumental"]?.[0]?.name).toBe("My result");
+
+    await user.click(screen.getByRole("button", { name: "Edit My result formula" }));
+    expect(screen.getByRole("button", { name: "Update result" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Remove My result" }));
+    await waitFor(() => expect(screen.queryByText(/^Virtual:/)).not.toBeInTheDocument());
+    expect(screen.getByText("Saved formulas · 1")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    await waitFor(() => expect(screen.getAllByText(/^Virtual:/).length).toBeGreaterThan(0));
+
+    await user.click(screen.getByRole("button", { name: "New workspace" }));
+    await waitFor(() => expect(screen.queryByText(/^Virtual:/)).not.toBeInTheDocument());
+    expect(screen.getByText("Saved formulas · 1")).toBeInTheDocument();
+  });
+
+  it("moves terms between add and subtract with buttons and drag", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findAllByText("studio_instrumental_mix_SW.wav");
+    const picker = screen.getByLabelText("Choose a term");
+    await user.selectOptions(picker, "input-studio");
+    await user.click(screen.getByRole("button", { name: "Add term" }));
+    await user.selectOptions(picker, "sw-inst");
+    await user.click(screen.getByRole("button", { name: "Subtract term" }));
+    const addZone = screen.getByTestId("subtract-zone-add");
+    const subtractZone = screen.getByTestId("subtract-zone-subtract");
+
+    await user.click(within(addZone).getByRole("button", { name: /^Move .* to Subtract$/ }));
+    expect(
+      within(addZone).queryByRole("button", { name: /^Move .* to Subtract$/ }),
+    ).not.toBeInTheDocument();
+    expect(within(subtractZone).getAllByRole("button", { name: /^Move .* to Add$/ })).toHaveLength(
+      2,
+    );
+
+    const moveBack = within(subtractZone).getAllByRole("button", {
+      name: /^Move .* to Add$/,
+    })[0];
+    await user.click(moveBack as HTMLElement);
+    expect(
+      within(addZone).getByRole("button", { name: /^Move .* to Subtract$/ }),
+    ).toBeInTheDocument();
+
+    const term = within(subtractZone).getByRole("button", { name: /^Move .* to Add$/ })
+      .parentElement as HTMLElement;
+    fireEvent.dragStart(term, {
+      dataTransfer: { effectAllowed: "", setData: vi.fn() },
+    });
+    fireEvent.dragOver(addZone, {
+      dataTransfer: { dropEffect: "", effectAllowed: "move" },
+    });
+    fireEvent.drop(addZone, {
+      dataTransfer: { getData: () => "input-studio" },
+    });
+    expect(
+      within(subtractZone).queryByRole("button", { name: /^Move .* to Add$/ }),
+    ).not.toBeInTheDocument();
+    expect(within(addZone).getAllByRole("button", { name: /^Move .* to Subtract$/ })).toHaveLength(
+      2,
+    );
+  });
+
+  it("reuses a saved formula instead of duplicating the same expression", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findAllByText("studio_instrumental_mix_SW.wav");
+    const picker = screen.getByLabelText("Choose a term");
+    await user.selectOptions(picker, "input-studio");
+    await user.click(screen.getByRole("button", { name: "Add term" }));
+    await user.selectOptions(picker, "sw-inst");
+    await user.click(screen.getByRole("button", { name: "Subtract term" }));
+    await user.click(screen.getByRole("button", { name: "Create result" }));
+    await waitFor(() => expect(screen.getByText("Saved formulas · 1")).toBeInTheDocument());
+    const stored = JSON.parse(window.localStorage.getItem("l16a.review.formulas") ?? "{}") as {
+      scopes: Record<string, { id: string }[]>;
+    };
+    const originalId = stored.scopes["demo|1|instrumental"]?.[0]?.id;
+    expect(originalId).toBeTruthy();
+
+    const virtualRow = document.querySelector<HTMLElement>("[data-testid^='track-row-virtual-']");
+    expect(virtualRow).not.toBeNull();
+    await user.click(within(virtualRow as HTMLElement).getByRole("button", { name: /^Remove / }));
+    await waitFor(() => expect(screen.queryByText(/^Virtual:/)).not.toBeInTheDocument());
+
+    await user.selectOptions(picker, "input-studio");
+    await user.click(screen.getByRole("button", { name: "Add term" }));
+    await user.selectOptions(picker, "sw-inst");
+    await user.click(screen.getByRole("button", { name: "Subtract term" }));
+    await user.click(screen.getByRole("button", { name: "Create result" }));
+    await waitFor(() => expect(screen.getAllByText(/^Virtual:/).length).toBeGreaterThan(0));
+    expect(screen.getByText("Saved formulas · 1")).toBeInTheDocument();
+    const storedAgain = JSON.parse(window.localStorage.getItem("l16a.review.formulas") ?? "{}") as {
+      scopes: Record<string, { id: string }[]>;
+    };
+    expect(storedAgain.scopes["demo|1|instrumental"]).toHaveLength(1);
+    expect(storedAgain.scopes["demo|1|instrumental"]?.[0]?.id).toBe(originalId);
+  });
+
+  it("locks the subtraction panel while computing and allows cancelling", async () => {
+    const user = userEvent.setup();
+    let resolveRequest: ((response: Response) => void) | null = null;
+    const baseFetch = vi.fn(mockFetch);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === "/api/subtractions") {
+          return new Promise<Response>((resolve) => {
+            resolveRequest = resolve;
+          });
+        }
+        return baseFetch(input, init);
+      }),
+    );
+    render(<App />);
+    await screen.findAllByText("studio_instrumental_mix_SW.wav");
+    await user.selectOptions(screen.getByLabelText("Choose a term"), "input-studio");
+    await user.click(screen.getByRole("button", { name: "Add term" }));
+    await user.selectOptions(screen.getByLabelText("Choose a term"), "sw-inst");
+    await user.click(screen.getByRole("button", { name: "Subtract term" }));
+    await user.click(screen.getByRole("button", { name: "Create result" }));
+
+    expect(await screen.findByText("Computing...")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create result" })).toBeDisabled();
+    expect(screen.getByLabelText("Choose a term")).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Create result" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Clear" })).toBeInTheDocument();
+    await act(async () => {
+      resolveRequest?.(
+        jsonResponse({
+          audio_url: "/api/subtractions/sub-1/audio",
+          channels: 2,
+          duration_seconds: 2,
+          id: "sub-1",
+          sample_rate: 1000,
+        }),
+      );
+      await Promise.resolve();
+    });
+    expect(screen.queryByText(/^Virtual:/)).not.toBeInTheDocument();
+  });
+
+  it("shows subtraction errors in the panel without creating a virtual row", async () => {
+    const user = userEvent.setup();
+    subtractionFailure = "audio file not found: studio.flac";
+    render(<App />);
+    await screen.findAllByText("studio_instrumental_mix_SW.wav");
+
+    await user.selectOptions(screen.getByLabelText("Choose a term"), "input-studio");
+    await user.click(screen.getByRole("button", { name: "Add term" }));
+    await user.selectOptions(screen.getByLabelText("Choose a term"), "sw-inst");
+    await user.click(screen.getByRole("button", { name: "Subtract term" }));
+    await user.click(screen.getByRole("button", { name: "Create result" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("audio file not found: studio.flac");
+    expect(screen.queryByText(/^Virtual:/)).not.toBeInTheDocument();
+    expect(screen.getByText("Saved formulas · 0")).toBeInTheDocument();
   });
 
   it("normalizes invalid track, variant and workspace URLs", async () => {

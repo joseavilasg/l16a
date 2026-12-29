@@ -22,6 +22,7 @@ from l16a.infra.audiost_review import AudiostReviewCatalog
 from l16a.infra.colab import ColabSeparator
 from l16a.infra.ffmpeg.loudness import FfmpegLoudnessAnalyzer
 from l16a.infra.ffmpeg.probe import FfprobeMediaProbe
+from l16a.infra.ffmpeg.subtraction import FfmpegAudioSubtractor
 from l16a.infra.ffmpeg.video import FfmpegVideoRenderer
 from l16a.infra.gomusic import GomusicConfig, GomusicDownloader, GomusicMatcher
 from l16a.infra.process import SubprocessRunner
@@ -163,6 +164,7 @@ def build_review_app(settings: Settings) -> FastAPI:
             set_final_version=SetFinalVersion(
                 catalog, build_manifest_loader(), YamlManifestWriter()
             ),
+            subtractor=FfmpegAudioSubtractor(catalog),
         ),
         static_dir,
     )

@@ -92,7 +92,7 @@
   --panel-gap: 0px;
   --workspace-toolbar-padding: 8px 12px;
   --library-width: 380px;
-  --notes-width: 250px;
+  --notes-width: 360px;
   --track-panel-width: 172px;
 
   --library-summary-bg: #111;
@@ -184,5 +184,8 @@
   --subtract-border: 1px dashed #111;
   --subtract-plus-color: #111;
   --subtract-minus-color: #e30613;
+  --subtract-zone-waiting-bg: #fff6c2;
+  --subtract-zone-over-bg: #ffd84d;
+  --subtract-zone-outline: #111;
   color-scheme: light;
 }

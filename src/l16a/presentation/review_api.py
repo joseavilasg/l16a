@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from l16a.application.ports.audio_subtractor import AudioSubtractor, SubtractionAudio
 from l16a.application.ports.manifest_loader import ManifestLoader
 from l16a.application.ports.review_catalog import ReviewCatalogPort
 from l16a.application.ports.review_store import ReviewStorePort
@@ -27,6 +28,7 @@ from l16a.domain.review import (
     ReviewWorkspace,
     ReviewWorkspaceRow,
 )
+from l16a.domain.subtraction import SubtractionExpression, SubtractionTermError
 from l16a.infra.settings import Settings
 
 MANIFEST_NAME: Final = "album.yaml"
@@ -48,6 +50,10 @@ ALBUM_ERROR_RESPONSES: Final[dict[int | str, dict[str, object]]] = {
 CATALOG_ERROR_RESPONSES: Final[dict[int | str, dict[str, object]]] = {
     400: {"description": "Invalid project or file id."},
     404: {"description": "Project or file not found."},
+}
+SUBTRACTION_ERROR_RESPONSES: Final[dict[int | str, dict[str, object]]] = {
+    404: {"description": "Subtraction result or audio source not found."},
+    422: {"description": "Invalid subtraction expression or audio source."},
 }
 
 
@@ -81,6 +87,25 @@ class CatalogSchema(BaseModel):
     project: str
     inputs: list[ReviewFileSchema]
     outputs: list[ReviewFileSchema]
+
+
+class SubtractionRequestSchema(BaseModel):
+    """Positive and negative term ids for one temporary subtraction."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    add: list[str]
+    subtract: list[str]
+
+
+class SubtractionResultSchema(BaseModel):
+    """Metadata of one computed temporary subtraction."""
+
+    id: str
+    duration_seconds: float
+    sample_rate: int
+    channels: int
+    audio_url: str
 
 
 class VersionSchema(BaseModel):
@@ -226,6 +251,7 @@ class ReviewServices:
     manifest_loader: ManifestLoader
     review_store: ReviewStorePort
     set_final_version: SetFinalVersion
+    subtractor: AudioSubtractor
 
 
 def create_review_app(
@@ -271,6 +297,7 @@ def _register_routes(app: FastAPI, settings: Settings, services: ReviewServices)
     _register_review_route(app, settings, services.review_store)
     _register_catalog_route(app, services.catalog)
     _register_audio_route(app, services.catalog)
+    _register_subtraction_routes(app, services.subtractor)
 
 
 def _register_health_route(app: FastAPI) -> None:
@@ -391,6 +418,44 @@ def _register_audio_route(app: FastAPI, catalog: ReviewCatalogPort) -> None:
             raise HTTPException(status_code=400, detail=str(error)) from error
         media_type = MEDIA_TYPES.get(path.suffix.lower(), "application/octet-stream")
         return FileResponse(path, media_type=media_type, filename=path.name)
+
+
+def _register_subtraction_routes(app: FastAPI, subtractor: AudioSubtractor) -> None:
+    @app.post("/api/subtractions", responses=SUBTRACTION_ERROR_RESPONSES)
+    def create_subtraction(payload: SubtractionRequestSchema) -> SubtractionResultSchema:
+        try:
+            expression = SubtractionExpression(
+                add=tuple(payload.add), subtract=tuple(payload.subtract)
+            )
+            result = subtractor.compute(expression)
+        except SubtractionTermError as error:
+            raise HTTPException(
+                status_code=404 if error.missing else 422,
+                detail={"message": str(error), "term_id": error.term_id},
+            ) from error
+        except FileNotFoundError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except (OSError, ValueError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return _subtraction_schema(result)
+
+    @app.get("/api/subtractions/{result_id}/audio", responses=SUBTRACTION_ERROR_RESPONSES)
+    def get_subtraction_audio(result_id: str) -> FileResponse:
+        try:
+            path = subtractor.audio_path(result_id)
+        except FileNotFoundError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        return FileResponse(path, media_type="audio/wav", filename=f"subtraction-{result_id}.wav")
+
+
+def _subtraction_schema(result: SubtractionAudio) -> SubtractionResultSchema:
+    return SubtractionResultSchema(
+        id=result.id,
+        duration_seconds=result.duration_seconds,
+        sample_rate=result.sample_rate,
+        channels=result.channels,
+        audio_url=f"/api/subtractions/{result.id}/audio",
+    )
 
 
 def _require_album_manifest(settings: Settings, album_slug: str) -> None:

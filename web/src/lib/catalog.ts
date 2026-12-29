@@ -96,6 +96,9 @@ function compareText(left: string, right: string): number {
 }
 
 export function modelInfo(file: ReviewFile): ModelInfo {
+  if (file.virtual) {
+    return { color: "var(--track-result)", tag: null };
+  }
   if (file.area === "input") {
     return { color: "var(--track-input)", tag: null };
   }
@@ -281,6 +284,9 @@ function outputDescriptor(file: ReviewFile): OutputDescriptor {
 }
 
 export function trackDisplayLabel(file: ReviewFile): string {
+  if (file.virtual) {
+    return `Virtual: ${file.virtual.name}`;
+  }
   if (file.channel) {
     return `Ch ${file.channel.channel.toString()}`;
   }

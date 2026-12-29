@@ -46,6 +46,13 @@ export interface ReviewChannelRef {
   sourceName: string;
 }
 
+export interface ReviewVirtual {
+  add: string[];
+  formulaId: string;
+  name: string;
+  subtract: string[];
+}
+
 export interface ReviewFile {
   id: string;
   name: string;
@@ -55,6 +62,15 @@ export interface ReviewFile {
   channels: number | null;
   channel?: ReviewChannelRef | null;
   artifact?: ReviewArtifact | null;
+  virtual?: ReviewVirtual | null;
+}
+
+export interface SubtractionResult {
+  audio_url: string;
+  channels: number;
+  duration_seconds: number;
+  id: string;
+  sample_rate: number;
 }
 
 export interface ReviewCatalog {
@@ -163,6 +179,55 @@ export async function saveReview(albumSlug: string, state: ReviewState): Promise
     throw new Error(`Request failed (${response.status.toString()}): review`);
   }
   return (await response.json()) as ReviewState;
+}
+
+export class SubtractionRequestError extends Error {
+  readonly termId: string | null;
+
+  constructor(message: string, termId: string | null) {
+    super(message);
+    this.name = "SubtractionRequestError";
+    this.termId = termId;
+  }
+}
+
+export async function createSubtraction(
+  add: string[],
+  subtract: string[],
+  signal?: AbortSignal,
+): Promise<SubtractionResult> {
+  const response = await fetch("/api/subtractions", {
+    body: JSON.stringify({ add, subtract }),
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+    ...(signal ? { signal } : {}),
+  });
+  if (!response.ok) {
+    let detail = `Request failed (${response.status.toString()}): subtraction`;
+    let termId: string | null = null;
+    try {
+      const payload: unknown = await response.json();
+      if (typeof payload === "object" && payload !== null && "detail" in payload) {
+        if (typeof payload.detail === "string") {
+          detail = payload.detail;
+        } else if (
+          typeof payload.detail === "object" &&
+          payload.detail !== null &&
+          "message" in payload.detail &&
+          typeof payload.detail.message === "string"
+        ) {
+          detail = payload.detail.message;
+          if ("term_id" in payload.detail && typeof payload.detail.term_id === "string") {
+            termId = payload.detail.term_id;
+          }
+        }
+      }
+    } catch {
+      // The response did not contain a JSON error detail.
+    }
+    throw new SubtractionRequestError(detail, termId);
+  }
+  return (await response.json()) as SubtractionResult;
 }
 
 export async function saveFinalVersion(

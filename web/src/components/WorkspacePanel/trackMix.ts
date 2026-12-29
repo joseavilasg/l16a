@@ -43,8 +43,18 @@ function normalizeAudible(state: TrackMixMap, fileIds: string[]): TrackMixMap {
     return state;
   }
   const audible = fileIds.filter((fileId) => !stateFor(state, fileId).mute);
-  const soloId = audible.length === 1 ? (audible[0] ?? null) : null;
   let next: TrackMixMap | null = null;
+  if (audible.length === 0) {
+    for (const fileId of fileIds) {
+      const current = stateFor(state, fileId);
+      if (current.mute || current.solo) {
+        next ??= { ...state };
+        next[fileId] = { ...current, mute: false, solo: false };
+      }
+    }
+    return next ?? state;
+  }
+  const soloId = audible.length === 1 ? (audible[0] ?? null) : null;
   for (const fileId of fileIds) {
     const current = stateFor(state, fileId);
     const shouldSolo = fileId === soloId;
@@ -87,7 +97,17 @@ function toggleMute(state: TrackMixMap, fileId: string, fileIds: string[]): Trac
 }
 
 function syncFiles(state: TrackMixMap, fileIds: string[]): TrackMixMap {
-  return normalizeAudible(withDefaults(state, fileIds), fileIds);
+  const present = new Set(fileIds);
+  const retained: TrackMixMap = {};
+  let dropped = false;
+  for (const [fileId, trackState] of Object.entries(state)) {
+    if (present.has(fileId)) {
+      retained[fileId] = trackState;
+    } else {
+      dropped = true;
+    }
+  }
+  return normalizeAudible(withDefaults(dropped ? retained : state, fileIds), fileIds);
 }
 
 function sameMix(left: TrackMixState, right: TrackMixState): boolean {
@@ -101,16 +121,25 @@ function sameMix(left: TrackMixState, right: TrackMixState): boolean {
 
 function hydrate(state: TrackMixMap, fileIds: string[], saved: TrackMixMap): TrackMixMap {
   const next: TrackMixMap = {};
+  for (const fileId of fileIds) {
+    const incoming = saved[fileId];
+    const current = state[fileId];
+    next[fileId] = incoming
+      ? { ...incoming }
+      : current
+        ? { ...current }
+        : { ...DEFAULT_TRACK_MIX_STATE };
+  }
+  const normalized = normalizeAudible(next, fileIds);
   let changed = Object.keys(state).length !== fileIds.length;
   for (const fileId of fileIds) {
-    const incoming = saved[fileId] ?? DEFAULT_TRACK_MIX_STATE;
     const current = state[fileId];
-    next[fileId] = { ...incoming };
-    if (!current || !sameMix(current, incoming)) {
+    const finalState = normalized[fileId];
+    if (!current || !finalState || !sameMix(current, finalState)) {
       changed = true;
     }
   }
-  return changed ? next : state;
+  return changed ? normalized : state;
 }
 
 export function trackMixReducer(state: TrackMixMap, action: TrackMixAction): TrackMixMap {

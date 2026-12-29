@@ -1,15 +1,63 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { NotesPanel } from "./NotesPanel";
+import { RightPanel } from "./RightPanel";
+import type { SubtractPanelProps } from "./SubtractPanel";
 
-describe("NotesPanel", () => {
-  it("renders notes and final version empty state", () => {
-    render(<NotesPanel finalVersion={null} variant="Instrumental" />);
+function subtractProps(overrides: Partial<SubtractPanelProps> = {}): SubtractPanelProps {
+  return {
+    add: [],
+    busy: false,
+    editingFormulaId: null,
+    error: null,
+    formulas: [],
+    labelFor: (termId) => termId,
+    mixState: {},
+    onAddTerms: vi.fn(),
+    onCancel: vi.fn(),
+    onClear: vi.fn(),
+    onCompute: vi.fn(),
+    onDeleteFormula: vi.fn(),
+    onMoveTerm: vi.fn(),
+    onOpenFormula: vi.fn(),
+    onRemoveTerm: vi.fn(),
+    selectedIds: [],
+    subtract: [],
+    termOptions: [],
+    workspaceFiles: [],
+    ...overrides,
+  };
+}
 
-    expect(screen.getByText("Instrumental notes")).toBeInTheDocument();
+function renderPanel(overrides: Partial<Parameters<typeof RightPanel>[0]> = {}) {
+  const props: Parameters<typeof RightPanel>[0] = {
+    comments: [],
+    finalVersion: null,
+    notesOpen: true,
+    onAddComment: vi.fn(),
+    onDeleteComment: vi.fn(),
+    onEditComment: vi.fn(),
+    onSelectComment: vi.fn(),
+    onToggleNotes: vi.fn(),
+    onToggleSubtract: vi.fn(),
+    saveStatus: "idle",
+    selectedTime: 0,
+    subtract: subtractProps(),
+    subtractOpen: true,
+    variant: "Instrumental",
+    ...overrides,
+  };
+  return { props, ...render(<RightPanel {...props} />) };
+}
+
+describe("RightPanel", () => {
+  it("renders notes, subtraction and the final version empty state", () => {
+    renderPanel();
+
+    expect(screen.getByRole("button", { name: /Instrumental notes/ })).toBeInTheDocument();
     expect(screen.getByText("No comments yet for this variant.")).toBeInTheDocument();
     expect(screen.getByText("Final version")).toBeInTheDocument();
+    expect(screen.getByText("Create result")).toBeInTheDocument();
     expect(screen.getByLabelText("Add note")).toHaveAttribute(
       "placeholder",
       "Note at 00:00.000, then Enter",
@@ -17,7 +65,7 @@ describe("NotesPanel", () => {
   });
 
   it("shows the selected time in the composer placeholder", () => {
-    render(<NotesPanel finalVersion={null} selectedTime={71.205} variant="Instrumental" />);
+    renderPanel({ selectedTime: 71.205 });
 
     expect(screen.getByLabelText("Add note")).toHaveAttribute(
       "placeholder",
@@ -28,14 +76,7 @@ describe("NotesPanel", () => {
   it("adds a note at the selected time on Enter and ignores blank input", async () => {
     const user = userEvent.setup();
     const onAddComment = vi.fn();
-    render(
-      <NotesPanel
-        finalVersion={null}
-        onAddComment={onAddComment}
-        selectedTime={71.205}
-        variant="Instrumental"
-      />,
-    );
+    renderPanel({ onAddComment, selectedTime: 71.205 });
     const input = screen.getByLabelText("Add note");
 
     fireEvent.keyDown(input, { key: "Enter" });
@@ -51,17 +92,13 @@ describe("NotesPanel", () => {
   it("lists comments by time and seeks when a timestamp is clicked", async () => {
     const user = userEvent.setup();
     const onSelectComment = vi.fn();
-    render(
-      <NotesPanel
-        comments={[
-          { id: "b", text: "Later note", time_seconds: 30 },
-          { id: "a", text: "Earlier note", time_seconds: 5.5 },
-        ]}
-        finalVersion={null}
-        onSelectComment={onSelectComment}
-        variant="Instrumental"
-      />,
-    );
+    renderPanel({
+      comments: [
+        { id: "b", text: "Later note", time_seconds: 30 },
+        { id: "a", text: "Earlier note", time_seconds: 5.5 },
+      ],
+      onSelectComment,
+    });
 
     const times = screen.getAllByRole("button", { name: /^\d\d:\d\d\.\d\d\d$/ });
     expect(times.map((item) => item.textContent)).toEqual(["00:05.500", "00:30.000"]);
@@ -71,12 +108,10 @@ describe("NotesPanel", () => {
 
   it("shows save status and clears the draft on Escape", async () => {
     const user = userEvent.setup();
-    const { rerender } = render(
-      <NotesPanel finalVersion={null} saveStatus="saving" variant="Instrumental" />,
-    );
+    const { rerender, props } = renderPanel({ saveStatus: "saving" });
     expect(screen.getByText("Saving...")).toBeInTheDocument();
 
-    rerender(<NotesPanel finalVersion={null} saveStatus="error" variant="Instrumental" />);
+    rerender(<RightPanel {...props} saveStatus="error" />);
     expect(screen.getByText("Could not save notes")).toBeInTheDocument();
 
     const input = screen.getByLabelText("Add note");
@@ -89,15 +124,11 @@ describe("NotesPanel", () => {
     const user = userEvent.setup();
     const onDeleteComment = vi.fn();
     const onEditComment = vi.fn();
-    render(
-      <NotesPanel
-        comments={[{ id: "c1", text: "Old text", time_seconds: 12.5 }]}
-        finalVersion={null}
-        onDeleteComment={onDeleteComment}
-        onEditComment={onEditComment}
-        variant="Instrumental"
-      />,
-    );
+    renderPanel({
+      comments: [{ id: "c1", text: "Old text", time_seconds: 12.5 }],
+      onDeleteComment,
+      onEditComment,
+    });
 
     await user.click(screen.getByRole("button", { name: "Delete note 00:12.500" }));
     expect(onDeleteComment).toHaveBeenCalledWith("c1");
@@ -118,17 +149,29 @@ describe("NotesPanel", () => {
     expect(onEditComment).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the final version file from the manifest", () => {
-    render(
-      <NotesPanel
-        finalVersion={{
-          audio: "/audiost/output/360ra_stereo_minus_more_vocals_primary.wav",
-          label: "360RA MIX",
-        }}
-        variant="360RA Mix"
-      />,
-    );
+  it("shows the final version file and toggles both sections", async () => {
+    const user = userEvent.setup();
+    const onToggleNotes = vi.fn();
+    const onToggleSubtract = vi.fn();
+    renderPanel({
+      finalVersion: {
+        audio: "/audiost/output/360ra_stereo_minus_more_vocals_primary.wav",
+        label: "360RA MIX",
+      },
+      notesOpen: false,
+      onToggleNotes,
+      onToggleSubtract,
+      subtractOpen: false,
+      variant: "360RA Mix",
+    });
 
     expect(screen.getByText("360ra_stereo_minus_more_vocals_primary.wav")).toBeInTheDocument();
+    expect(screen.getByLabelText("Add note")).not.toBeVisible();
+    expect(screen.getByText("Create result")).not.toBeVisible();
+    expect(screen.getByRole("button", { name: /360RA Mix notes/ })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /360RA Mix notes/ }));
+    expect(onToggleNotes).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: /^Subtract\+/ }));
+    expect(onToggleSubtract).toHaveBeenCalledTimes(1);
   });
 });

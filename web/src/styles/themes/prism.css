@@ -64,5 +64,8 @@
 
   --sidebar-width: 270px;
   --track-panel-width: 172px;
+  --subtract-zone-waiting-bg: #f5f3ff;
+  --subtract-zone-over-bg: #ddd6fe;
+  --subtract-zone-outline: #6d28d9;
   color-scheme: light;
 }

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewFile } from "../../api/review";
@@ -40,7 +40,6 @@ function renderPanel(overrides: Partial<Parameters<typeof WorkspacePanel>[0]> = 
     onRemoveWorkspace: vi.fn(),
     onRenameWorkspace: vi.fn(),
     onSelectWorkspace: vi.fn(),
-    showSubtract: true,
     variant: "Instrumental",
     workspaces: [{ id: "ws-1", name: "Studio instrumentals" }],
     ...overrides,
@@ -66,6 +65,94 @@ describe("WorkspacePanel", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("uses the whole timeline as the drag image and skips it for virtual rows", async () => {
+    const virtualFile: ReviewFile = {
+      area: "postprocessed",
+      channels: 2,
+      id: "virtual-1",
+      name: "Virtual: SW - Res",
+      relative_path: "",
+      size_bytes: 0,
+      virtual: {
+        add: ["sw"],
+        formulaId: "formula-1",
+        name: "Virtual: SW - Res",
+        subtract: ["res"],
+      },
+    };
+    renderPanel({ files: [swFile, resFile, virtualFile] });
+    await screen.findAllByTestId(/^wave-cell-/);
+    const clip = screen.getByTitle(swFile.relative_path);
+    const setDragImage = vi.fn();
+    const dataTransfer = { effectAllowed: "", setData: vi.fn(), setDragImage };
+
+    fireEvent.dragStart(clip, { dataTransfer });
+    expect(dataTransfer.setData).toHaveBeenCalledWith("text/plain", "sw");
+    expect(setDragImage).toHaveBeenCalledWith(
+      screen.getByTestId("wave-cell-sw"),
+      expect.any(Number),
+      expect.any(Number),
+    );
+
+    const virtualClip = document.querySelector(
+      "[data-testid='wave-cell-virtual-1'] [draggable='true']",
+    );
+    expect(virtualClip).toBeNull();
+    const virtualCard = document.querySelector("[data-testid='wave-cell-virtual-1']");
+    expect(virtualCard).not.toBeNull();
+    const virtualHeader = virtualCard?.firstElementChild?.firstElementChild as HTMLElement;
+    fireEvent.dragStart(virtualHeader, { dataTransfer });
+    expect(setDragImage).toHaveBeenCalledTimes(1);
+    expect(dataTransfer.setData).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks the virtual row as solo when it is the only audible row after hydration", async () => {
+    const virtualFile: ReviewFile = {
+      area: "postprocessed",
+      channels: 2,
+      id: "virtual-1",
+      name: "Virtual: SW - Res",
+      relative_path: "",
+      size_bytes: 0,
+      virtual: {
+        add: ["sw"],
+        formulaId: "formula-1",
+        name: "Virtual: SW - Res",
+        subtract: ["res"],
+      },
+    };
+    const { props, rerender } = renderPanel({
+      files: [swFile, resFile, virtualFile],
+      savedMix: {
+        res: { balance: 0, gain: 0, mute: true, solo: false },
+        sw: { balance: 0, gain: 0, mute: true, solo: false },
+      },
+    });
+    const row = await screen.findByTestId("track-row-virtual-1");
+    expect(within(row).getByRole("button", { name: "Solo" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(within(row).getByRole("button", { name: "Mute" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+
+    const user = userEvent.setup();
+    await user.click(within(row).getByRole("button", { name: "Remove Virtual: SW - Res" }));
+    rerender(<WorkspacePanel {...props} files={[swFile, resFile]} />);
+    const swRow = screen.getByTestId("track-row-sw");
+    const resRow = screen.getByTestId("track-row-res");
+    expect(within(swRow).getByRole("button", { name: "Mute" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(within(resRow).getByRole("button", { name: "Mute" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
   });
 
   it("groups multichannel inputs with collapsible and removable channel rows", async () => {
@@ -119,8 +206,39 @@ describe("WorkspacePanel", () => {
     renderPanel({ files: [] });
 
     expect(screen.getAllByText("Drag files here to add tracks").length).toBeGreaterThan(0);
-    expect(screen.getByText("Add")).toBeInTheDocument();
-    expect(screen.getByText("Subtract")).toBeInTheDocument();
+  });
+
+  it("selects multiple rows with ctrl-click and ranges with shift-click", async () => {
+    const onSelectionChange = vi.fn();
+    renderPanel({ onSelectionChange });
+    await screen.findAllByTestId(/^wave-cell-/);
+    const swRow = screen.getByTestId("track-row-sw");
+    const resRow = screen.getByTestId("track-row-res");
+    const swSelect = screen.getByRole("button", {
+      name: "Select studio_instrumental_mix_SW.wav",
+    });
+    const resSelect = screen.getByRole("button", {
+      name: "Select studio_instrumental_mix_Res.wav",
+    });
+
+    fireEvent.click(swSelect);
+    expect(swRow.className).toMatch(/selectedRow/);
+    expect(resRow.className).not.toMatch(/selectedRow/);
+
+    fireEvent.click(resSelect, { ctrlKey: true });
+    expect(swRow.className).toMatch(/selectedRow/);
+    expect(resRow.className).toMatch(/selectedRow/);
+    expect(onSelectionChange).toHaveBeenLastCalledWith(["sw", "res"]);
+
+    fireEvent.click(swSelect);
+    expect(resRow.className).not.toMatch(/selectedRow/);
+    fireEvent.click(resSelect, { shiftKey: true });
+    expect(swRow.className).toMatch(/selectedRow/);
+    expect(resRow.className).toMatch(/selectedRow/);
+    expect(onSelectionChange).toHaveBeenLastCalledWith(["sw", "res"]);
+
+    fireEvent.click(resSelect, { ctrlKey: true });
+    expect(resRow.className).not.toMatch(/selectedRow/);
   });
 
   it("plays all tracks together and pauses with the shared transport", async () => {

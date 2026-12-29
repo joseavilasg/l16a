@@ -16,6 +16,7 @@
   flex-wrap: wrap;
   gap: var(--space-1);
   align-items: center;
+  height: calc(var(--library-title-size) + 2 * var(--library-header-padding) + var(--border-width));
   padding: var(--workspace-toolbar-padding);
   background: var(--color-surface);
   border-bottom: var(--timeline-border);
@@ -44,6 +45,7 @@
 
 .workspaceTabName {
   font-weight: var(--font-weight-bold);
+  line-height: 1;
 }
 
 .workspaceTabButton {
@@ -56,6 +58,7 @@
   width: 150px;
   min-width: 0;
   padding: var(--space-1) var(--space-2);
+  line-height: 1;
   color: var(--color-text);
   background: var(--color-surface);
   border: var(--button-border);
@@ -66,8 +69,7 @@
 .newWorkspaceButton,
 .transportButton,
 .playButton,
-.rowTinyButton,
-.createButton {
+.rowTinyButton {
   display: inline-flex;
   gap: var(--space-1);
   align-items: center;
@@ -421,6 +423,17 @@
   border-radius: 0;
 }
 
+.rowRenameInput {
+  width: 100%;
+  min-width: 0;
+  padding: 0 2px;
+  font-size: var(--text-xs);
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: var(--button-border);
+  border-radius: 0;
+}
+
 .rowLabel {
   flex: 1;
   overflow: hidden;
@@ -537,7 +550,7 @@
   font: inherit;
   color: var(--color-text);
   text-align: left;
-  cursor: text;
+  cursor: default;
   background: transparent;
   border: 0;
   border-radius: 0;
@@ -556,11 +569,20 @@
   background: var(--track-color, var(--color-accent));
 }
 
+.clip[draggable="true"] {
+  cursor: grab;
+}
+
+.clip[draggable="true"]:active {
+  cursor: grabbing;
+}
+
 .waveform {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
+  cursor: text;
   background: var(--timeline-wave-bg);
 }
 
@@ -624,6 +646,7 @@
   height: 78px;
   font-size: var(--text-xs);
   color: var(--color-text-muted);
+  cursor: text;
 }
 
 .dimmed .rowPanel,
@@ -648,48 +671,11 @@
   width: 100%;
 }
 
-.subtractBox[hidden] {
-  display: none;
-}
-
-.subtractBox {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  align-items: stretch;
-  margin: 0 var(--panel-padding) var(--panel-padding);
-}
-
-.subtractZone {
-  display: flex;
-  flex: 1;
-  gap: var(--space-1);
-  align-items: center;
-  min-width: 180px;
-  padding: var(--space-2);
-  font-size: var(--text-xs);
-  border: var(--subtract-border);
-}
-
-.subtractZone strong {
-  display: inline-flex;
-  gap: var(--space-1);
-  align-items: center;
-  color: var(--subtract-plus-color);
-}
-
-.subtractZoneMinus strong {
-  color: var(--subtract-minus-color);
-}
-
-.createButton {
-  color: var(--color-accent-contrast);
-  background: var(--color-accent);
-  border-color: var(--color-accent);
-}
-
 @media (max-width: 720px) {
+  .workspaceBar {
+    height: auto;
+  }
+
   .root {
     flex: none;
     height: 100dvh;

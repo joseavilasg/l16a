@@ -12,6 +12,7 @@ import {
   Rewind,
   SkipBack,
   Square,
+  SquarePen,
   Star,
   X,
   ZoomIn,
@@ -30,7 +31,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { ReviewFile } from "../../api/review";
+import { audioUrl, type ReviewFile } from "../../api/review";
 import { WorkspaceMixer } from "../../audio/mixer";
 import { modelInfo, type ReviewVariant, trackDisplayLabel } from "../../lib/catalog";
 import { Icon } from "../icons/Icon";
@@ -67,8 +68,12 @@ interface WorkspacePanelProps {
   onRemoveGroup?: (sourceFileId: string) => void;
   onDropFileId: (fileId: string) => void;
   onSelectionTimeChange?: (timeSeconds: number) => void;
+  onSelectionChange?: (fileIds: string[]) => void;
+  onEditVirtual?: (fileId: string) => void;
+  onRenameVirtual?: (fileId: string, name: string) => void;
+  audioUrls?: Record<string, string>;
   seekRequest?: { time: number; token: number } | null;
-  showSubtract: boolean;
+  selectFileRequest?: { fileId: string; token: number } | null;
 }
 
 interface LoopRegion {
@@ -182,6 +187,12 @@ function visibleRangeBox(
   return { left: leftPercent, width: rightPercent - leftPercent };
 }
 
+interface SelectionModifiers {
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  shiftKey?: boolean;
+}
+
 interface TrackRowProps {
   file: ReviewFile;
   waveform: WaveformSource | null;
@@ -198,7 +209,7 @@ interface TrackRowProps {
   anchorPercent: number | null;
   displayScale: number;
   loopStyle: CSSProperties | null;
-  onSelect: () => void;
+  onSelect: (event?: SelectionModifiers) => void;
   onRemove: () => void;
   onToggleMute: () => void;
   onToggleSolo: () => void;
@@ -208,6 +219,8 @@ interface TrackRowProps {
   onResetHeight: () => void;
   onResize: (height: number) => void;
   onSelectTime: (time: number) => void;
+  onRenameVirtual?: ((name: string) => void) | undefined;
+  onEditVirtual?: (() => void) | undefined;
   rowHeight: number | null;
 }
 
@@ -237,18 +250,38 @@ function TrackRow({
   onResetHeight,
   onResize,
   onSelectTime,
+  onRenameVirtual,
+  onEditVirtual,
   rowHeight,
 }: TrackRowProps) {
+  const [renaming, setRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
+  const waveCellRef = useRef<HTMLDivElement | null>(null);
   const info = modelInfo(file);
   const label = trackDisplayLabel(file);
-  const controlName = file.channel
-    ? `${file.name} Ch ${file.channel.channel.toString()}`
-    : file.name;
-  const clipLabel = info.tag
-    ? `${info.tag} · ${file.name}`
+  const isVirtual = file.virtual !== null && file.virtual !== undefined;
+  const controlName = isVirtual
+    ? (file.virtual?.name ?? file.name)
     : file.channel
-      ? `${file.name} · Ch ${file.channel.channel.toString()}`
+      ? `${file.name} Ch ${file.channel.channel.toString()}`
       : file.name;
+  const clipLabel = isVirtual
+    ? label
+    : info.tag
+      ? `${info.tag} · ${file.name}`
+      : file.channel
+        ? `${file.name} · Ch ${file.channel.channel.toString()}`
+        : file.name;
+  const startRename = () => {
+    setRenameValue(file.virtual?.name ?? file.name);
+    setRenaming(true);
+  };
+  const commitRename = () => {
+    if (renaming && onRenameVirtual) {
+      onRenameVirtual(renameValue);
+    }
+    setRenaming(false);
+  };
   const rowElementOf = (handle: HTMLElement): HTMLElement | null =>
     handle.parentElement instanceof HTMLElement ? handle.parentElement : null;
   const handleResizeStart = (event: ReactPointerEvent<HTMLButtonElement>) => {
@@ -294,7 +327,7 @@ function TrackRow({
     onResize(clamp(current + direction * ROW_KEYBOARD_STEP, MIN_ROW_HEIGHT, MAX_ROW_HEIGHT));
   };
   const handleWaveClick = (event: ReactMouseEvent<HTMLDivElement>) => {
-    onSelect();
+    onSelect(event);
     const rect = event.currentTarget.getBoundingClientRect();
     if (rect.width <= 0) {
       return;
@@ -326,24 +359,81 @@ function TrackRow({
           >
             <Icon icon={X} size="xs" />
           </button>
-          <span className={styles.rowLabel} title={label}>
-            {label}
-          </span>
-          <button
-            aria-label={
-              starred
-                ? `Remove ${controlName} as final version`
-                : `Set ${controlName} as final version`
-            }
-            className={styles.rowTinyButton}
-            onClick={(event) => {
-              event.stopPropagation();
-              onToggleStar();
-            }}
-            type="button"
-          >
-            <Icon fill={starred ? "currentColor" : "none"} icon={Star} size="xs" />
-          </button>
+          {renaming ? (
+            <input
+              aria-label={`Rename ${controlName}`}
+              className={styles.rowRenameInput}
+              onBlur={commitRename}
+              onChange={(event) => setRenameValue(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  commitRename();
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setRenaming(false);
+                }
+              }}
+              value={renameValue}
+            />
+          ) : (
+            // biome-ignore lint/a11y/noStaticElementInteractions: double-click renames a virtual result
+            <span
+              className={styles.rowLabel}
+              onDoubleClick={isVirtual ? startRename : undefined}
+              title={label}
+            >
+              {label}
+            </span>
+          )}
+          {isVirtual ? (
+            <>
+              <button
+                aria-label={`Rename ${controlName}`}
+                className={styles.rowTinyButton}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  startRename();
+                }}
+                title="Rename virtual result"
+                type="button"
+              >
+                <Icon icon={Pencil} size="xs" />
+              </button>
+              {onEditVirtual ? (
+                <button
+                  aria-label={`Edit ${controlName} formula`}
+                  className={styles.rowTinyButton}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onEditVirtual();
+                  }}
+                  title="Edit formula"
+                  type="button"
+                >
+                  <Icon icon={SquarePen} size="xs" />
+                </button>
+              ) : null}
+            </>
+          ) : (
+            <button
+              aria-label={
+                starred
+                  ? `Remove ${controlName} as final version`
+                  : `Set ${controlName} as final version`
+              }
+              className={styles.rowTinyButton}
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggleStar();
+              }}
+              type="button"
+            >
+              <Icon fill={starred ? "currentColor" : "none"} icon={Star} size="xs" />
+            </button>
+          )}
         </div>
         <div className={styles.rowLine}>
           <button
@@ -408,7 +498,10 @@ function TrackRow({
         <button
           aria-label={`Select ${controlName}`}
           className={styles.rowSelectArea}
-          onClick={onSelect}
+          onClick={(event) => {
+            event.stopPropagation();
+            onSelect(event);
+          }}
           type="button"
         />
       </div>
@@ -434,11 +527,38 @@ function TrackRow({
             onSelectTime(clamp(currentTime + direction * step, 0, visibleStart + visibleSpan));
           }
         }}
+        ref={waveCellRef}
         role="slider"
         tabIndex={0}
       >
         <div className={styles.waveContent}>
-          <div className={styles.clip} title={file.relative_path}>
+          {/* biome-ignore lint/a11y/noStaticElementInteractions: rows can be dragged into the subtraction panel */}
+          <div
+            className={styles.clip}
+            draggable={!isVirtual}
+            onDragStart={(event) => {
+              if (isVirtual) {
+                event.preventDefault();
+                return;
+              }
+              event.dataTransfer.setData("text/plain", file.id);
+              event.dataTransfer.effectAllowed = "copy";
+              const dragElement = waveCellRef.current;
+              if (dragElement && typeof event.dataTransfer.setDragImage === "function") {
+                const rect = dragElement.getBoundingClientRect();
+                const clientX = Number.isFinite(event.clientX) ? event.clientX : 0;
+                const clientY = Number.isFinite(event.clientY) ? event.clientY : 0;
+                const offsetX = Math.max(0, Math.min(rect.width, clientX - rect.left));
+                const offsetY = Math.max(0, Math.min(rect.height, clientY - rect.top));
+                event.dataTransfer.setDragImage(
+                  dragElement,
+                  Number.isFinite(offsetX) ? offsetX : 0,
+                  Number.isFinite(offsetY) ? offsetY : 0,
+                );
+              }
+            }}
+            title={file.relative_path}
+          >
             {clipLabel}
           </div>
           {waveform ? (
@@ -494,12 +614,18 @@ export function WorkspacePanel({
   onRemoveGroup,
   onDropFileId,
   onSelectionTimeChange,
+  onSelectionChange,
+  onEditVirtual,
+  onRenameVirtual,
+  audioUrls,
   seekRequest = null,
-  showSubtract,
+  selectFileRequest = null,
 }: WorkspacePanelProps) {
   const [waveformsByFile, setWaveformsByFile] = useState<Record<string, WaveformSource | null>>({});
   const [waveformErrorsByFile, setWaveformErrorsByFile] = useState<Record<string, string>>({});
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
+  const [selectedFileIds, setSelectedFileIds] = useState<string[]>([]);
+  const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
   const [playbackState, setPlaybackState] = useState<PlaybackState>("stopped");
   const playing = playbackState === "playing";
   const [anchorTime, setAnchorTime] = useState(0);
@@ -515,7 +641,14 @@ export function WorkspacePanel({
   const [rulerWidth, setRulerWidth] = useState(0);
   const [rowHeights, setRowHeights] = useState<Record<string, number>>({});
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
-  const [mixer] = useState(() => new WorkspaceMixer());
+  const audioUrlsRef = useRef<Record<string, string>>(audioUrls ?? {});
+  audioUrlsRef.current = audioUrls ?? {};
+  const [mixer] = useState(
+    () =>
+      new WorkspaceMixer({
+        audioUrlFor: (fileId) => audioUrlsRef.current[fileId] ?? audioUrl(fileId),
+      }),
+  );
   const {
     hydrate,
     setBalance,
@@ -546,12 +679,74 @@ export function WorkspacePanel({
   useEffect(() => {
     if (files.length === 0) {
       setSelectedFileId(null);
+      setSelectedFileIds([]);
+      setSelectionAnchorId(null);
       return;
     }
-    if (!selectedFileId || !files.some((file) => file.id === selectedFileId)) {
-      setSelectedFileId(files[0]?.id ?? null);
+    const existing = new Set(files.map((file) => file.id));
+    setSelectedFileIds((current) => {
+      const kept = current.filter((id) => existing.has(id));
+      if (kept.length > 0) {
+        return kept.length === current.length ? current : kept;
+      }
+      const first = files[0]?.id;
+      return first ? [first] : [];
+    });
+    if (!selectedFileId || !existing.has(selectedFileId)) {
+      const first = files[0]?.id ?? null;
+      setSelectedFileId(first);
+      setSelectionAnchorId(first);
     }
   }, [files, selectedFileId]);
+
+  useEffect(() => {
+    onSelectionChange?.(selectedFileIds);
+  }, [onSelectionChange, selectedFileIds]);
+
+  useEffect(() => {
+    if (!selectFileRequest || !files.some((file) => file.id === selectFileRequest.fileId)) {
+      return;
+    }
+    setSelectedFileIds([selectFileRequest.fileId]);
+    setSelectedFileId(selectFileRequest.fileId);
+    setSelectionAnchorId(selectFileRequest.fileId);
+  }, [files, selectFileRequest]);
+
+  const selectRow = (fileId: string, event?: SelectionModifiers) => {
+    const ids = files.map((file) => file.id);
+    const index = ids.indexOf(fileId);
+    if (index < 0) {
+      return;
+    }
+    if (event?.shiftKey) {
+      const anchorId = selectionAnchorId ?? selectedFileId ?? fileId;
+      const anchorIndex = Math.max(0, ids.indexOf(anchorId));
+      const start = Math.min(anchorIndex, index);
+      const end = Math.max(anchorIndex, index);
+      setSelectedFileIds(ids.slice(start, end + 1));
+      setSelectedFileId(fileId);
+      return;
+    }
+    if (event?.ctrlKey || event?.metaKey) {
+      if (selectedFileIds.includes(fileId)) {
+        const next = selectedFileIds.filter((id) => id !== fileId);
+        setSelectedFileIds(next);
+        if (selectedFileId === fileId) {
+          setSelectedFileId(next[0] ?? null);
+        }
+        return;
+      }
+      setSelectedFileIds([...selectedFileIds, fileId]);
+      setSelectedFileId(fileId);
+      if (!selectionAnchorId) {
+        setSelectionAnchorId(fileId);
+      }
+      return;
+    }
+    setSelectedFileIds([fileId]);
+    setSelectedFileId(fileId);
+    setSelectionAnchorId(fileId);
+  };
 
   useEffect(() => {
     setStarredId(finalFileId);
@@ -581,6 +776,8 @@ export function WorkspacePanel({
     setPlaybackState("stopped");
     setAnchorTime(0);
     setCurrentTime(0);
+    setSelectedFileIds([]);
+    setSelectionAnchorId(null);
   }, [activeWorkspaceId, mixer]);
 
   useEffect(() => {
@@ -1132,8 +1329,12 @@ export function WorkspacePanel({
         loopStyle={loopStyle}
         muted={state.mute}
         onBalance={(value) => setBalance(file.id, value)}
+        onEditVirtual={file.virtual && onEditVirtual ? () => onEditVirtual(file.id) : undefined}
         onGain={(value) => setGain(file.id, value)}
         onRemove={() => onRemoveFile(file.id)}
+        onRenameVirtual={
+          file.virtual && onRenameVirtual ? (name) => onRenameVirtual(file.id, name) : undefined
+        }
         onResetHeight={() =>
           setRowHeights((current) =>
             Object.fromEntries(Object.entries(current).filter(([id]) => id !== file.id)),
@@ -1144,7 +1345,7 @@ export function WorkspacePanel({
             current[file.id] === height ? current : { ...current, [file.id]: height },
           )
         }
-        onSelect={() => setSelectedFileId(file.id)}
+        onSelect={(event) => selectRow(file.id, event)}
         onSelectTime={selectTime}
         onToggleMute={() => toggleMute(file.id)}
         onToggleSolo={() => toggleSolo(file.id)}
@@ -1157,7 +1358,7 @@ export function WorkspacePanel({
           }
         }}
         rowHeight={rowHeights[file.id] ?? null}
-        selected={file.id === selectedFileId}
+        selected={selectedFileIds.includes(file.id)}
         solo={state.solo}
         starred={starredId === file.id}
         visibleSpan={visibleSpan}
@@ -1483,23 +1684,6 @@ export function WorkspacePanel({
         </div>
       </section>
 
-      <div className={styles.subtractBox} hidden={!showSubtract}>
-        <div className={styles.subtractZone}>
-          <strong>
-            <Icon icon={Plus} size="sm" /> Add
-          </strong>
-          <span>drop tracks here</span>
-        </div>
-        <div className={`${styles.subtractZone} ${styles.subtractZoneMinus}`}>
-          <strong>
-            <Icon icon={Minus} size="sm" /> Subtract
-          </strong>
-          <span>drop tracks here</span>
-        </div>
-        <button className={styles.createButton} type="button">
-          Create result
-        </button>
-      </div>
       <span className={styles.variantLabel}>{variant}</span>
     </section>
   );

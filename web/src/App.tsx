@@ -1,10 +1,11 @@
-import { PanelBottom, PanelLeft, PanelRight } from "lucide-react";
+import { PanelLeft, PanelRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useNavigate, useParams } from "react-router";
 import styles from "./App.module.css";
 import {
   type AlbumSummary,
   channelRowId,
+  createSubtraction,
   fetchAlbum,
   fetchAlbums,
   fetchCatalog,
@@ -17,13 +18,14 @@ import {
   type ReviewState,
   type ReviewVariantState,
   type ReviewWorkspace,
+  SubtractionRequestError,
   saveFinalVersion,
   saveReview,
   type TrackVersion,
 } from "./api/review";
 import { Icon } from "./components/icons/Icon";
 import { LibraryPanel } from "./components/LibraryPanel/LibraryPanel";
-import { NotesPanel, type ReviewSaveStatus } from "./components/NotesPanel/NotesPanel";
+import { type ReviewSaveStatus, RightPanel } from "./components/RightPanel/RightPanel";
 import { ThemeSwitcher } from "./components/ThemeSwitcher/ThemeSwitcher";
 import { DEFAULT_TRACK_MIX_STATE, type TrackMixMap } from "./components/WorkspacePanel/trackMix";
 import { WorkspacePanel } from "./components/WorkspacePanel/WorkspacePanel";
@@ -31,8 +33,10 @@ import {
   defaultWorkspaceFiles,
   defaultWorkspaceName,
   filterCatalog,
+  modelInfo,
   REVIEW_VARIANTS,
   type ReviewVariant,
+  trackDisplayLabel,
 } from "./lib/catalog";
 import {
   parseTrackNumber,
@@ -42,6 +46,18 @@ import {
   workspacePath,
   workspaceRouteSlugs,
 } from "./lib/routes";
+import {
+  automaticFormulaName,
+  dedupeFormulas,
+  formulaScopeKey,
+  formulasHaveSameExpression,
+  loadFormulas,
+  newFormulaId,
+  type SubtractionFormula,
+  saveFormulas,
+  type VirtualSubtraction,
+  validateSubtraction,
+} from "./lib/subtractions";
 import { ThemeProvider } from "./theme/ThemeProvider";
 
 interface WorkspaceRow {
@@ -61,11 +77,17 @@ interface WorkspaceTab {
 interface PanelVisibility {
   library: boolean;
   notes: boolean;
+  right: boolean;
   subtract: boolean;
 }
 
 const PANELS_STORAGE_KEY = "l16a.review.panels";
-const DEFAULT_PANELS: PanelVisibility = { library: true, notes: true, subtract: true };
+const DEFAULT_PANELS: PanelVisibility = {
+  library: true,
+  notes: true,
+  right: true,
+  subtract: true,
+};
 
 function readStoredPanels(): PanelVisibility {
   try {
@@ -78,10 +100,13 @@ function readStoredPanels(): PanelVisibility {
       return DEFAULT_PANELS;
     }
     const data = parsed as Record<string, unknown>;
+    const notes = typeof data.notes === "boolean" ? data.notes : DEFAULT_PANELS.notes;
+    const subtract = typeof data.subtract === "boolean" ? data.subtract : DEFAULT_PANELS.subtract;
     return {
       library: typeof data.library === "boolean" ? data.library : DEFAULT_PANELS.library,
-      notes: typeof data.notes === "boolean" ? data.notes : DEFAULT_PANELS.notes,
-      subtract: typeof data.subtract === "boolean" ? data.subtract : DEFAULT_PANELS.subtract,
+      notes: notes || !subtract,
+      right: typeof data.right === "boolean" ? data.right : DEFAULT_PANELS.right,
+      subtract: subtract || !notes,
     };
   } catch {
     return DEFAULT_PANELS;
@@ -288,8 +313,30 @@ function ReviewShell() {
     useState<Record<ReviewVariant, WorkspaceTab[]>>(createEmptyWorkspaces);
   const [panels, setPanels] = useState<PanelVisibility>(readStoredPanels);
   const showLibrary = panels.library;
-  const showSubtract = panels.subtract;
-  const showNotes = panels.notes;
+  const showRight = panels.right;
+  const notesOpen = panels.notes;
+  const subtractOpen = panels.subtract;
+  const [selectedRowIds, setSelectedRowIds] = useState<string[]>([]);
+  const [selectionRequest, setSelectionRequest] = useState<{
+    fileId: string;
+    token: number;
+  } | null>(null);
+  const selectionTokenRef = useRef(0);
+  const [subtraction, setSubtraction] = useState<{ add: string[]; subtract: string[] }>({
+    add: [],
+    subtract: [],
+  });
+  const [formulas, setFormulas] = useState<SubtractionFormula[]>([]);
+  const [editingFormulaId, setEditingFormulaId] = useState<string | null>(null);
+  const [subtractionBusy, setSubtractionBusy] = useState(false);
+  const [subtractionError, setSubtractionError] = useState<string | null>(null);
+  const [subtractionErrorTermId, setSubtractionErrorTermId] = useState<string | null>(null);
+  const clearSubtractionError = useCallback(() => {
+    setSubtractionError(null);
+    setSubtractionErrorTermId(null);
+  }, []);
+  const [virtualRows, setVirtualRows] = useState<VirtualSubtraction[]>([]);
+  const subtractionAbortRef = useRef<AbortController | null>(null);
   const [reviewState, setReviewState] = useState<ReviewState | null>(null);
   const [reviewSaveStatus, setReviewSaveStatus] = useState<ReviewSaveStatus>("idle");
   const [selectedTime, setSelectedTime] = useState(0);
@@ -352,6 +399,16 @@ function ReviewShell() {
     setPanels((current) => ({ ...current, [panel]: !current[panel] }));
   }, []);
 
+  const toggleSection = useCallback((section: "notes" | "subtract") => {
+    setPanels((current) => {
+      const other = section === "notes" ? "subtract" : "notes";
+      if (!current.right || !current[section]) {
+        return { ...current, [section]: true, right: true };
+      }
+      return { ...current, [section]: false, [other]: true, right: true };
+    });
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.repeat || event.shiftKey) {
@@ -359,34 +416,35 @@ function ReviewShell() {
       }
       const primary = event.ctrlKey || event.metaKey;
       const altOnly = event.altKey && !primary;
-      let action: "library" | "notes" | "subtract" | null = null;
-      if ((primary && !event.altKey) || altOnly) {
-        if (event.code === "KeyN") {
-          action = "notes";
-        } else if (event.code === "KeyJ") {
-          action = "subtract";
-        } else if (primary && event.code === "KeyB") {
-          action = "library";
-        }
-      }
-      if (!action) {
+      if (primary && !event.altKey && event.code === "KeyB") {
+        event.preventDefault();
+        event.stopPropagation();
+        togglePanel("library");
         return;
       }
-      event.preventDefault();
-      event.stopPropagation();
-      if (action === "library") {
-        togglePanel("library");
-      } else if (action === "notes") {
-        togglePanel("notes");
-      } else {
-        togglePanel("subtract");
+      if (altOnly && event.code === "KeyN") {
+        event.preventDefault();
+        event.stopPropagation();
+        toggleSection("notes");
+        return;
+      }
+      if (altOnly && event.code === "KeyJ") {
+        event.preventDefault();
+        event.stopPropagation();
+        toggleSection("subtract");
+        return;
+      }
+      if (altOnly && event.code === "KeyR") {
+        event.preventDefault();
+        event.stopPropagation();
+        togglePanel("right");
       }
     };
     window.addEventListener("keydown", onKeyDown, { capture: true });
     return () => {
       window.removeEventListener("keydown", onKeyDown, { capture: true });
     };
-  }, [togglePanel]);
+  }, [togglePanel, toggleSection]);
 
   useEffect(() => {
     let cancelled = false;
@@ -624,12 +682,103 @@ function ReviewShell() {
     workspaceSlugs,
   ]);
 
+  const formulaScope =
+    albumSlug && selectedTrack
+      ? formulaScopeKey(albumSlug, selectedTrack.number, activeVariant)
+      : "";
+
+  useEffect(() => {
+    setFormulas(formulaScope ? loadFormulas(formulaScope) : []);
+  }, [formulaScope]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset transient subtraction state when the scope or workspace changes
+  useEffect(() => {
+    subtractionAbortRef.current?.abort();
+    subtractionAbortRef.current = null;
+    setSubtraction({ add: [], subtract: [] });
+    setEditingFormulaId(null);
+    setSubtractionBusy(false);
+    clearSubtractionError();
+    setVirtualRows([]);
+    setSelectionRequest(null);
+  }, [formulaScope, activeWorkspaceId]);
+
+  useEffect(() => {
+    return () => {
+      subtractionAbortRef.current?.abort();
+    };
+  }, []);
+
+  const termLabel = useCallback(
+    (termId: string): string => {
+      const file = filesById.get(termId);
+      if (!file) {
+        return termId;
+      }
+      if (file.channel) {
+        return `${file.channel.sourceName} · Ch ${file.channel.channel.toString()}`;
+      }
+      return trackDisplayLabel(file);
+    },
+    [filesById],
+  );
+
+  const termColor = useCallback(
+    (termId: string): string => {
+      const file = filesById.get(termId);
+      return file ? modelInfo(file).color : "var(--color-accent)";
+    },
+    [filesById],
+  );
+
+  const termOptions = useMemo(
+    () =>
+      [...filesById.values()]
+        .map((file) => ({
+          id: file.id,
+          label: file.channel
+            ? `${file.channel.sourceName} · Ch ${file.channel.channel.toString()}`
+            : trackDisplayLabel(file),
+        }))
+        .sort((left, right) => left.label.localeCompare(right.label)),
+    [filesById],
+  );
+
   const activeFiles = useMemo(
     () =>
       (activeWorkspace?.rows ?? [])
         .map((row) => filesById.get(row.fileId))
         .filter((file): file is ReviewFile => file !== undefined),
     [activeWorkspace, filesById],
+  );
+
+  const virtualFiles = useMemo<ReviewFile[]>(
+    () =>
+      virtualRows.map((row) => ({
+        area: "postprocessed",
+        channels: row.channels,
+        id: row.fileId,
+        name: row.name,
+        relative_path: "",
+        size_bytes: 0,
+        virtual: {
+          add: row.add,
+          formulaId: row.formulaId,
+          name: row.name,
+          subtract: row.subtract,
+        },
+      })),
+    [virtualRows],
+  );
+
+  const virtualAudioUrls = useMemo(
+    () => Object.fromEntries(virtualRows.map((row) => [row.fileId, row.audioUrl])),
+    [virtualRows],
+  );
+
+  const workspaceFiles = useMemo(
+    () => [...activeFiles, ...virtualFiles],
+    [activeFiles, virtualFiles],
   );
 
   const activeMix = useMemo(() => activeMixFromWorkspace(activeWorkspace), [activeWorkspace]);
@@ -795,6 +944,10 @@ function ReviewShell() {
   };
 
   const removeFileFromWorkspace = (fileId: string) => {
+    if (virtualRows.some((row) => row.fileId === fileId)) {
+      setVirtualRows((current) => current.filter((row) => row.fileId !== fileId));
+      return;
+    }
     setWorkspacesByVariant((current) => {
       const list = current[activeVariant];
       const index = Math.max(
@@ -942,6 +1095,253 @@ function ReviewShell() {
     }
   };
 
+  const persistFormulas = (next: SubtractionFormula[]) => {
+    const unique = dedupeFormulas(next);
+    setFormulas(unique);
+    saveFormulas(formulaScope, unique);
+  };
+
+  const addTermsToGroup = (group: "add" | "subtract", ids: string[], moveExisting: boolean) => {
+    if (subtractionBusy) {
+      return;
+    }
+    clearSubtractionError();
+    setSubtraction((current) => {
+      const otherGroup = group === "add" ? "subtract" : "add";
+      const target = [...current[group]];
+      let other = [...current[otherGroup]];
+      for (const id of ids) {
+        if (!filesById.has(id)) {
+          continue;
+        }
+        if (moveExisting && other.includes(id)) {
+          other = other.filter((item) => item !== id);
+          if (!target.includes(id)) {
+            target.push(id);
+          }
+          continue;
+        }
+        if (!target.includes(id) && !other.includes(id)) {
+          target.push(id);
+        }
+      }
+      return group === "add" ? { add: target, subtract: other } : { add: other, subtract: target };
+    });
+  };
+
+  const moveSubtractionTerm = (from: "add" | "subtract", termId: string) => {
+    if (subtractionBusy) {
+      return;
+    }
+    clearSubtractionError();
+    setSubtraction((current) => {
+      const targetGroup = from === "add" ? "subtract" : "add";
+      const source = current[from].filter((item) => item !== termId);
+      const target = current[targetGroup].includes(termId)
+        ? current[targetGroup]
+        : [...current[targetGroup], termId];
+      return from === "add" ? { add: source, subtract: target } : { add: target, subtract: source };
+    });
+  };
+
+  const removeSubtractionTerm = (group: "add" | "subtract", termId: string) => {
+    if (subtractionBusy) {
+      return;
+    }
+    clearSubtractionError();
+    setSubtraction((current) => ({
+      ...current,
+      [group]: current[group].filter((item) => item !== termId),
+    }));
+  };
+
+  const clearSubtraction = () => {
+    if (subtractionBusy) {
+      return;
+    }
+    setSubtraction({ add: [], subtract: [] });
+    setEditingFormulaId(null);
+    clearSubtractionError();
+  };
+
+  const computeSubtraction = async (
+    addIds: string[],
+    subtractIds: string[],
+    targetFormula: SubtractionFormula | null,
+    clearAfter = false,
+  ) => {
+    if (subtractionBusy || formulaScope === "" || validateSubtraction(addIds, subtractIds)) {
+      return;
+    }
+    subtractionAbortRef.current?.abort();
+    const controller = new AbortController();
+    subtractionAbortRef.current = controller;
+    setSubtractionBusy(true);
+    clearSubtractionError();
+    try {
+      const result = await createSubtraction(addIds, subtractIds, controller.signal);
+      if (controller.signal.aborted) {
+        return;
+      }
+      let nextFormulas = formulas;
+      let formula: SubtractionFormula;
+      if (targetFormula) {
+        formula = {
+          ...targetFormula,
+          add: [...addIds],
+          subtract: [...subtractIds],
+        };
+        nextFormulas = formulas.map((item) => (item.id === formula.id ? formula : item));
+      } else {
+        formula = { add: [...addIds], id: newFormulaId(), subtract: [...subtractIds] };
+        nextFormulas = [...formulas, formula];
+      }
+      persistFormulas(nextFormulas);
+      const name = formula.name ?? automaticFormulaName(addIds, subtractIds, termLabel);
+      const virtual: VirtualSubtraction = {
+        add: [...addIds],
+        audioUrl: result.audio_url,
+        channels: result.channels,
+        durationSeconds: result.duration_seconds,
+        fileId: `virtual-${formula.id}-${result.id}`,
+        formulaId: formula.id,
+        name,
+        resultId: result.id,
+        sampleRate: result.sample_rate,
+        subtract: [...subtractIds],
+      };
+      setVirtualRows((current) => [
+        ...current.filter((row) => row.formulaId !== formula.id),
+        virtual,
+      ]);
+      if (clearAfter) {
+        setSubtraction({ add: [], subtract: [] });
+        setEditingFormulaId(null);
+      } else {
+        setEditingFormulaId(formula.id);
+      }
+    } catch (error: unknown) {
+      if (!controller.signal.aborted) {
+        setSubtractionError(
+          error instanceof Error ? error.message : "Could not compute subtraction",
+        );
+        setSubtractionErrorTermId(error instanceof SubtractionRequestError ? error.termId : null);
+      }
+    } finally {
+      if (subtractionAbortRef.current === controller) {
+        subtractionAbortRef.current = null;
+        setSubtractionBusy(false);
+      }
+    }
+  };
+
+  const createSubtractionResult = () => {
+    if (subtractionBusy) {
+      return;
+    }
+    const target = editingFormulaId
+      ? (formulas.find((formula) => formula.id === editingFormulaId) ?? null)
+      : null;
+    if (target) {
+      const duplicate = formulas.find(
+        (formula) =>
+          formula.id !== target.id &&
+          formulasHaveSameExpression(formula, subtraction.add, subtraction.subtract),
+      );
+      if (duplicate) {
+        setSubtractionError("A saved formula with this expression already exists.");
+        setSubtractionErrorTermId(null);
+        return;
+      }
+      void computeSubtraction(subtraction.add, subtraction.subtract, target);
+      return;
+    }
+    const existing = formulas.find((formula) =>
+      formulasHaveSameExpression(formula, subtraction.add, subtraction.subtract),
+    );
+    void computeSubtraction(subtraction.add, subtraction.subtract, existing ?? null, true);
+  };
+
+  const openFormula = (formulaId: string) => {
+    if (subtractionBusy) {
+      return;
+    }
+    const formula = formulas.find((item) => item.id === formulaId);
+    if (!formula) {
+      return;
+    }
+    setPanels((current) => ({ ...current, right: true, subtract: true }));
+    setSubtraction({ add: [...formula.add], subtract: [...formula.subtract] });
+    setEditingFormulaId(formula.id);
+    clearSubtractionError();
+    const existingRow = virtualRows.find((row) => row.formulaId === formula.id);
+    if (existingRow) {
+      selectionTokenRef.current += 1;
+      setSelectionRequest({ fileId: existingRow.fileId, token: selectionTokenRef.current });
+    } else {
+      void computeSubtraction(formula.add, formula.subtract, formula);
+    }
+  };
+
+  const deleteFormula = (formulaId: string) => {
+    if (subtractionBusy) {
+      return;
+    }
+    persistFormulas(formulas.filter((formula) => formula.id !== formulaId));
+    setVirtualRows((current) => current.filter((row) => row.formulaId !== formulaId));
+    if (editingFormulaId === formulaId) {
+      setEditingFormulaId(null);
+      setSubtraction({ add: [], subtract: [] });
+      clearSubtractionError();
+    }
+  };
+
+  const renameVirtual = (fileId: string, name: string) => {
+    const row = virtualRows.find((item) => item.fileId === fileId);
+    if (!row) {
+      return;
+    }
+    const trimmed = name.trim();
+    const nextName = trimmed || automaticFormulaName(row.add, row.subtract, termLabel);
+    setVirtualRows((current) =>
+      current.map((item) => (item.fileId === fileId ? { ...item, name: nextName } : item)),
+    );
+    persistFormulas(
+      formulas.map((formula) => {
+        if (formula.id !== row.formulaId) {
+          return formula;
+        }
+        const updated: SubtractionFormula = {
+          add: formula.add,
+          id: formula.id,
+          subtract: formula.subtract,
+        };
+        if (trimmed) {
+          updated.name = trimmed;
+        }
+        return updated;
+      }),
+    );
+  };
+
+  const editVirtual = (fileId: string) => {
+    const row = virtualRows.find((item) => item.fileId === fileId);
+    if (!row) {
+      return;
+    }
+    setPanels((current) => ({ ...current, right: true, subtract: true }));
+    setSubtraction({ add: [...row.add], subtract: [...row.subtract] });
+    setEditingFormulaId(row.formulaId);
+    clearSubtractionError();
+  };
+
+  const cancelSubtraction = () => {
+    subtractionAbortRef.current?.abort();
+    subtractionAbortRef.current = null;
+    setSubtractionBusy(false);
+    clearSubtractionError();
+  };
+
   return (
     <div className={styles.shell}>
       <header className={styles.header}>
@@ -997,21 +1397,12 @@ function ReviewShell() {
             <Icon icon={PanelLeft} />
           </button>
           <button
-            aria-label="Toggle subtract"
-            aria-pressed={showSubtract}
-            className={`${styles.panelToggle} ${showSubtract ? styles.panelToggleActive : ""}`}
-            onClick={() => togglePanel("subtract")}
-            title="Toggle subtract"
-            type="button"
-          >
-            <Icon icon={PanelBottom} />
-          </button>
-          <button
-            aria-label="Toggle notes"
-            aria-pressed={showNotes}
-            className={`${styles.panelToggle} ${showNotes ? styles.panelToggleActive : ""}`}
-            onClick={() => togglePanel("notes")}
-            title="Toggle notes"
+            aria-keyshortcuts="Alt+R"
+            aria-label="Toggle right panel"
+            aria-pressed={showRight}
+            className={`${styles.panelToggle} ${showRight ? styles.panelToggleActive : ""}`}
+            onClick={() => togglePanel("right")}
+            title="Toggle right panel (Alt+R)"
             type="button"
           >
             <Icon icon={PanelRight} />
@@ -1045,7 +1436,7 @@ function ReviewShell() {
       {error ? <div className={styles.error}>{error}</div> : null}
 
       <main
-        className={`${styles.appMain} ${showLibrary ? "" : styles.noLibrary} ${showNotes ? "" : styles.noNotes}`}
+        className={`${styles.appMain} ${showLibrary ? "" : styles.noLibrary} ${showRight ? "" : styles.noRight}`}
       >
         <div className={styles.libraryPanel} hidden={!showLibrary}>
           {filteredCatalog ? (
@@ -1063,15 +1454,19 @@ function ReviewShell() {
         </div>
         <WorkspacePanel
           activeWorkspaceId={activeWorkspaceId}
-          files={activeFiles}
+          audioUrls={virtualAudioUrls}
+          files={workspaceFiles}
           finalFileId={finalFileId}
           onDropFileId={addFileById}
+          onEditVirtual={editVirtual}
           onMixChange={updateActiveMix}
           onNewWorkspace={newWorkspace}
           onRemoveFile={removeFileFromWorkspace}
           onRemoveGroup={removeChannelGroup}
           onRemoveWorkspace={removeWorkspace}
+          onRenameVirtual={renameVirtual}
           onRenameWorkspace={renameWorkspace}
+          onSelectionChange={setSelectedRowIds}
           onSelectionTimeChange={setSelectedTime}
           onSelectWorkspace={(id) => {
             const index = variantWorkspaces.findIndex((workspace) => workspace.id === id);
@@ -1084,21 +1479,48 @@ function ReviewShell() {
           onSetFinal={selectFinalVersion}
           savedMix={activeMix}
           seekRequest={seekRequest}
-          showSubtract={showSubtract}
+          selectFileRequest={selectionRequest}
           variant={activeVariant}
           workspaces={workspacesByVariant[activeVariant] ?? []}
         />
-        <NotesPanel
+        <RightPanel
           comments={activeComments}
           finalVersion={activeFinalVersion}
-          hidden={!showNotes}
+          hidden={!showRight}
           key={`${selectedTrack?.project ?? ""}-${activeVariant}`}
+          notesOpen={notesOpen}
           onAddComment={addComment}
           onDeleteComment={deleteComment}
           onEditComment={editComment}
           onSelectComment={selectCommentTime}
+          onToggleNotes={() => toggleSection("notes")}
+          onToggleSubtract={() => toggleSection("subtract")}
           saveStatus={reviewSaveStatus}
           selectedTime={selectedTime}
+          subtract={{
+            add: subtraction.add,
+            busy: subtractionBusy,
+            colorFor: termColor,
+            editingFormulaId,
+            error: subtractionError,
+            errorTermId: subtractionErrorTermId,
+            formulas,
+            labelFor: termLabel,
+            mixState: activeMix,
+            onAddTerms: addTermsToGroup,
+            onCancel: cancelSubtraction,
+            onClear: clearSubtraction,
+            onCompute: createSubtractionResult,
+            onDeleteFormula: deleteFormula,
+            onMoveTerm: moveSubtractionTerm,
+            onOpenFormula: openFormula,
+            onRemoveTerm: removeSubtractionTerm,
+            selectedIds: selectedRowIds,
+            subtract: subtraction.subtract,
+            termOptions,
+            workspaceFiles: activeFiles,
+          }}
+          subtractOpen={subtractOpen}
           variant={activeVariant}
         />
       </main>

@@ -1,0 +1,236 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border: var(--button-border);
+}
+
+.groupHeader {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px;
+  color: var(--color-surface);
+  background: var(--color-text);
+}
+
+.groupHeader strong {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+}
+
+.bulkActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.zone {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-height: 54px;
+  padding: var(--space-1);
+  border: 0;
+}
+
+.zoneWaiting {
+  outline: 2px dashed var(--subtract-zone-outline);
+  outline-offset: -4px;
+  background: var(--subtract-zone-waiting-bg);
+}
+
+.zoneOver {
+  outline-style: solid;
+  background: var(--subtract-zone-over-bg);
+}
+
+.term,
+.formula {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  min-width: 0;
+  font-size: var(--text-xs);
+}
+
+.term {
+  padding: 4px 6px 4px 8px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-left: var(--border-strong-width) solid var(--track-color, var(--color-border));
+}
+
+.term[draggable="true"] {
+  cursor: grab;
+}
+
+.term[draggable="true"]:active {
+  cursor: grabbing;
+}
+
+.termAction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: var(--button-border);
+  border-radius: var(--radius-control);
+}
+
+.term > span,
+.formula > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.termButton {
+  display: inline-flex;
+  flex: none;
+  padding: 0 2px;
+  font-size: var(--text-xs);
+  color: inherit;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
+
+.duplicate {
+  outline: 1px solid var(--color-danger);
+}
+
+.termError {
+  border-color: var(--color-danger);
+  box-shadow: inset 0 0 0 1px var(--color-danger);
+}
+
+.empty {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.pickerActions {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.select {
+  width: 100%;
+  min-width: 0;
+  padding: 2px var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: var(--button-border);
+  border-radius: var(--radius-control);
+}
+
+.smallButton {
+  padding: 1px 5px;
+  font-size: var(--text-xs);
+  color: var(--color-text);
+  cursor: pointer;
+  background: var(--button-bg);
+  border: var(--button-border);
+  border-radius: var(--button-radius);
+}
+
+.groupHeader .smallButton {
+  color: var(--color-text);
+  background: var(--color-surface);
+}
+
+.actions .smallButton {
+  padding: var(--space-1) var(--space-2);
+}
+
+.actions {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.createButton {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-accent-contrast);
+  cursor: pointer;
+  background: var(--color-accent);
+  border: var(--button-border);
+  border-radius: var(--button-radius);
+}
+
+.termButton:disabled,
+.smallButton:disabled,
+.createButton:disabled,
+.select:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.status {
+  min-height: 1em;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.status[role="alert"] {
+  color: var(--color-danger);
+}
+
+.formulas {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: var(--button-border);
+}
+
+.formulasTitle {
+  padding: 4px 6px;
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text);
+  text-transform: uppercase;
+  background: var(--color-surface-subtle);
+  border-block: var(--button-border);
+}
+
+.formula {
+  padding: 4px 6px 4px 8px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-left: var(--border-strong-width) solid var(--track-result, var(--color-accent));
+}

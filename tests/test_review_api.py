@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import shutil
 import struct
 import wave
 from pathlib import Path
@@ -15,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from l16a.application.use_cases.set_final_version import SetFinalVersion
 from l16a.infra.audiost_review import AudiostReviewCatalog
+from l16a.infra.ffmpeg.subtraction import FfmpegAudioSubtractor
 from l16a.infra.review_store import JsonReviewStore
 from l16a.infra.settings import PathsSettings, Settings
 from l16a.infra.yaml_manifest import YamlManifestLoader, YamlManifestWriter
@@ -99,6 +101,7 @@ def _client(settings: Settings) -> TestClient:
                 manifest_loader=loader,
                 review_store=JsonReviewStore(settings.paths.albums_in),
                 set_final_version=SetFinalVersion(catalog, loader, YamlManifestWriter()),
+                subtractor=FfmpegAudioSubtractor(catalog),
             ),
         ),
         raise_server_exceptions=True,
@@ -162,6 +165,7 @@ def test_review_api_serves_the_spa_for_deep_links(tmp_path: Path) -> None:
             manifest_loader=loader,
             review_store=JsonReviewStore(settings.paths.albums_in),
             set_final_version=SetFinalVersion(catalog, loader, YamlManifestWriter()),
+            subtractor=FfmpegAudioSubtractor(catalog),
         ),
         static_dir=static_dir,
     )
@@ -172,6 +176,112 @@ def test_review_api_serves_the_spa_for_deep_links(tmp_path: Path) -> None:
         assert client.get("/assets/app.js").status_code == 200
         assert client.get("/api/missing").status_code == 404
         assert client.get("/assets/missing.js").status_code == 404
+
+
+def _write_pcm16_frame(path: Path, frame: tuple[int, ...]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(len(frame))
+        handle.setsampwidth(2)
+        handle.setframerate(48000)
+        handle.writeframes(struct.pack(f"<{len(frame)}h", *frame) * 48000)
+
+
+def _read_float_wav(path: Path) -> tuple[int, int, int, list[int]]:
+    raw = path.read_bytes()
+    assert raw[:4] == b"RIFF" and raw[8:12] == b"WAVE"
+    offset = 12
+    fmt: tuple[int, int, int] | None = None
+    data = b""
+    while offset + 8 <= len(raw):
+        chunk_id = raw[offset : offset + 4]
+        size = struct.unpack_from("<I", raw, offset + 4)[0]
+        body = raw[offset + 8 : offset + 8 + size]
+        if chunk_id == b"fmt ":
+            format_tag, channels, sample_rate = struct.unpack_from("<HHI", body, 0)
+            bits = struct.unpack_from("<H", body, 14)[0]
+            assert format_tag == 3
+            assert bits == 32
+            fmt = (format_tag, channels, sample_rate)
+        elif chunk_id == b"data":
+            data = body
+        offset += 8 + size + (size % 2)
+    assert fmt is not None
+    samples = list(struct.unpack(f"<{len(data) // 4}f", data))
+    return fmt[1], fmt[2], fmt[0], samples
+
+
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="ffmpeg is not installed",
+)
+def test_review_api_computes_and_caches_subtractions(tmp_path: Path) -> None:
+    """The subtraction endpoint mixes float audio, validates terms and caches results."""
+    settings = _project_tree(tmp_path)
+    input_dir = settings.paths.audiost_input
+    assert input_dir is not None
+    subtract_path = input_dir / PROJECT / "subtract.wav"
+    _write_pcm16_frame(subtract_path, (400, 200))
+    channel_path = input_dir / PROJECT / "channels.wav"
+    _write_pcm16_frame(channel_path, (100, 200, 300, 400))
+    with _client(settings) as client:
+        catalog = CatalogSchema.model_validate(
+            _json(client.get(f"/api/projects/{PROJECT}/catalog"))
+        )
+        studio_id = next(item.id for item in catalog.inputs if item.name == "studio.wav")
+        subtract_id = next(item.id for item in catalog.inputs if item.name == "subtract.wav")
+        response = client.post(
+            "/api/subtractions",
+            json={"add": [studio_id], "subtract": [subtract_id]},
+        )
+        assert response.status_code == 200
+        result = cast(dict[str, object], _json(response))
+        assert result["channels"] == 2
+        assert result["sample_rate"] == 48000
+        chained = client.post(
+            "/api/subtractions",
+            json={"add": [studio_id], "subtract": [subtract_id]},
+        )
+        assert cast(dict[str, object], _json(chained))["id"] == result["id"]
+        audio = client.get(str(result["audio_url"]))
+        assert audio.status_code == 200
+        audio_path = tmp_path / "result.wav"
+        audio_path.write_bytes(audio.content)
+        channels, sample_rate, _format, samples = _read_float_wav(audio_path)
+        assert channels == 2
+        assert sample_rate == 48000
+        assert samples[0] == pytest.approx(800 / 32768, abs=1e-5)
+        assert samples[1] == pytest.approx(400 / 32768, abs=1e-5)
+
+        duplicate = client.post(
+            "/api/subtractions",
+            json={"add": [studio_id], "subtract": [studio_id]},
+        )
+        assert duplicate.status_code == 422
+        empty = client.post("/api/subtractions", json={"add": [studio_id], "subtract": []})
+        assert empty.status_code == 422
+        missing = client.post(
+            "/api/subtractions",
+            json={"add": [studio_id], "subtract": ["not-a-file"]},
+        )
+        assert missing.status_code in {404, 422}
+        missing_detail = cast(dict[str, object], _json(missing))["detail"]
+        assert isinstance(missing_detail, dict)
+        assert missing_detail["term_id"] == "not-a-file"
+
+        channel_id = next(item.id for item in catalog.inputs if item.name == "channels.wav")
+        channel_response = client.post(
+            "/api/subtractions",
+            json={"add": [studio_id], "subtract": [f"{channel_id}::ch2"]},
+        )
+        assert channel_response.status_code == 200
+        channel_result = cast(dict[str, object], _json(channel_response))
+        channel_audio = client.get(str(channel_result["audio_url"]))
+        channel_audio_path = tmp_path / "channel-result.wav"
+        channel_audio_path.write_bytes(channel_audio.content)
+        _channels, _rate, _fmt, channel_samples = _read_float_wav(channel_audio_path)
+        assert channel_samples[0] == pytest.approx(1000 / 32768, abs=1e-5)
+        assert channel_samples[1] == pytest.approx(600 / 32768, abs=1e-5)
 
 
 def test_review_api_lists_album_catalog_and_audio(tmp_path: Path) -> None:

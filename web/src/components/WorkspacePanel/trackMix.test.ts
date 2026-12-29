@@ -161,6 +161,42 @@ describe("trackMixReducer", () => {
     expect(state.c?.mute).toBe(true);
   });
 
+  it("unmutes the remaining rows when the only audible row is removed", () => {
+    let state = sync(["a", "b", "virtual"]);
+    state = trackMixReducer(state, {
+      fileId: "a",
+      fileIds: ["a", "b", "virtual"],
+      type: "toggleMute",
+    });
+    state = trackMixReducer(state, {
+      fileId: "b",
+      fileIds: ["a", "b", "virtual"],
+      type: "toggleMute",
+    });
+    expect(state.virtual).toMatchObject({ mute: false, solo: true });
+    const afterRemoval = trackMixReducer(state, { fileIds: ["a", "b"], type: "syncFiles" });
+    expect(afterRemoval).toEqual({
+      a: { balance: 0, gain: 0, mute: false, solo: false },
+      b: { balance: 0, gain: 0, mute: false, solo: false },
+    });
+  });
+
+  it("unmutes all rows when hydrating a mix with every row muted", () => {
+    const saved: TrackMixMap = {
+      a: { balance: 0, gain: 0, mute: true, solo: false },
+      b: { balance: 0, gain: 0, mute: true, solo: false },
+    };
+    const hydrated = trackMixReducer(sync(["a", "b"]), {
+      fileIds: ["a", "b"],
+      saved,
+      type: "hydrate",
+    });
+    expect(hydrated).toEqual({
+      a: { balance: 0, gain: 0, mute: false, solo: false },
+      b: { balance: 0, gain: 0, mute: false, solo: false },
+    });
+  });
+
   it("updates gain and balance without changing mute or solo", () => {
     const state = trackMixReducer(sync(["a"]), { fileId: "a", type: "setBalance", value: -20 });
     const gained = trackMixReducer(state, { fileId: "a", type: "setGain", value: 6 });
@@ -170,6 +206,7 @@ describe("trackMixReducer", () => {
   it("hydrates saved rows, defaults missing ones and drops removed files", () => {
     const saved: TrackMixMap = {
       a: { balance: -20, gain: 3, mute: false, solo: true },
+      b: { balance: 0, gain: 0, mute: true, solo: false },
       removed: { balance: 0, gain: 0, mute: true, solo: false },
     };
     const hydrated = trackMixReducer(sync(["a", "b"]), {
@@ -179,10 +216,50 @@ describe("trackMixReducer", () => {
     });
     expect(hydrated).toEqual({
       a: { balance: -20, gain: 3, mute: false, solo: true },
-      b: DEFAULT_TRACK_MIX_STATE,
+      b: { balance: 0, gain: 0, mute: true, solo: false },
     });
     expect(trackMixReducer(hydrated, { fileIds: ["a", "b"], saved, type: "hydrate" })).toBe(
       hydrated,
     );
+  });
+
+  it("auto-solos the only audible row after hydrating a saved mix", () => {
+    const saved: TrackMixMap = {
+      a: { balance: 0, gain: 0, mute: true, solo: false },
+      b: { balance: 0, gain: 0, mute: true, solo: false },
+    };
+    const hydrated = trackMixReducer(sync(["a", "b", "virtual"]), {
+      fileIds: ["a", "b", "virtual"],
+      saved,
+      type: "hydrate",
+    });
+    expect(hydrated.virtual).toMatchObject({ mute: false, solo: true });
+    expect(hydrated.a).toMatchObject({ mute: true, solo: false });
+    expect(hydrated.b).toMatchObject({ mute: true, solo: false });
+  });
+
+  it("preserves a temporary virtual row across hydrations", () => {
+    let state = sync(["a", "b", "virtual"]);
+    state = trackMixReducer(state, {
+      fileId: "a",
+      fileIds: ["a", "b", "virtual"],
+      type: "toggleMute",
+    });
+    state = trackMixReducer(state, {
+      fileId: "b",
+      fileIds: ["a", "b", "virtual"],
+      type: "toggleMute",
+    });
+    state = trackMixReducer(state, { fileId: "virtual", type: "setGain", value: 6 });
+    const saved: TrackMixMap = {
+      a: { balance: 0, gain: 0, mute: true, solo: false },
+      b: { balance: 0, gain: 0, mute: true, solo: false },
+    };
+    const hydrated = trackMixReducer(state, {
+      fileIds: ["a", "b", "virtual"],
+      saved,
+      type: "hydrate",
+    });
+    expect(hydrated.virtual).toEqual({ balance: 0, gain: 6, mute: false, solo: true });
   });
 });

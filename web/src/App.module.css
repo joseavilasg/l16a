@@ -146,11 +146,11 @@
   grid-template-columns: minmax(0, 1fr) var(--notes-width);
 }
 
-.noNotes {
+.noRight {
   grid-template-columns: var(--library-width) minmax(0, 1fr);
 }
 
-.noLibrary.noNotes {
+.noLibrary.noRight {
   grid-template-columns: minmax(0, 1fr);
 }
 
