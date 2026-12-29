@@ -1,5 +1,12 @@
-import { ChevronDown, ChevronRight, Pencil, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Pencil, X } from "lucide-react";
+import {
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import type { ReviewComment, TrackVersion } from "../../api/review";
 import { formatNoteTime } from "../../lib/time";
 import { Icon } from "../icons/Icon";
@@ -26,6 +33,29 @@ interface RightPanelProps {
   selectedTime: number;
   variant: string;
   subtract: SubtractPanelProps;
+}
+
+const SPLIT_STORAGE_KEY = "l16a.review.split";
+const MIN_SPLIT = 0.25;
+const MAX_SPLIT = 0.75;
+const DEFAULT_SPLIT = 0.5;
+const KEYBOARD_SPLIT_STEP = 0.05;
+
+function clampSplit(value: number): number {
+  return Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, value));
+}
+
+function readStoredSplit(): number {
+  try {
+    const raw = window.localStorage.getItem(SPLIT_STORAGE_KEY);
+    if (raw === null) {
+      return DEFAULT_SPLIT;
+    }
+    const value = Number(raw);
+    return Number.isFinite(value) ? clampSplit(value) : DEFAULT_SPLIT;
+  } catch {
+    return DEFAULT_SPLIT;
+  }
 }
 
 function baseName(path: string): string {
@@ -62,6 +92,11 @@ export function RightPanel({
   const [editingText, setEditingText] = useState("");
   const skipBlurRef = useRef(false);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const [splitRatio, setSplitRatio] = useState(readStoredSplit);
+  const notesSectionRef = useRef<HTMLElement | null>(null);
+  const subtractSectionRef = useRef<HTMLElement | null>(null);
+  const splitDragCleanupRef = useRef<(() => void) | null>(null);
+  const bothSectionsOpen = notesOpen && subtractOpen;
 
   useEffect(() => {
     if (editingId) {
@@ -69,6 +104,92 @@ export function RightPanel({
       editorRef.current?.select();
     }
   }, [editingId]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SPLIT_STORAGE_KEY, splitRatio.toString());
+    } catch {
+      // Storage can be unavailable in private or restricted contexts.
+    }
+  }, [splitRatio]);
+
+  useEffect(() => {
+    return () => {
+      splitDragCleanupRef.current?.();
+    };
+  }, []);
+
+  const updateSplitFromPointer = (clientY: number) => {
+    const notesSection = notesSectionRef.current;
+    const subtractSection = subtractSectionRef.current;
+    if (!notesSection || !subtractSection) {
+      return;
+    }
+    const notesRect = notesSection.getBoundingClientRect();
+    const subtractRect = subtractSection.getBoundingClientRect();
+    const total = notesRect.height + subtractRect.height;
+    if (total <= 0) {
+      return;
+    }
+    setSplitRatio(clampSplit((clientY - notesRect.top) / total));
+  };
+
+  const startSplitDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || !bothSectionsOpen) {
+      return;
+    }
+    event.preventDefault();
+    splitDragCleanupRef.current?.();
+    const pointerId = event.pointerId;
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+      splitDragCleanupRef.current = null;
+    };
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) {
+        return;
+      }
+      updateSplitFromPointer(moveEvent.clientY);
+    };
+    const onPointerUp = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== pointerId) {
+        return;
+      }
+      cleanup();
+    };
+    splitDragCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
+  };
+
+  const handleSplitKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!bothSectionsOpen) {
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setSplitRatio((current) => clampSplit(current - KEYBOARD_SPLIT_STEP));
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setSplitRatio((current) => clampSplit(current + KEYBOARD_SPLIT_STEP));
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setSplitRatio(MIN_SPLIT);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      setSplitRatio(MAX_SPLIT);
+    }
+  };
+
+  const notesSectionStyle = bothSectionsOpen
+    ? ({ "--section-flex": splitRatio.toString() } as CSSProperties)
+    : undefined;
+  const subtractSectionStyle = bothSectionsOpen
+    ? ({ "--section-flex": (1 - splitRatio).toString() } as CSSProperties)
+    : undefined;
 
   const general = comments.filter((comment) => comment.time_seconds === null);
   const ordered = comments
@@ -201,7 +322,12 @@ export function RightPanel({
 
   return (
     <aside className={styles.root} hidden={hidden}>
-      <section className={`${styles.section} ${notesOpen ? "" : styles.sectionClosed}`}>
+      <section
+        className={`${styles.section} ${notesOpen ? "" : styles.sectionClosed}`}
+        data-testid="notes-section"
+        ref={notesSectionRef}
+        style={notesSectionStyle}
+      >
         <button
           aria-expanded={notesOpen}
           className={styles.sectionHeader}
@@ -210,7 +336,6 @@ export function RightPanel({
         >
           <span>{variant} notes</span>
           <em>{comments.length > 0 ? comments.length.toString() : ""}</em>
-          <Icon icon={notesOpen ? ChevronDown : ChevronRight} size="sm" />
         </button>
         <div className={`${styles.sectionBody} ${styles.notesBody}`} hidden={!notesOpen}>
           {saveStatus !== "idle" ? (
@@ -226,7 +351,9 @@ export function RightPanel({
           ) : null}
           <div className={styles.notesScroll}>
             {comments.length === 0 ? (
-              <p className={styles.empty}>No comments yet for this variant.</p>
+              <p className={`${styles.empty} ${styles.notesEmpty}`}>
+                No comments yet for this variant.
+              </p>
             ) : (
               <div className={styles.noteSections}>
                 {general.length > 0 ? (
@@ -262,7 +389,7 @@ export function RightPanel({
                   ? `Note at ${formatNoteTime(selectedTime)}, then Ctrl+Enter`
                   : "General note, then Ctrl+Enter"
               }
-              rows={3}
+              rows={2}
               value={draft}
             />
             <div className={styles.composerRow}>
@@ -298,7 +425,35 @@ export function RightPanel({
         </div>
       </section>
 
-      <section className={`${styles.section} ${subtractOpen ? "" : styles.sectionClosed}`}>
+      {/* biome-ignore lint/a11y/useSemanticElements: horizontal separator widget with pointer drag and keyboard resize */}
+      <div
+        aria-disabled={!bothSectionsOpen}
+        aria-label="Resize notes and subtract"
+        aria-orientation="horizontal"
+        aria-valuemax={Math.round(MAX_SPLIT * 100)}
+        aria-valuemin={Math.round(MIN_SPLIT * 100)}
+        aria-valuenow={Math.round(splitRatio * 100)}
+        className={`${styles.splitter} ${bothSectionsOpen ? "" : styles.splitterDisabled}`}
+        onDoubleClick={(event) => {
+          if (!bothSectionsOpen) {
+            return;
+          }
+          event.preventDefault();
+          setSplitRatio(DEFAULT_SPLIT);
+        }}
+        onKeyDown={handleSplitKeyDown}
+        onPointerDown={startSplitDrag}
+        role="separator"
+        tabIndex={bothSectionsOpen ? 0 : -1}
+        title="Drag to resize; double-click to reset"
+      />
+
+      <section
+        className={`${styles.section} ${subtractOpen ? "" : styles.sectionClosed}`}
+        data-testid="subtract-section"
+        ref={subtractSectionRef}
+        style={subtractSectionStyle}
+      >
         <button
           aria-expanded={subtractOpen}
           className={styles.sectionHeader}
@@ -309,9 +464,8 @@ export function RightPanel({
           <em>
             + {subtract.add.length.toString()} · − {subtract.subtract.length.toString()}
           </em>
-          <Icon icon={subtractOpen ? ChevronDown : ChevronRight} size="sm" />
         </button>
-        <div className={styles.sectionBody} hidden={!subtractOpen}>
+        <div className={`${styles.sectionBody} ${styles.subtractBody}`} hidden={!subtractOpen}>
           <SubtractPanel {...subtract} />
         </div>
       </section>

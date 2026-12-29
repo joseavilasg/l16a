@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RightPanel } from "./RightPanel";
 import type { SubtractPanelProps } from "./SubtractPanel";
 
@@ -51,6 +51,10 @@ function renderPanel(overrides: Partial<Parameters<typeof RightPanel>[0]> = {}) 
 }
 
 describe("RightPanel", () => {
+  beforeEach(() => {
+    window.localStorage.removeItem("l16a.review.split");
+  });
+
   it("renders notes, subtraction and the final version empty state", () => {
     renderPanel();
 
@@ -184,6 +188,69 @@ describe("RightPanel", () => {
     expect(screen.getByRole("heading", { name: "On the timeline" })).toBeInTheDocument();
     expect(screen.getByText("SW · Instrumental")).toBeInTheDocument();
     expect(screen.getByText("General note").closest("li")).toHaveClass(/commentActive/);
+  });
+
+  it("resizes the open sections with the splitter and persists the ratio", () => {
+    const { unmount } = renderPanel();
+    const notesSection = screen.getByTestId("notes-section");
+    const subtractSection = screen.getByTestId("subtract-section");
+    Object.defineProperty(notesSection, "getBoundingClientRect", {
+      value: () => ({
+        bottom: 400,
+        height: 400,
+        left: 0,
+        right: 360,
+        top: 0,
+        width: 360,
+        x: 0,
+        y: 0,
+      }),
+    });
+    Object.defineProperty(subtractSection, "getBoundingClientRect", {
+      value: () => ({
+        bottom: 800,
+        height: 391,
+        left: 0,
+        right: 360,
+        top: 409,
+        width: 360,
+        x: 0,
+        y: 0,
+      }),
+    });
+    const separator = screen.getByRole("separator", { name: "Resize notes and subtract" });
+    expect(separator).toHaveAttribute("aria-valuenow", "50");
+
+    fireEvent.pointerDown(separator, { button: 0, clientY: 400, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientY: 600, pointerId: 1 });
+    fireEvent.pointerUp(window, { clientY: 600, pointerId: 1 });
+    expect(separator).toHaveAttribute("aria-valuenow", "75");
+    expect(window.localStorage.getItem("l16a.review.split")).toBe("0.75");
+
+    fireEvent.keyDown(separator, { key: "ArrowUp" });
+    expect(separator).toHaveAttribute("aria-valuenow", "70");
+    fireEvent.keyDown(separator, { key: "Home" });
+    expect(separator).toHaveAttribute("aria-valuenow", "25");
+
+    fireEvent.doubleClick(separator);
+    expect(separator).toHaveAttribute("aria-valuenow", "50");
+    expect(window.localStorage.getItem("l16a.review.split")).toBe("0.5");
+
+    unmount();
+    window.localStorage.setItem("l16a.review.split", "0.25");
+    renderPanel();
+    expect(screen.getByRole("separator", { name: "Resize notes and subtract" })).toHaveAttribute(
+      "aria-valuenow",
+      "25",
+    );
+  });
+
+  it("disables the splitter when one section is closed", () => {
+    renderPanel({ subtractOpen: false });
+    const separator = screen.getByRole("separator", { name: "Resize notes and subtract" });
+    expect(separator).toHaveAttribute("aria-disabled", "true");
+    expect(separator).toHaveAttribute("tabindex", "-1");
+    expect(screen.getByTestId("notes-section")).not.toHaveStyle({ "--section-flex": "0.5" });
   });
 
   it("shows the final version file and toggles both sections", async () => {

@@ -1,8 +1,20 @@
 .root {
   display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+.scroll {
+  display: flex;
+  flex: 1 1 0;
   flex-direction: column;
   gap: var(--space-2);
-  min-width: 0;
+  min-height: 0;
+  padding: var(--space-2) var(--panel-inline-padding);
+  overflow-y: auto;
 }
 
 .groups {
@@ -176,11 +188,16 @@
 
 .actions {
   display: flex;
+  flex: none;
   gap: var(--space-1);
   align-items: center;
+  padding: var(--panel-compose-padding);
+  background: var(--color-surface);
+  border-top: var(--notes-border);
 }
 
 .createButton {
+  flex: 1 1 0;
   padding: var(--space-1) var(--space-2);
   font-size: var(--text-xs);
   font-weight: var(--font-weight-bold);

@@ -15,11 +15,10 @@
 
 .section {
   display: flex;
-  flex: 1 1 0;
+  flex: var(--section-flex, 1) 1 0;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  border-bottom: var(--button-border);
 }
 
 .sectionClosed {
@@ -31,15 +30,16 @@
   flex: none;
   gap: var(--space-2);
   align-items: center;
-  height: calc(var(--library-title-size) + 2 * var(--library-header-padding));
-  padding: var(--library-header-padding) var(--panel-padding);
-  font-size: var(--library-title-size);
-  font-weight: var(--font-weight-heading);
+  min-height: calc(var(--panel-header-font-size) + 2 * var(--panel-header-padding));
+  padding: var(--panel-header-padding);
+  font-size: var(--panel-header-font-size);
+  font-weight: var(--panel-header-font-weight);
   line-height: 1;
-  color: var(--color-text);
+  color: var(--panel-header-color);
   text-align: left;
+  text-transform: uppercase;
   cursor: pointer;
-  background: var(--color-surface);
+  background: var(--panel-header-bg);
   border: 0;
 }
 
@@ -50,7 +50,8 @@
 .sectionHeader em {
   font-style: normal;
   font-weight: var(--font-weight-regular);
-  color: var(--color-text-muted);
+  color: inherit;
+  opacity: 0.85;
 }
 
 .sectionBody {
@@ -59,7 +60,7 @@
   flex-direction: column;
   gap: var(--space-2);
   min-height: 0;
-  padding: var(--panel-padding);
+  padding: var(--panel-inline-padding);
   overflow-y: auto;
 }
 
@@ -73,13 +74,46 @@
   overflow: hidden;
 }
 
+.subtractBody {
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.splitter {
+  flex: none;
+  height: var(--panel-splitter-height);
+  touch-action: none;
+  cursor: row-resize;
+  background: var(--panel-splitter-bg);
+  border-block: var(--panel-splitter-border);
+}
+
+.splitter:hover,
+.splitter:focus-visible {
+  background: var(--panel-splitter-active-bg);
+}
+
+.splitter:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
+.splitterDisabled {
+  cursor: default;
+}
+
+.splitterDisabled:hover {
+  background: var(--panel-splitter-bg);
+}
+
 .notesScroll {
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: 0;
   min-height: 0;
-  padding: var(--space-2) var(--panel-padding);
+  padding: 0;
   overflow-y: auto;
 }
 
@@ -87,12 +121,7 @@
   display: flex;
   flex: none;
   justify-content: flex-end;
-  padding: var(--space-1) var(--panel-padding) 0;
-}
-
-.finalTitle {
-  margin: 0;
-  font-weight: var(--notes-title-weight);
+  padding: var(--space-1) var(--panel-inline-padding) 0;
 }
 
 .status {
@@ -104,6 +133,23 @@
   color: var(--color-danger);
 }
 
+.noteSections {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.noteSectionTitle {
+  padding: var(--panel-subheader-padding);
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-bold);
+  color: var(--panel-subheader-color);
+  text-transform: uppercase;
+  background: var(--panel-subheader-bg);
+  border-bottom: var(--panel-subheader-border);
+}
+
 .commentList {
   display: flex;
   flex-direction: column;
@@ -113,29 +159,13 @@
   list-style: none;
 }
 
-.noteSections {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.noteSectionTitle {
-  padding: var(--space-1) var(--space-2);
-  margin: 0 0 var(--space-1);
-  font-size: var(--text-xs);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-accent-contrast);
-  text-transform: uppercase;
-  background: var(--color-text);
-}
-
 .comment {
   position: relative;
   display: flex;
   gap: var(--space-2);
   align-items: flex-start;
-  padding: var(--space-2) 0;
-  border-bottom: var(--button-border);
+  padding: var(--space-2) var(--panel-inline-padding);
+  border-bottom: 1px solid var(--panel-row-border-color);
 }
 
 .commentContent {
@@ -148,9 +178,6 @@
 
 .commentActive {
   background: var(--subtract-zone-waiting-bg);
-  box-shadow:
-    calc(-1 * var(--panel-padding)) 0 0 var(--subtract-zone-waiting-bg),
-    var(--panel-padding) 0 0 var(--subtract-zone-waiting-bg);
 }
 
 .commentMeta {
@@ -213,12 +240,16 @@
   color: var(--color-text-muted);
 }
 
+.notesEmpty {
+  padding: var(--space-2) var(--panel-inline-padding);
+}
+
 .noteTextarea {
   width: 100%;
   padding: var(--space-1) var(--space-2);
   font: inherit;
   color: var(--color-text);
-  resize: vertical;
+  resize: none;
   background: var(--color-surface);
   border: var(--button-border);
   border-radius: var(--radius-control);
@@ -229,8 +260,8 @@
   flex: none;
   flex-direction: column;
   gap: var(--space-1);
-  padding: var(--space-2) var(--panel-padding);
-  border-top: var(--button-border);
+  padding: var(--panel-compose-padding);
+  border-top: var(--notes-border);
 }
 
 .composerRow {
@@ -259,8 +290,8 @@
 }
 
 .timestampToggleActive {
-  color: var(--color-accent-contrast);
-  background: var(--color-text);
+  color: var(--color-text);
+  background: var(--color-surface);
 }
 
 .trackSelect {
@@ -281,16 +312,23 @@
   padding: var(--final-card-padding);
   color: var(--final-card-color);
   background: var(--final-card-bg);
+  border-top: var(--notes-border);
 }
 
 .finalTitle {
+  padding: var(--space-2);
+  margin: 0;
   font-size: var(--text-md);
+  font-weight: var(--notes-title-weight);
+  color: var(--final-card-banner-color);
+  background: var(--final-card-banner-bg);
 }
 
 .finalFile {
-  margin: 0;
+  margin: var(--space-2) 0 0;
   font-size: var(--text-xs);
   font-weight: var(--font-weight-bold);
+  color: var(--final-card-color);
   overflow-wrap: anywhere;
 }
 
@@ -305,7 +343,14 @@
     flex: none;
   }
 
-  .sectionBody {
+  .sectionBody,
+  .notesBody,
+  .notesScroll,
+  .subtractBody {
     overflow: visible;
+  }
+
+  .splitter {
+    display: none;
   }
 }

@@ -238,42 +238,80 @@ export function SubtractPanel({
 
   return (
     <div className={styles.root}>
-      <div className={styles.groups}>
-        {renderGroup("add")}
-        {renderGroup("subtract")}
-      </div>
-      <div className={styles.picker}>
-        <select
-          aria-label="Choose a term"
-          className={styles.select}
-          disabled={busy}
-          onChange={(event) => setPickedTerm(event.target.value)}
-          value={pickedTerm}
-        >
-          <option value="">Choose a term</option>
-          {termOptions.map((option) => (
-            <option key={option.id} value={option.id}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-        <div className={styles.pickerActions}>
-          <button
-            className={styles.smallButton}
-            disabled={busy || !pickedTerm}
-            onClick={() => addPicked("add")}
-            type="button"
+      <div className={styles.scroll}>
+        <div className={styles.groups}>
+          {renderGroup("add")}
+          {renderGroup("subtract")}
+        </div>
+        <div className={styles.picker}>
+          <select
+            aria-label="Choose a term"
+            className={styles.select}
+            disabled={busy}
+            onChange={(event) => setPickedTerm(event.target.value)}
+            value={pickedTerm}
           >
-            Add term
-          </button>
-          <button
-            className={styles.smallButton}
-            disabled={busy || !pickedTerm}
-            onClick={() => addPicked("subtract")}
-            type="button"
-          >
-            Subtract term
-          </button>
+            <option value="">Choose a term</option>
+            {termOptions.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          <div className={styles.pickerActions}>
+            <button
+              className={styles.smallButton}
+              disabled={busy || !pickedTerm}
+              onClick={() => addPicked("add")}
+              type="button"
+            >
+              Add term
+            </button>
+            <button
+              className={styles.smallButton}
+              disabled={busy || !pickedTerm}
+              onClick={() => addPicked("subtract")}
+              type="button"
+            >
+              Subtract term
+            </button>
+          </div>
+        </div>
+        <div className={styles.status} role={error ? "alert" : "status"}>
+          {busy ? "Computing..." : (error ?? validation ?? "")}
+        </div>
+        <div className={styles.formulas}>
+          <h3 className={styles.formulasTitle}>Saved formulas · {formulas.length.toString()}</h3>
+          {formulas.length === 0 ? (
+            <span className={styles.empty}>Results you create are saved here</span>
+          ) : (
+            formulas.map((formula) => {
+              const name =
+                formula.name ?? automaticFormulaName(formula.add, formula.subtract, labelFor);
+              return (
+                <div className={styles.formula} key={formula.id}>
+                  <span title={name}>{name}</span>
+                  <button
+                    className={styles.smallButton}
+                    disabled={busy}
+                    onClick={() => onOpenFormula(formula.id)}
+                    type="button"
+                  >
+                    Open
+                  </button>
+                  <button
+                    aria-label={`Delete formula ${name}`}
+                    className={`${styles.termButton} ${styles.termAction}`}
+                    disabled={busy}
+                    onClick={() => onDeleteFormula(formula.id)}
+                    type="button"
+                  >
+                    <Icon icon={X} size="xs" />
+                  </button>
+                </div>
+              );
+            })
+          )}
         </div>
       </div>
       <div className={styles.actions}>
@@ -293,42 +331,6 @@ export function SubtractPanel({
           <button className={styles.smallButton} disabled={busy} onClick={onClear} type="button">
             {editingFormulaId ? "Cancel edit" : "Clear"}
           </button>
-        )}
-      </div>
-      <div className={styles.status} role={error ? "alert" : "status"}>
-        {busy ? "Computing..." : (error ?? validation ?? "")}
-      </div>
-      <div className={styles.formulas}>
-        <h3 className={styles.formulasTitle}>Saved formulas · {formulas.length.toString()}</h3>
-        {formulas.length === 0 ? (
-          <span className={styles.empty}>Results you create are saved here</span>
-        ) : (
-          formulas.map((formula) => {
-            const name =
-              formula.name ?? automaticFormulaName(formula.add, formula.subtract, labelFor);
-            return (
-              <div className={styles.formula} key={formula.id}>
-                <span title={name}>{name}</span>
-                <button
-                  className={styles.smallButton}
-                  disabled={busy}
-                  onClick={() => onOpenFormula(formula.id)}
-                  type="button"
-                >
-                  Open
-                </button>
-                <button
-                  aria-label={`Delete formula ${name}`}
-                  className={`${styles.termButton} ${styles.termAction}`}
-                  disabled={busy}
-                  onClick={() => onDeleteFormula(formula.id)}
-                  type="button"
-                >
-                  <Icon icon={X} size="xs" />
-                </button>
-              </div>
-            );
-          })
         )}
       </div>
     </div>
