@@ -10,6 +10,10 @@
     "streetsidesoftware.code-spell-checker",
     "ms-vscode.makefile-tools",
     "usernamehw.errorlens",
-    "eamodio.gitlens"
+    "eamodio.gitlens",
+    "biomejs.biome",
+    "yoavbls.pretty-ts-errors",
+    "vitest.explorer",
+    "clinyong.vscode-css-modules"
   ]
 }
