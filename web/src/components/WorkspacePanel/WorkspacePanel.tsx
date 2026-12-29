@@ -3,6 +3,7 @@ import {
   ChevronRight,
   FastForward,
   Maximize2,
+  MessageSquare,
   Minus,
   Pause,
   Pencil,
@@ -31,9 +32,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { audioUrl, type ReviewFile } from "../../api/review";
+import { audioUrl, type ReviewComment, type ReviewFile } from "../../api/review";
 import { WorkspaceMixer } from "../../audio/mixer";
 import { modelInfo, type ReviewVariant, trackDisplayLabel } from "../../lib/catalog";
+import { formatNoteTime, snapTimeToSample } from "../../lib/time";
 import { Icon } from "../icons/Icon";
 import { DEFAULT_TRACK_MIX_STATE, type TrackMixMap } from "./trackMix";
 import { useTrackMix } from "./useTrackMix";
@@ -69,6 +71,9 @@ interface WorkspacePanelProps {
   onDropFileId: (fileId: string) => void;
   onSelectionTimeChange?: (timeSeconds: number) => void;
   onSelectionChange?: (fileIds: string[]) => void;
+  comments?: ReviewComment[];
+  onSelectComment?: (timeSeconds: number) => void;
+  onMoveComment?: (commentId: string, timeSeconds: number) => void;
   onEditVirtual?: (fileId: string) => void;
   onRenameVirtual?: (fileId: string, name: string) => void;
   audioUrls?: Record<string, string>;
@@ -86,6 +91,19 @@ type PlaybackState = "stopped" | "playing" | "paused";
 interface LoopBox {
   left: number;
   width: number;
+}
+
+interface CommentGuide {
+  id: string;
+  percent: number;
+}
+
+interface CommentDrag {
+  id: string;
+  moved: boolean;
+  originalTime: number;
+  startX: number;
+  time: number;
 }
 
 const EMPTY_MIX: TrackMixMap = {};
@@ -207,6 +225,7 @@ interface TrackRowProps {
   visibleSpan: number;
   currentTime: number;
   anchorPercent: number | null;
+  commentGuides: CommentGuide[];
   displayScale: number;
   loopStyle: CSSProperties | null;
   onSelect: (event?: SelectionModifiers) => void;
@@ -238,6 +257,7 @@ function TrackRow({
   visibleSpan,
   currentTime,
   anchorPercent,
+  commentGuides,
   displayScale,
   loopStyle,
   onSelect,
@@ -575,6 +595,13 @@ function TrackRow({
             <div className={styles.waveMessage}>Loading waveform...</div>
           )}
           {loopStyle ? <div className={styles.rowLoop} style={loopStyle} /> : null}
+          {commentGuides.map((guide) => (
+            <div
+              className={styles.commentGuide}
+              key={`comment-guide-${guide.id}`}
+              style={{ left: `${guide.percent}%` }}
+            />
+          ))}
           {anchorPercent !== null ? (
             <div className={styles.anchorMarker} style={{ left: `${anchorPercent}%` }} />
           ) : null}
@@ -618,6 +645,9 @@ export function WorkspacePanel({
   onEditVirtual,
   onRenameVirtual,
   audioUrls,
+  comments = [],
+  onMoveComment,
+  onSelectComment,
   seekRequest = null,
   selectFileRequest = null,
 }: WorkspacePanelProps) {
@@ -664,6 +694,10 @@ export function WorkspacePanel({
   const timelineRef = useRef<HTMLElement | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const loopDragStartRef = useRef<number | null>(null);
+  const commentDragRef = useRef<CommentDrag | null>(null);
+  const commentDragCleanupRef = useRef<(() => void) | null>(null);
+  const suppressCommentClickRef = useRef<string | null>(null);
+  const [draggingComment, setDraggingComment] = useState<{ id: string; time: number } | null>(null);
   const previousWorkspaceRef = useRef(activeWorkspaceId);
   const previousTimeRef = useRef(0);
   const viewRef = useRef({ duration: 0, minSpan: 0, visibleSpan: 180, visibleStart: 0 });
@@ -675,6 +709,12 @@ export function WorkspacePanel({
     selectEnd: () => {},
     selectStart: () => {},
   });
+
+  useEffect(() => {
+    return () => {
+      commentDragCleanupRef.current?.();
+    };
+  }, []);
 
   useEffect(() => {
     if (files.length === 0) {
@@ -920,20 +960,29 @@ export function WorkspacePanel({
     [duration, visibleSpan, visibleStart],
   );
 
-  const moveTo = (time: number, repositionPlayback: boolean) => {
-    const next = clamp(time, 0, duration);
+  const revealTime = (time: number, center: boolean) => {
+    if (time >= visibleStart && time <= visibleStart + visibleSpan) {
+      return;
+    }
+    setVisibleStart(
+      clamp(center ? time - visibleSpan / 2 : time, 0, Math.max(0, duration - visibleSpan)),
+    );
+  };
+
+  const moveTo = (time: number, repositionPlayback: boolean, center = false) => {
+    const next = clamp(snapTimeToSample(time, sampleRate), 0, duration);
     setAnchorTime(next);
     if (!repositionPlayback) {
       if (playbackState !== "stopped") {
         return;
       }
-      showTime(next);
+      revealTime(next, center);
       previousTimeRef.current = next;
       setCurrentTime(next);
       mixer.seek(next);
       return;
     }
-    showTime(next);
+    revealTime(next, center);
     previousTimeRef.current = next;
     setCurrentTime(next);
     mixer.seek(next);
@@ -958,7 +1007,7 @@ export function WorkspacePanel({
       return;
     }
     appliedSeekTokenRef.current = seekRequest.token;
-    moveTo(seekRequest.time, true);
+    moveTo(seekRequest.time, true, true);
   }, [seekRequest]);
 
   const startPlayback = (startAt: number) => {
@@ -1260,6 +1309,99 @@ export function WorkspacePanel({
     return clamp(visibleStart + fraction * visibleSpan, 0, duration);
   };
 
+  const commentVisiblePercent = (timeSeconds: number): number | null => {
+    if (timeSeconds < visibleStart || timeSeconds > visibleStart + visibleSpan) {
+      return null;
+    }
+    return ((timeSeconds - visibleStart) / visibleSpan) * 100;
+  };
+
+  const commentGuides: CommentGuide[] = comments.flatMap((comment) => {
+    const effectiveTime =
+      draggingComment?.id === comment.id ? draggingComment.time : comment.time_seconds;
+    const percent = commentVisiblePercent(effectiveTime);
+    return percent === null ? [] : [{ id: comment.id, percent }];
+  });
+
+  const startCommentDrag = (
+    comment: ReviewComment,
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) => {
+    if (event.button !== 0) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    commentDragCleanupRef.current?.();
+    const pointerId = event.pointerId;
+    const drag: CommentDrag = {
+      id: comment.id,
+      moved: false,
+      originalTime: comment.time_seconds,
+      startX: event.clientX,
+      time: comment.time_seconds,
+    };
+    commentDragRef.current = drag;
+    setDraggingComment({ id: comment.id, time: comment.time_seconds });
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+      commentDragCleanupRef.current = null;
+    };
+    const onMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId || commentDragRef.current !== drag) {
+        return;
+      }
+      if (Math.abs(moveEvent.clientX - drag.startX) > 3) {
+        drag.moved = true;
+      }
+      drag.time = clamp(snapTimeToSample(pointerTime(moveEvent.clientX), sampleRate), 0, duration);
+      setDraggingComment({ id: comment.id, time: drag.time });
+    };
+    const onPointerUp = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== pointerId || commentDragRef.current !== drag) {
+        return;
+      }
+      cleanup();
+      commentDragRef.current = null;
+      setDraggingComment(null);
+      if (!drag.moved) {
+        return;
+      }
+      suppressCommentClickRef.current = comment.id;
+      window.setTimeout(() => {
+        if (suppressCommentClickRef.current === comment.id) {
+          suppressCommentClickRef.current = null;
+        }
+      }, 0);
+      const snapped = clamp(snapTimeToSample(drag.time, sampleRate), 0, duration);
+      if (snapped !== drag.originalTime) {
+        onMoveComment?.(comment.id, snapped);
+      }
+    };
+    const onPointerCancel = (cancelEvent: PointerEvent) => {
+      if (cancelEvent.pointerId !== pointerId || commentDragRef.current !== drag) {
+        return;
+      }
+      cleanup();
+      commentDragRef.current = null;
+      setDraggingComment(null);
+    };
+    commentDragCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+  };
+
+  const handleCommentClick = (comment: ReviewComment) => {
+    if (suppressCommentClickRef.current === comment.id) {
+      suppressCommentClickRef.current = null;
+      return;
+    }
+    onSelectComment?.(comment.time_seconds);
+  };
+
   const startLoopDrag = (event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0) {
       return;
@@ -1321,6 +1463,7 @@ export function WorkspacePanel({
       <TrackRow
         anchorPercent={selectedFileId === file.id ? anchorPercent : null}
         balanced={state.balance}
+        commentGuides={commentGuides}
         currentTime={currentTime}
         displayScale={waveformScale}
         file={file}
@@ -1592,6 +1735,34 @@ export function WorkspacePanel({
               {anchorPercent !== null ? (
                 <div className={styles.anchorRulerMarker} style={{ left: `${anchorPercent}%` }} />
               ) : null}
+              {comments.map((comment) => {
+                const effectiveTime =
+                  draggingComment?.id === comment.id ? draggingComment.time : comment.time_seconds;
+                const percent = commentVisiblePercent(effectiveTime);
+                if (percent === null) {
+                  return null;
+                }
+                const dragging = draggingComment?.id === comment.id;
+                return (
+                  <button
+                    aria-label={`Comment at ${formatNoteTime(effectiveTime)}: ${comment.text}`}
+                    className={`${styles.commentMarker} ${
+                      dragging ? styles.commentMarkerDragging : ""
+                    }`}
+                    key={comment.id}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      handleCommentClick(comment);
+                    }}
+                    onPointerDown={(event) => startCommentDrag(comment, event)}
+                    style={{ left: `${percent}%` }}
+                    title={`${formatNoteTime(effectiveTime)} - ${comment.text}`}
+                    type="button"
+                  >
+                    <Icon icon={MessageSquare} size="xs" />
+                  </button>
+                );
+              })}
             </section>
           </div>
 

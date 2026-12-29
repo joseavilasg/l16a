@@ -60,7 +60,7 @@ describe("RightPanel", () => {
     expect(screen.getByText("Create result")).toBeInTheDocument();
     expect(screen.getByLabelText("Add note")).toHaveAttribute(
       "placeholder",
-      "Note at 00:00.000, then Enter",
+      "Note at 00:00.000000, then Enter",
     );
   });
 
@@ -69,7 +69,7 @@ describe("RightPanel", () => {
 
     expect(screen.getByLabelText("Add note")).toHaveAttribute(
       "placeholder",
-      "Note at 01:11.205, then Enter",
+      "Note at 01:11.205000, then Enter",
     );
   });
 
@@ -100,8 +100,8 @@ describe("RightPanel", () => {
       onSelectComment,
     });
 
-    const times = screen.getAllByRole("button", { name: /^\d\d:\d\d\.\d\d\d$/ });
-    expect(times.map((item) => item.textContent)).toEqual(["00:05.500", "00:30.000"]);
+    const times = screen.getAllByRole("button", { name: /^\d\d:\d\d\.\d{6}$/ });
+    expect(times.map((item) => item.textContent)).toEqual(["00:05.500000", "00:30.000000"]);
     await user.click(times[1] as HTMLElement);
     expect(onSelectComment).toHaveBeenCalledWith(30);
   });
@@ -130,22 +130,22 @@ describe("RightPanel", () => {
       onEditComment,
     });
 
-    await user.click(screen.getByRole("button", { name: "Delete note 00:12.500" }));
+    await user.click(screen.getByRole("button", { name: "Delete note 00:12.500000" }));
     expect(onDeleteComment).toHaveBeenCalledWith("c1");
 
     await user.dblClick(screen.getByText("Old text"));
-    const editor = screen.getByLabelText("Edit note 00:12.500 text");
+    const editor = screen.getByLabelText("Edit note 00:12.500000 text");
     expect(editor).toHaveValue("Old text");
     await user.clear(editor);
     await user.type(editor, "New text{Enter}");
     expect(onEditComment).toHaveBeenCalledWith("c1", "New text");
-    expect(screen.queryByLabelText("Edit note 00:12.500 text")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Edit note 00:12.500000 text")).not.toBeInTheDocument();
 
     await user.dblClick(screen.getByText("Old text"));
-    const secondEditor = screen.getByLabelText("Edit note 00:12.500 text");
+    const secondEditor = screen.getByLabelText("Edit note 00:12.500000 text");
     await user.clear(secondEditor);
     await user.type(secondEditor, "Discard{Escape}");
-    expect(screen.queryByLabelText("Edit note 00:12.500 text")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Edit note 00:12.500000 text")).not.toBeInTheDocument();
     expect(onEditComment).toHaveBeenCalledTimes(1);
   });
 

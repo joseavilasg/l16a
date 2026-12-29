@@ -920,6 +920,18 @@ function ReviewShell() {
     updateActiveComments((comments) => comments.filter((comment) => comment.id !== commentId));
   };
 
+  const moveComment = (commentId: string, timeSeconds: number) => {
+    if (!Number.isFinite(timeSeconds)) {
+      return;
+    }
+    const clamped = Math.max(0, timeSeconds);
+    updateActiveComments((comments) =>
+      comments.map((comment) =>
+        comment.id === commentId ? { ...comment, time_seconds: clamped } : comment,
+      ),
+    );
+  };
+
   const selectCommentTime = (timeSeconds: number) => {
     seekTokenRef.current += 1;
     setSeekRequest({ time: timeSeconds, token: seekTokenRef.current });
@@ -1502,17 +1514,20 @@ function ReviewShell() {
         <WorkspacePanel
           activeWorkspaceId={activeWorkspaceId}
           audioUrls={virtualAudioUrls}
+          comments={activeComments}
           files={workspaceFiles}
           finalFileId={finalFileId}
           onDropFileId={addFileById}
           onEditVirtual={editVirtual}
           onMixChange={updateActiveMix}
+          onMoveComment={moveComment}
           onNewWorkspace={newWorkspace}
           onRemoveFile={removeFileFromWorkspace}
           onRemoveGroup={removeChannelGroup}
           onRemoveWorkspace={removeWorkspace}
           onRenameVirtual={renameVirtual}
           onRenameWorkspace={renameWorkspace}
+          onSelectComment={selectCommentTime}
           onSelectionChange={setSelectedRowIds}
           onSelectionTimeChange={setSelectedTime}
           onSelectWorkspace={(id) => {

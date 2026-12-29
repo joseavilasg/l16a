@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronRight, Pencil, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ReviewComment, TrackVersion } from "../../api/review";
+import { formatNoteTime } from "../../lib/time";
 import { Icon } from "../icons/Icon";
 import styles from "./RightPanel.module.css";
 import { SubtractPanel, type SubtractPanelProps } from "./SubtractPanel";
@@ -27,13 +28,6 @@ interface RightPanelProps {
 
 function baseName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
-}
-
-export function formatNoteTime(seconds: number): string {
-  const safe = Math.max(0, seconds);
-  const minutes = Math.floor(safe / 60);
-  const rest = safe - minutes * 60;
-  return `${minutes.toString().padStart(2, "0")}:${rest.toFixed(3).padStart(6, "0")}`;
 }
 
 export function RightPanel({

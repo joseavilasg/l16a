@@ -843,6 +843,51 @@ describe("WorkspacePanel", () => {
     fireEvent.doubleClick(ruler);
   });
 
+  it("renders comment markers on the ruler, seeks on click and moves them by drag", async () => {
+    const onSelectComment = vi.fn();
+    const onMoveComment = vi.fn();
+    const comments = [
+      { id: "c1", text: "Lead entry", time_seconds: 0.5 },
+      { id: "c2", text: "Outside the window", time_seconds: 300 },
+    ];
+    const { container } = renderPanel({ comments, onMoveComment, onSelectComment });
+    await screen.findAllByTestId("waveform");
+    await waitFor(() => expect(screen.getByTestId("ruler-end-label")).toHaveTextContent("00:02.0"));
+    const ruler = screen.getByLabelText("Loop selection ruler");
+    Object.defineProperty(ruler, "getBoundingClientRect", {
+      value: () => ({
+        bottom: 28,
+        height: 28,
+        left: 0,
+        right: 200,
+        toJSON: () => ({}),
+        top: 0,
+        width: 200,
+        x: 0,
+        y: 0,
+      }),
+    });
+
+    const marker = screen.getByRole("button", { name: "Comment at 00:00.500000: Lead entry" });
+    expect(screen.queryByRole("button", { name: /Outside the window/ })).not.toBeInTheDocument();
+    expect(container.querySelectorAll('[class*="commentGuide"]')).toHaveLength(2);
+
+    fireEvent.click(marker);
+    expect(onSelectComment).toHaveBeenCalledWith(0.5);
+
+    fireEvent.pointerDown(marker, { button: 0, clientX: 50, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 150.003, pointerId: 1 });
+    expect(
+      screen.getByRole("button", { name: "Comment at 00:01.500021: Lead entry" }),
+    ).toBeInTheDocument();
+    fireEvent.pointerUp(window, { clientX: 150.003, pointerId: 1 });
+    expect(onMoveComment).toHaveBeenCalledWith("c1", 72001 / 48000);
+    expect(screen.getByRole("button", { name: "Loop region" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+
   it("coalesces multiple wheel zoom events into one animation frame", async () => {
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal(
