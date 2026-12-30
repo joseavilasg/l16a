@@ -42,6 +42,32 @@ function normalizeText(value: string): string {
   return value.trim().toLowerCase();
 }
 
+interface TrackIdentity {
+  explicit?: boolean;
+  isrc?: string | null;
+  title: string;
+}
+
+function explicitKey(explicit: boolean | undefined): string {
+  return explicit ? "explicit" : "clean";
+}
+
+function sameTrack(left: TrackIdentity, right: TrackIdentity): boolean {
+  const leftIsrc = (left.isrc ?? "").trim().toUpperCase();
+  const rightIsrc = (right.isrc ?? "").trim().toUpperCase();
+  if (leftIsrc && rightIsrc) {
+    return leftIsrc === rightIsrc && Boolean(left.explicit) === Boolean(right.explicit);
+  }
+  return (
+    normalizeText(left.title) === normalizeText(right.title) &&
+    Boolean(left.explicit) === Boolean(right.explicit)
+  );
+}
+
+function explicitMapKey(value: string, explicit: boolean | undefined): string {
+  return `${value}|${explicitKey(explicit)}`;
+}
+
 function addCandidate(
   map: Map<string, SourceSearchCandidate[]>,
   key: string,
@@ -407,12 +433,10 @@ export function SourcesPage() {
     if (!selectedRelease) {
       return [];
     }
-    const existingTitles = new Set(
-      [...(workspace?.tracks ?? []), ...draftTracks].map((track) => normalizeText(track.title)),
-    );
+    const existingTracks = [...(workspace?.tracks ?? []), ...draftTracks];
     return buildReleaseTrackGroups(selectedRelease, albumDetails).map((row) => ({
       ...row,
-      alreadyInWorkspace: existingTitles.has(normalizeText(row.title)),
+      alreadyInWorkspace: existingTracks.some((track) => sameTrack(track, row)),
       selectionKey: `${selectedRelease.key}:${row.key}`,
     }));
   }, [albumDetails, draftTracks, selectedRelease, workspace]);
@@ -422,8 +446,8 @@ export function SourcesPage() {
     const byTitle = new Map<string, SourceSearchCandidate[]>();
     for (const release of releases) {
       for (const row of buildReleaseTrackGroups(release, albumDetails)) {
-        const isrcKey = row.isrc.trim().toUpperCase();
-        const titleKey = normalizeText(row.title);
+        const isrcKey = explicitMapKey(row.isrc.trim().toUpperCase(), row.explicit);
+        const titleKey = explicitMapKey(normalizeText(row.title), row.explicit);
         for (const candidate of row.candidates) {
           addCandidate(byTitle, titleKey, candidate);
           addCandidate(byIsrc, isrcKey, candidate);
@@ -432,6 +456,22 @@ export function SourcesPage() {
     }
     return { byIsrc, byTitle };
   }, [albumDetails, releases]);
+
+  const candidatesForTrack = (
+    track: TrackIdentity,
+    fallback: SourceSearchCandidate[] = [],
+  ): SourceSearchCandidate[] => {
+    const isrcKey = (track.isrc ?? "").trim().toUpperCase();
+    return (
+      (isrcKey
+        ? loadedTrackCandidates.byIsrc.get(explicitMapKey(isrcKey, track.explicit))
+        : undefined) ??
+      loadedTrackCandidates.byTitle.get(
+        explicitMapKey(normalizeText(track.title), track.explicit),
+      ) ??
+      fallback
+    );
+  };
 
   const selectedDraft = draftTracks.find((draft) => draft.id === selectedDraftId) ?? null;
 
@@ -823,12 +863,7 @@ export function SourcesPage() {
       return renderRelease();
     }
     if (selectedDraft) {
-      const draftCandidates =
-        (selectedDraft.isrc
-          ? loadedTrackCandidates.byIsrc.get(selectedDraft.isrc.trim().toUpperCase())
-          : undefined) ??
-        loadedTrackCandidates.byTitle.get(normalizeText(selectedDraft.title)) ??
-        selectedDraft.candidates;
+      const draftCandidates = candidatesForTrack(selectedDraft, selectedDraft.candidates);
       return renderTrackDetail(
         `draft-${selectedDraft.id}`,
         selectedDraft.title,
@@ -845,7 +880,7 @@ export function SourcesPage() {
         `track-${selectedTrack.number.toString()}`,
         selectedTrack.title,
         selectedTrack.explicit,
-        loadedTrackCandidates.byTitle.get(normalizeText(selectedTrack.title)) ?? [],
+        candidatesForTrack(selectedTrack),
         currentSources(selectedTrack),
         savingRole,
         saveError,

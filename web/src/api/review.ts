@@ -270,6 +270,7 @@ export interface ReviewTrack {
   year: number;
   cover: string;
   explicit: boolean;
+  isrc: string | null;
   audiost_project: string;
   sources?: TrackSources;
   versions: TrackVersion[];

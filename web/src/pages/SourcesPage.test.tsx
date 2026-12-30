@@ -20,6 +20,7 @@ function track(): ReviewTrack {
     audiost_project: "01. Artist - Demo",
     cover: "cover.png",
     explicit: false,
+    isrc: null,
     number: 1,
     sources: {},
     title: "Demo",
@@ -768,6 +769,74 @@ describe("SourcesPage", () => {
     expect(screen.getByLabelText("Dolby Atmos available")).toBeInTheDocument();
   });
 
+  it("does not mark a clean release as in workspace when the explicit edition is added", async () => {
+    const user = userEvent.setup();
+    const item = { ...track(), explicit: true, isrc: "USRC12345678", title: "New Track" };
+    const state: WorkspacePageState = {
+      error: null,
+      loading: false,
+      selectedTrack: item,
+      selectTrack: vi.fn(),
+      updateWorkspace: vi.fn(),
+      workspace: { name: "Demo", slug: "demo", tracks: [item] },
+      workspaceSlug: "demo",
+    };
+    const details = {
+      [detailKey("tidal", "explicit", "STANDARD")]: albumDetail(
+        "tidal",
+        "explicit",
+        "STANDARD",
+        [{ ...albumTrack(1, "New Track", "USRC12345678"), explicit: true }],
+        { explicit: true, title: "New Release" },
+      ),
+      [detailKey("tidal", "clean", "STANDARD")]: albumDetail(
+        "tidal",
+        "clean",
+        "STANDARD",
+        [{ ...albumTrack(1, "New Track", "USRC12345678"), explicit: false }],
+        { explicit: false, title: "New Release" },
+      ),
+    };
+    vi.stubGlobal(
+      "fetch",
+      catalogFetchMock(
+        () =>
+          jsonResponse({
+            providers,
+            results: [
+              albumResult({ explicit: true, id: "explicit", title: "New Release" }),
+              albumResult({ explicit: false, id: "clean", title: "New Release" }),
+            ],
+          }),
+        details,
+      ),
+    );
+    render(
+      <WorkspaceContext.Provider value={state}>
+        <SourcesPage />
+      </WorkspaceContext.Provider>,
+    );
+
+    await user.type(screen.getByLabelText("Search"), "New Release");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect((await screen.findAllByRole("button", { name: /New Release/ })).length).toBe(2);
+    const releaseButtons = screen.getAllByRole("button", { name: /New Release/ });
+    const explicitButton = releaseButtons.find(
+      (button) => within(button).queryByLabelText("Explicit") !== null,
+    );
+    const cleanButton = releaseButtons.find(
+      (button) => within(button).queryByLabelText("Explicit") === null,
+    );
+    expect(explicitButton).toBeDefined();
+    expect(cleanButton).toBeDefined();
+    await user.click(cleanButton as HTMLElement);
+    expect(await screen.findByRole("columnheader", { name: "#" })).toBeInTheDocument();
+    expect(screen.queryByText("in workspace")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Include New Track")).toBeEnabled();
+    await user.click(explicitButton as HTMLElement);
+    expect(await screen.findByText("in workspace")).toBeInTheDocument();
+  });
+
   it("marks explicit releases and tracks in the results and release table", async () => {
     const user = userEvent.setup();
     const details = {
@@ -795,7 +864,7 @@ describe("SourcesPage", () => {
     await user.type(screen.getByLabelText("Search"), "Demo");
     await user.click(screen.getByRole("button", { name: "Search" }));
     expect(await screen.findByRole("button", { name: /Tidal · 1 track/ })).toBeInTheDocument();
-    expect(screen.getAllByLabelText("Explicit")).toHaveLength(2);
+    expect(screen.getAllByLabelText("Explicit")).toHaveLength(1);
     await user.click(screen.getByRole("button", { name: /Tidal · 1 track/ }));
     expect(await screen.findByRole("columnheader", { name: "#" })).toBeInTheDocument();
     expect(screen.getAllByLabelText("Explicit")).toHaveLength(3);

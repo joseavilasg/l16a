@@ -279,6 +279,7 @@ class TrackSchema(BaseModel):
     year: int
     cover: str
     explicit: bool
+    isrc: str | None
     audiost_project: str
     sources: dict[str, TrackSourceSchema]
     versions: list[VersionSchema]
@@ -1225,6 +1226,7 @@ def _workspace_schema(slug: str, workspace: Workspace) -> WorkspaceSchema:
             year=track.year,
             cover=track.cover.as_posix(),
             explicit=track.explicit,
+            isrc=track.isrc,
             audiost_project=workspace.audiost_project_name(track),
             sources={
                 role.value: TrackSourceSchema(provider=source.provider, id=source.id)

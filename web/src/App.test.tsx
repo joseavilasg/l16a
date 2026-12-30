@@ -29,6 +29,7 @@ type AppWorkspace = {
     audiost_project: string;
     cover: string;
     explicit?: boolean;
+    isrc?: string | null;
     number: number;
     sources?: Record<string, { id: string; provider: string }>;
     title: string;
