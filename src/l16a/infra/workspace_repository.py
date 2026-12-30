@@ -167,6 +167,7 @@ class SqlAlchemyWorkspaceRepository:
             track_row.album = track.album
             track_row.year = track.year
             track_row.cover_path = str(_absolute_path(base, track.cover))
+            track_row.explicit = track.explicit
             track_row.audiost_project_id = project_id
             track_row.updated_at = now
             session.flush()
@@ -230,6 +231,7 @@ class SqlAlchemyWorkspaceRepository:
             audiost_project=project.name,
             sources=sources,
             versions=versions,
+            explicit=row.explicit,
         )
 
 

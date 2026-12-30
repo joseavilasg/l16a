@@ -12,6 +12,7 @@ export interface ProviderAlbum {
   id: string;
   title: string;
   artist: string;
+  explicit: boolean;
   upc: string;
   trackCount: number;
   variants: SourceSearchCandidate[];
@@ -21,6 +22,7 @@ export interface SourceReleaseGroup {
   key: string;
   album: string;
   artist: string;
+  explicit: boolean;
   upc: string;
   trackCount: number;
   providers: string[];
@@ -34,6 +36,7 @@ export interface SourceTrackGroup {
   trackNumber: number;
   roles: Set<TrackSourceRole>;
   candidates: SourceSearchCandidate[];
+  explicit: boolean;
   isrc: string;
 }
 
@@ -90,6 +93,7 @@ export function collectProviderAlbums(candidates: SourceSearchCandidate[]): Prov
     if (!album) {
       album = {
         artist: item.artists[0] ?? "",
+        explicit: item.explicit,
         id: item.id,
         key,
         provider: item.provider,
@@ -100,6 +104,7 @@ export function collectProviderAlbums(candidates: SourceSearchCandidate[]): Prov
       };
       grouped.set(key, album);
     }
+    album.explicit = album.explicit || item.explicit;
     if (!album.upc && item.upc.trim()) {
       album.upc = normalizeCode(item.upc);
     }
@@ -116,7 +121,7 @@ export function collectProviderAlbums(candidates: SourceSearchCandidate[]): Prov
 }
 
 function clusteringKey(album: ProviderAlbum): string {
-  return `${normalizeText(album.title)}|${normalizeText(album.artist)}|${album.trackCount.toString()}`;
+  return `${normalizeText(album.title)}|${normalizeText(album.artist)}|${album.trackCount.toString()}|${album.explicit ? "explicit" : "clean"}`;
 }
 
 export function groupingDetailRequests(albums: ProviderAlbum[]): AlbumDetailRequest[] {
@@ -162,6 +167,7 @@ function releaseSignature(album: ProviderAlbum, details: Record<string, SourceAl
   const tracks = detail.tracks;
   const isrcList = tracks.map((track) => normalizeCode(track.isrc)).sort();
   return {
+    explicit: album.explicit || detail.explicit || tracks.some((track) => track.explicit),
     isrcList,
     trackCount: tracks.length > 0 ? tracks.length : album.trackCount,
     upc: normalizeCode(detail.upc || album.upc),
@@ -174,6 +180,7 @@ export function groupAlbumReleases(
 ): SourceReleaseGroup[] {
   const groups: Array<{
     albums: ProviderAlbum[];
+    explicit: boolean;
     isrcList: string[];
     key: string;
     trackCount: number;
@@ -183,6 +190,9 @@ export function groupAlbumReleases(
     const signature = releaseSignature(album, details);
     let target = groups.find((group) => {
       if (!signature) {
+        return false;
+      }
+      if (group.explicit !== signature.explicit) {
         return false;
       }
       if (group.trackCount !== signature.trackCount) {
@@ -203,6 +213,7 @@ export function groupAlbumReleases(
     if (!target) {
       target = {
         albums: [],
+        explicit: signature?.explicit ?? album.explicit,
         isrcList: signature?.isrcList ?? [],
         key: `release:${album.key}`,
         trackCount: signature?.trackCount ?? album.trackCount,
@@ -235,6 +246,7 @@ export function groupAlbumReleases(
       album: first?.title ?? "Unknown release",
       albums: group.albums,
       artist: first?.artist ?? "",
+      explicit: group.explicit,
       key: `group:${sortedKeys}`,
       providers,
       trackCount: group.trackCount,
@@ -274,6 +286,7 @@ function candidateFromTrack(
     album_id: detail.id,
     artists: track.artists,
     duration_ms: track.duration_ms,
+    explicit: track.explicit,
     id: track.id,
     isrc: track.isrc,
     kind: "track",
@@ -329,6 +342,7 @@ export function buildReleaseTrackGroups(
           row = {
             artists: track.artists,
             candidates: [],
+            explicit: track.explicit,
             isrc,
             key,
             roles: new Set<TrackSourceRole>(),
@@ -337,6 +351,7 @@ export function buildReleaseTrackGroups(
           };
           rows.set(key, row);
         }
+        row.explicit = row.explicit || track.explicit;
         row.candidates.push(candidate);
         if (candidate.role) {
           row.roles.add(candidate.role);

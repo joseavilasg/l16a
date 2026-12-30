@@ -187,6 +187,7 @@ export interface SourceSearchCandidate {
   track_number: number;
   duration_ms: number;
   variant: string;
+  explicit: boolean;
   role: TrackSourceRole | null;
   quality: SourceQuality | null;
   url: string;
@@ -221,6 +222,7 @@ export interface SourceAlbum {
   year: number;
   cover_url: string;
   variant: string;
+  explicit: boolean;
   role: TrackSourceRole | null;
   quality: SourceQuality | null;
   url: string;
@@ -267,6 +269,7 @@ export interface ReviewTrack {
   album: string;
   year: number;
   cover: string;
+  explicit: boolean;
   audiost_project: string;
   sources?: TrackSources;
   versions: TrackVersion[];

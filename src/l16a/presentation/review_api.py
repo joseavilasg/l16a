@@ -221,6 +221,7 @@ class SourceSearchCandidateSchema(BaseModel):
     track_number: int
     duration_ms: int
     variant: str
+    explicit: bool
     role: str | None
     quality: SourceQualitySchema | None
     url: str
@@ -261,6 +262,7 @@ class SourceAlbumSchema(BaseModel):
     year: int
     cover_url: str
     variant: str
+    explicit: bool
     role: str | None
     quality: SourceQualitySchema | None
     url: str
@@ -276,6 +278,7 @@ class TrackSchema(BaseModel):
     album: str
     year: int
     cover: str
+    explicit: bool
     audiost_project: str
     sources: dict[str, TrackSourceSchema]
     versions: list[VersionSchema]
@@ -1221,6 +1224,7 @@ def _workspace_schema(slug: str, workspace: Workspace) -> WorkspaceSchema:
             album=track.album,
             year=track.year,
             cover=track.cover.as_posix(),
+            explicit=track.explicit,
             audiost_project=workspace.audiost_project_name(track),
             sources={
                 role.value: TrackSourceSchema(provider=source.provider, id=source.id)
@@ -1389,6 +1393,7 @@ def _source_search_response(
                 track_number=item.track_number,
                 duration_ms=item.duration_ms,
                 variant=item.variant,
+                explicit=item.explicit,
                 role=item.role.value if item.role is not None else None,
                 quality=_source_quality_schema(item.quality),
                 url=item.url,
@@ -1408,6 +1413,7 @@ def _source_album_schema(album: SourceAlbum) -> SourceAlbumSchema:
         year=album.year,
         cover_url=album.cover_url,
         variant=album.variant,
+        explicit=album.explicit,
         role=_source_role_value(album.variant),
         quality=_source_quality_schema(album.quality),
         url=album.url,

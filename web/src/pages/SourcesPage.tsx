@@ -9,6 +9,7 @@ import type {
   TrackSources,
 } from "../api/review";
 import { fetchSourceAlbum, saveTrackSources, searchSourceCatalog } from "../api/review";
+import { TitleWithExplicit } from "../components/ExplicitBadge/TitleWithExplicit";
 import {
   type AlbumDetailRequest,
   albumDetailKey,
@@ -498,6 +499,7 @@ export function SourcesPage() {
         audiost_project: `${number.toString().padStart(2, "0")}. ${artist} - ${row.title}`,
         candidates: row.candidates,
         cover,
+        explicit: row.explicit,
         id: `draft-${number.toString()}-${normalizeText(row.title)}`,
         number,
         sources: recommendedSources(row.candidates),
@@ -606,7 +608,11 @@ export function SourcesPage() {
     };
     return (
       <>
-        <h4>{selectedRelease.album}</h4>
+        <h4>
+          <TitleWithExplicit explicit={selectedRelease.explicit}>
+            {selectedRelease.album}
+          </TitleWithExplicit>
+        </h4>
         {detailError ? <p className={styles.warn}>{detailError}</p> : null}
         <p className={styles.muted}>
           {selectedRelease.providers
@@ -651,7 +657,9 @@ export function SourcesPage() {
                       />
                     </td>
                     <td>
-                      <b>{row.title}</b>
+                      <b>
+                        <TitleWithExplicit explicit={row.explicit}>{row.title}</TitleWithExplicit>
+                      </b>
                       {row.alreadyInWorkspace ? (
                         <small className={styles.inWorkspace}>in workspace</small>
                       ) : null}
@@ -694,6 +702,7 @@ export function SourcesPage() {
   const renderTrackDetail = (
     detailId: string,
     title: string,
+    explicit: boolean,
     candidates: SourceSearchCandidate[],
     sources: TrackSources,
     saving: TrackSourceRole | null,
@@ -711,7 +720,9 @@ export function SourcesPage() {
     const baseDuration = selectedStudio?.duration_ms ?? studioCandidates[0]?.duration_ms ?? 0;
     return (
       <>
-        <h4>{title}</h4>
+        <h4>
+          <TitleWithExplicit explicit={explicit}>{title}</TitleWithExplicit>
+        </h4>
         {error ? <p className={styles.warn}>{error}</p> : null}
         <div className={styles.roles}>
           {ROLES.map(({ label, role }) => {
@@ -755,7 +766,11 @@ export function SourcesPage() {
                           <span>
                             <b>{providerDisplayName(providers, candidate.provider)}</b>
                             {index === 0 ? <em>Suggested</em> : null}
-                            <small>{candidate.title}</small>
+                            <small>
+                              <TitleWithExplicit explicit={candidate.explicit}>
+                                {candidate.title}
+                              </TitleWithExplicit>
+                            </small>
                             <small>{formatQuality(candidate.quality) || candidate.variant}</small>
                             <small>
                               {candidate.variant} · {formatDuration(candidate.duration_ms)}
@@ -798,6 +813,7 @@ export function SourcesPage() {
       return renderTrackDetail(
         `draft-${selectedDraft.id}`,
         selectedDraft.title,
+        selectedDraft.explicit,
         selectedDraft.candidates,
         selectedDraft.sources,
         null,
@@ -809,6 +825,7 @@ export function SourcesPage() {
       return renderTrackDetail(
         `track-${selectedTrack.number.toString()}`,
         selectedTrack.title,
+        selectedTrack.explicit,
         loadedTrackCandidates.get(normalizeText(selectedTrack.title)) ?? [],
         currentSources(selectedTrack),
         savingRole,
@@ -871,7 +888,9 @@ export function SourcesPage() {
                           type="button"
                         >
                           <span>
-                            {release.album}
+                            <TitleWithExplicit explicit={release.explicit}>
+                              {release.album}
+                            </TitleWithExplicit>
                             <small className={styles.sub}>
                               {providerNames}
                               {providerNames ? " · " : ""}
@@ -914,7 +933,9 @@ export function SourcesPage() {
                             }}
                             type="button"
                           >
-                            {track.title}
+                            <TitleWithExplicit explicit={track.explicit}>
+                              {track.title}
+                            </TitleWithExplicit>
                             <small>{Object.keys(track.sources ?? {}).length}/3 sources</small>
                           </button>
                         </div>
@@ -937,7 +958,9 @@ export function SourcesPage() {
                             }}
                             type="button"
                           >
-                            {draft.title}
+                            <TitleWithExplicit explicit={draft.explicit}>
+                              {draft.title}
+                            </TitleWithExplicit>
                             <small>{Object.keys(draft.sources).length}/3 sources</small>
                           </button>
                         </div>

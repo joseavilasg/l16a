@@ -18,6 +18,7 @@ function albumCandidate(overrides: Partial<SourceSearchCandidate> = {}): SourceS
     album_id: "",
     artists: ["Artist"],
     duration_ms: 0,
+    explicit: false,
     id: "a1",
     isrc: "",
     kind: "album",
@@ -66,6 +67,7 @@ function detail(
   return {
     artist: "Artist",
     cover_url: "",
+    explicit: false,
     id,
     provider,
     quality: null,
@@ -81,6 +83,44 @@ function detail(
 }
 
 describe("sourceSearch helpers", () => {
+  it("separates explicit and clean releases with the same identity", () => {
+    const explicitCandidate = albumCandidate({
+      explicit: true,
+      id: "explicit",
+      provider: "deezer",
+      upc: "123456789012",
+    });
+    const cleanCandidate = albumCandidate({
+      explicit: false,
+      id: "clean",
+      provider: "deezer",
+      upc: "123456789012",
+    });
+    const details = {
+      [albumDetailKey({ id: "clean", provider: "deezer", variant: "STANDARD" })]: detail(
+        "deezer",
+        "clean",
+        "STANDARD",
+        [track(1, "SaWaDiKa", "USRC12345678")],
+        { explicit: false },
+      ),
+      [albumDetailKey({ id: "explicit", provider: "deezer", variant: "STANDARD" })]: detail(
+        "deezer",
+        "explicit",
+        "STANDARD",
+        [track(1, "SaWaDiKa", "USRC12345678")],
+        { explicit: true },
+      ),
+    };
+    const groups = groupAlbumReleases(
+      collectProviderAlbums([explicitCandidate, cleanCandidate]),
+      details,
+    );
+    expect(groups).toHaveLength(2);
+    expect(groups.map((group) => group.explicit)).toEqual([true, false]);
+    expect(groups.every((group) => group.albums.length === 1)).toBe(true);
+  });
+
   it("collects album candidates per provider and merges variants", () => {
     const albums = collectProviderAlbums([
       albumCandidate(),
@@ -255,6 +295,7 @@ describe("sourceSearch helpers", () => {
   it("handles missing details, unknown variants and empty artists", () => {
     const providerAlbum = {
       artist: "",
+      explicit: false,
       id: "a1",
       key: "unknown:a1",
       provider: "unknown",
@@ -283,6 +324,7 @@ describe("sourceSearch helpers", () => {
         },
       ],
       artist: "",
+      explicit: false,
       key: "group:unknown",
       providers: ["unknown"],
       trackCount: 1,
@@ -329,6 +371,7 @@ describe("sourceSearch helpers", () => {
       album: "Demo",
       albums: [album, album],
       artist: "Artist",
+      explicit: false,
       key: "group:duplicate",
       providers: ["tidal"],
       trackCount: 1,

@@ -19,6 +19,7 @@ function track(): ReviewTrack {
     artist: "Artist",
     audiost_project: "01. Artist - Demo",
     cover: "cover.png",
+    explicit: false,
     number: 1,
     sources: {},
     title: "Demo",
@@ -93,6 +94,7 @@ function albumResult(overrides: Partial<SourceSearchCandidate> = {}): SourceSear
     album_id: "",
     artists: ["Artist"],
     duration_ms: 0,
+    explicit: false,
     id: "a1",
     isrc: "",
     kind: "album",
@@ -142,6 +144,7 @@ function albumDetail(
   return {
     artist: "Artist",
     cover_url: "https://cover/demo.jpg",
+    explicit: false,
     id,
     provider,
     quality: { bit_depth: 24, bitrate: 0, codec: "", format: "flac", sample_rate: 48 },
@@ -631,5 +634,38 @@ describe("SourcesPage", () => {
     expect(await screen.findByText("No results for this search.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Clear search" }));
     expect(screen.queryByRole("button", { name: "Tidal ✓" })).not.toBeInTheDocument();
+  });
+
+  it("marks explicit releases and tracks in the results and release table", async () => {
+    const user = userEvent.setup();
+    const details = {
+      [detailKey("tidal", "a1", "STANDARD")]: albumDetail(
+        "tidal",
+        "a1",
+        "STANDARD",
+        [{ ...albumTrack(1, "Demo", "USRC12345678"), explicit: true }],
+        { explicit: true },
+      ),
+    };
+    vi.stubGlobal(
+      "fetch",
+      catalogFetchMock(
+        () => jsonResponse({ providers, results: [albumResult({ explicit: true })] }),
+        details,
+      ),
+    );
+    render(
+      <WorkspaceContext.Provider value={workspaceState()}>
+        <SourcesPage />
+      </WorkspaceContext.Provider>,
+    );
+
+    await user.type(screen.getByLabelText("Search"), "Demo");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByRole("button", { name: /Tidal · 1 track/ })).toBeInTheDocument();
+    expect(screen.getAllByLabelText("Explicit")).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: /Tidal · 1 track/ }));
+    expect(await screen.findByRole("columnheader", { name: "#" })).toBeInTheDocument();
+    expect(screen.getAllByLabelText("Explicit")).toHaveLength(3);
   });
 });

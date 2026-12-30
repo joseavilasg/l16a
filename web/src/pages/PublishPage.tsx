@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
+import { TitleWithExplicit } from "../components/ExplicitBadge/TitleWithExplicit";
 import { REVIEW_VARIANTS } from "../lib/catalog";
 import { reviewPath } from "../lib/routes";
 import { finalVersionMap } from "../lib/workspace";
@@ -100,7 +101,9 @@ export function PublishPage() {
                   <div className={`${styles.thumb} ${hasFinal ? "" : styles.thumbBlank}`}>
                     {hasFinal ? (
                       <>
-                        <b>{title}</b>
+                        <b>
+                          <TitleWithExplicit explicit={track?.explicit}>{title}</TitleWithExplicit>
+                        </b>
                         <span>{variant}</span>
                       </>
                     ) : (

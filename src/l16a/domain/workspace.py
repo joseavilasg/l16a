@@ -122,6 +122,7 @@ class Track:
     versions: tuple[TrackVersion, ...] = ()
     audiost_project: str | None = None
     sources: TrackSources = field(default_factory=TrackSources)
+    explicit: bool = False
 
     def __post_init__(self) -> None:
         """Validate the track numbering, release metadata and audiost folder name."""

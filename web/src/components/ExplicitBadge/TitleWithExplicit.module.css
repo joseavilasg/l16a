@@ -1,0 +1,7 @@
+.title {
+  display: inline-flex;
+  gap: 0.4em;
+  align-items: center;
+  max-width: 100%;
+  vertical-align: middle;
+}

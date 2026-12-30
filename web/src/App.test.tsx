@@ -28,6 +28,7 @@ type AppWorkspace = {
     artist: string;
     audiost_project: string;
     cover: string;
+    explicit?: boolean;
     number: number;
     sources?: Record<string, { id: string; provider: string }>;
     title: string;
@@ -46,6 +47,7 @@ function initialWorkspace(): AppWorkspace {
         artist: "Artist",
         audiost_project: "01. Artist - Demo",
         cover: "cover.png",
+        explicit: false,
         number: 1,
         sources: { studio: { id: "584791181", provider: "tidal" } },
         title: "Demo",

@@ -80,6 +80,7 @@ export function WorkspaceHeader({
           {workspace.tracks.map((track) => (
             <option key={track.number} value={track.number}>
               {String(track.number).padStart(2, "0")} — {track.title}
+              {track.explicit ? " [E]" : ""}
             </option>
           ))}
         </select>

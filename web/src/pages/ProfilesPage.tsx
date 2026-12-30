@@ -16,6 +16,7 @@ import {
   updateProfile as updateProfileRequest,
 } from "../api/review";
 import { LayoutMixer } from "../audio/mixer";
+import { TitleWithExplicit } from "../components/ExplicitBadge/TitleWithExplicit";
 import { Icon } from "../components/icons/Icon";
 import { RulerScale } from "../components/LayoutPanel/TimelineRuler";
 import { WaveformCanvas } from "../components/LayoutPanel/WaveformCanvas";
@@ -680,7 +681,13 @@ export function ProfilesPage() {
       ) : (
         <>
           <p className={styles.note}>
-            Profiles of <b>{selectedTrack.title}</b>. Only this song.
+            Profiles of{" "}
+            <b>
+              <TitleWithExplicit explicit={selectedTrack.explicit}>
+                {selectedTrack.title}
+              </TitleWithExplicit>
+            </b>
+            . Only this song.
           </p>
           {catalogError ? <p className={styles.errorText}>{catalogError}</p> : null}
           <div className={styles.ptabs}>

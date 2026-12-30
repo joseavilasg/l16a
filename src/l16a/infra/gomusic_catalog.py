@@ -100,6 +100,7 @@ class _SearchResultSchema(BaseModel):
     track_number: int = Field(default=0, alias="trackNumber")
     duration_ms: int = Field(default=0, alias="durationMs")
     variant: str = ""
+    explicit: bool = False
     quality: _QualitySchema | None = None
     url: str = ""
 
@@ -150,6 +151,7 @@ class _AlbumResponseSchema(BaseModel):
     year: int = 0
     cover_url: str = Field(default="", alias="coverUrl")
     variant: str = ""
+    explicit: bool = False
     quality: _QualitySchema | None = None
     url: str = ""
     tracks: list[_AlbumTrackSchema] = Field(default_factory=_empty_album_tracks)
@@ -251,6 +253,7 @@ class GomusicSourceCatalog:
                     track_number=item.track_number,
                     duration_ms=item.duration_ms,
                     variant=item.variant,
+                    explicit=item.explicit,
                     quality=item.quality.to_domain() if item.quality is not None else None,
                     url=item.url,
                 )
@@ -309,6 +312,7 @@ def _album_from_schema(schema: _AlbumResponseSchema) -> SourceAlbum:
         year=schema.year,
         cover_url=schema.cover_url,
         variant=schema.variant,
+        explicit=schema.explicit,
         quality=schema.quality.to_domain() if schema.quality is not None else None,
         url=schema.url,
         tracks=tuple(

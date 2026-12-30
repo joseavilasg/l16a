@@ -148,6 +148,7 @@ class SourceSearchCandidate:
     track_number: int = 0
     duration_ms: int = 0
     variant: str = ""
+    explicit: bool = False
     quality: SearchQuality | None = None
     url: str = ""
 
@@ -206,6 +207,7 @@ class SourceAlbum:
     year: int = 0
     cover_url: str = ""
     variant: str = ""
+    explicit: bool = False
     quality: SearchQuality | None = None
     url: str = ""
     tracks: tuple[SourceAlbumTrack, ...] = ()

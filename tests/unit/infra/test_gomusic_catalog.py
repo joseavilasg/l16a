@@ -95,6 +95,7 @@ def test_search_parses_status_and_duration() -> None:
                         "trackNumber": 4,
                         "durationMs": 175000,
                         "variant": "STANDARD",
+                        "explicit": True,
                         "quality": {
                             "format": "flac",
                             "bitrate": 0,
@@ -116,6 +117,7 @@ def test_search_parses_status_and_duration() -> None:
     candidate = report.results[0]
     assert candidate.track_number == 4
     assert candidate.duration_ms == 175000
+    assert candidate.explicit is True
     assert candidate.upc == "123456789012"
     assert candidate.isrc == "USRC12345678"
     assert candidate.role is not None
@@ -147,6 +149,7 @@ def test_album_parses_real_response_aliases() -> None:
                 "year": 2026,
                 "coverUrl": "https://cover/demo.jpg",
                 "variant": "STANDARD",
+                "explicit": True,
                 "quality": {
                     "format": "flac",
                     "bitrate": 0,
@@ -177,6 +180,7 @@ def test_album_parses_real_response_aliases() -> None:
 
     assert album.cover_url == "https://cover/demo.jpg"
     assert album.upc == "123456789012"
+    assert album.explicit is True
     assert album.tracks[0].duration_ms == 175000
     assert album.tracks[0].isrc == "USRC12602284"
     assert json.loads(runner.calls[0][1] or "{}") == {

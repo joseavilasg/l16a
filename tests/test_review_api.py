@@ -1067,6 +1067,7 @@ class _FakeSourceCatalog:
                     track_number=1,
                     duration_ms=175000,
                     variant="STANDARD",
+                    explicit=True,
                     quality=SearchQuality(
                         format="flac",
                         sample_rate=48,
@@ -1126,6 +1127,7 @@ class _FakeSourceCatalog:
             year=2026,
             cover_url="https://cover/demo.jpg",
             variant=variant,
+            explicit=True,
             tracks=(
                 SourceAlbumTrack(
                     number=1,
@@ -1140,6 +1142,50 @@ class _FakeSourceCatalog:
                 ),
             ),
         )
+
+
+class _OrderedSourceCatalog(_FakeSourceCatalog):
+    def search(
+        self,
+        query: str,
+        kind: str = "track",
+        providers: tuple[str, ...] = (),
+        page: int = 0,
+        limit: int = 20,
+    ) -> SourceSearchReport:
+        report = super().search(query, kind, providers, page, limit)
+        return SourceSearchReport(
+            providers=report.providers,
+            results=tuple(reversed(report.results)),
+        )
+
+
+def test_source_search_keeps_provider_order_for_albums_and_sorts_tracks(
+    tmp_path: Path,
+) -> None:
+    client = _client(_workspace_tree(tmp_path), _OrderedSourceCatalog())
+
+    album_search = client.get(
+        "/api/source-catalog/search",
+        params={"query": "Demo", "providers": "tidal,amazon", "kind": "album"},
+    )
+    album_payload = cast(dict[str, list[dict[str, object]]], _json(album_search))
+    assert [item["id"] for item in album_payload["results"]] == [
+        "584791182",
+        "B0360",
+        "584791181",
+    ]
+
+    track_search = client.get(
+        "/api/source-catalog/search",
+        params={"query": "Demo", "providers": "tidal,amazon", "kind": "track"},
+    )
+    track_payload = cast(dict[str, list[dict[str, object]]], _json(track_search))
+    assert [item["id"] for item in track_payload["results"]] == [
+        "584791181",
+        "B0360",
+        "584791182",
+    ]
 
 
 def test_source_catalog_providers_reports_quality_and_role_state(tmp_path: Path) -> None:
@@ -1192,6 +1238,7 @@ def test_source_catalog_search_and_album_routes(tmp_path: Path) -> None:
     assert result["duration_ms"] == 175000
     assert result["upc"] == "123456789012"
     assert result["isrc"] == "USRC12345678"
+    assert result["explicit"] is True
     assert result["role"] == "studio"
     quality = cast(dict[str, object], result["quality"])
     assert quality["format"] == "flac"
@@ -1204,6 +1251,7 @@ def test_source_catalog_search_and_album_routes(tmp_path: Path) -> None:
     album_payload = cast(dict[str, object], _json(album))
     assert album_payload["title"] == "Demo"
     assert album_payload["upc"] == "123456789012"
+    assert album_payload["explicit"] is True
     assert album_payload["role"] == "studio"
     tracks = cast(list[dict[str, object]], album_payload["tracks"])
     assert tracks[0]["duration_ms"] == 175000

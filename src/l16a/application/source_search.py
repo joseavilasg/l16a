@@ -77,16 +77,16 @@ class SourceSearchService:
             page=request.page,
             limit=request.limit,
         )
+        results = tuple(item for item in report.results if item.provider in ready_ids)
+        if request.kind != "track":
+            return SourceSearchReport(providers=report.providers, results=results)
         order = self._role_order.sort_order()
         missing_roles = [role.value for role in SourceRole if role.value not in order]
         if missing_roles:
             msg = f"source roles missing sort order: {', '.join(missing_roles)}"
             raise SourceCatalogError(msg)
-        results = sorted(
-            (item for item in report.results if item.provider in ready_ids),
-            key=lambda item: _candidate_sort_key(item, order),
-        )
-        return SourceSearchReport(providers=report.providers, results=tuple(results))
+        sorted_results = tuple(sorted(results, key=lambda item: _candidate_sort_key(item, order)))
+        return SourceSearchReport(providers=report.providers, results=sorted_results)
 
 
 def _candidate_sort_key(
