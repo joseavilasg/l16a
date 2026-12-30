@@ -599,6 +599,45 @@ describe("SourcesPage", () => {
     expect(await screen.findByText("Current: Amazon · track-1-STANDARD")).toBeInTheDocument();
   });
 
+  it("removes a draft track from the workspace after confirmation", async () => {
+    const user = userEvent.setup();
+    const details = {
+      [detailKey("tidal", "a1", "STANDARD")]: albumDetail(
+        "tidal",
+        "a1",
+        "STANDARD",
+        [albumTrack(1, "New Track", "USRC12345678")],
+        { title: "New Release" },
+      ),
+    };
+    vi.stubGlobal(
+      "fetch",
+      catalogFetchMock(
+        () => jsonResponse({ providers, results: [albumResult({ title: "New Release" })] }),
+        details,
+      ),
+    );
+    render(
+      <WorkspaceContext.Provider value={workspaceState()}>
+        <SourcesPage />
+      </WorkspaceContext.Provider>,
+    );
+
+    await user.type(screen.getByLabelText("Search"), "New Release");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await user.click(await screen.findByRole("button", { name: /Tidal · 1 track/ }));
+    expect(await screen.findByRole("button", { name: "Add 1 track" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Add 1 track" }));
+    expect(screen.getByText("In this workspace · 2")).toBeInTheDocument();
+    const remove = screen.getByRole("button", { name: "Remove New Track from workspace" });
+    expect(remove).toHaveTextContent("×");
+    await user.click(remove);
+    expect(remove).toHaveTextContent("Remove?");
+    await user.click(remove);
+    expect(screen.getByText("In this workspace · 1")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open New Track" })).not.toBeInTheDocument();
+  });
+
   it("filters results when a provider is toggled and reports empty searches", async () => {
     const user = userEvent.setup();
     const details = {

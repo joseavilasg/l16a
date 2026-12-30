@@ -204,6 +204,7 @@ export function SourcesPage() {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [releaseLoading, setReleaseLoading] = useState(false);
   const [draftTracks, setDraftTracks] = useState<DraftTrack[]>([]);
+  const [removeDraftId, setRemoveDraftId] = useState<string | null>(null);
   const [selectedDraftId, setSelectedDraftId] = useState<string | null>(null);
   const albumDetailsRef = useRef<Record<string, SourceAlbum>>({});
   const pendingDetailsRef = useRef(new Map<string, Promise<string | null>>());
@@ -1009,6 +1010,7 @@ export function SourcesPage() {
                             onClick={() => {
                               setSelectedReleaseKey(null);
                               setSelectedDraftId(draft.id);
+                              setRemoveDraftId(null);
                             }}
                             type="button"
                           >
@@ -1016,6 +1018,25 @@ export function SourcesPage() {
                               {draft.title}
                             </TitleWithExplicit>
                             <small>{Object.keys(draft.sources).length}/3 sources</small>
+                          </button>
+                          <button
+                            aria-label={`Remove ${draft.title} from workspace`}
+                            onClick={() => {
+                              if (removeDraftId === draft.id) {
+                                setDraftTracks((current) =>
+                                  current.filter((track) => track.id !== draft.id),
+                                );
+                                setSelectedDraftId((current) =>
+                                  current === draft.id ? null : current,
+                                );
+                                setRemoveDraftId(null);
+                              } else {
+                                setRemoveDraftId(draft.id);
+                              }
+                            }}
+                            type="button"
+                          >
+                            {removeDraftId === draft.id ? "Remove?" : "×"}
                           </button>
                         </div>
                       );
