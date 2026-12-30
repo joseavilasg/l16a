@@ -18,21 +18,6 @@ export interface VirtualSubtraction {
   subtract: string[];
 }
 
-interface FormulasDocument {
-  version: 1;
-  scopes: Record<string, SubtractionFormula[]>;
-}
-
-const FORMULAS_STORAGE_KEY = "l16a.review.formulas";
-
-export function formulaScopeKey(
-  workspaceSlug: string,
-  trackNumber: number,
-  variant: string,
-): string {
-  return `${workspaceSlug}|${trackNumber.toString()}|${variant.toLowerCase()}`;
-}
-
 export function formulaExpressionKey(add: string[], subtract: string[]): string {
   const positive = [...add].sort().join("\u0000");
   const negative = [...subtract].sort().join("\u0000");
@@ -89,83 +74,6 @@ export function automaticFormulaName(
   const positive = add.map(labelFor);
   const negative = subtract.map(labelFor);
   return `${positive.join(" + ")} − ${negative.join(" + ")}`;
-}
-
-function isStringList(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === "string");
-}
-
-function parseFormula(value: unknown): SubtractionFormula | null {
-  if (typeof value !== "object" || value === null) {
-    return null;
-  }
-  const data = value as Record<string, unknown>;
-  if (typeof data.id !== "string" || !isStringList(data.add) || !isStringList(data.subtract)) {
-    return null;
-  }
-  const formula: SubtractionFormula = {
-    add: data.add,
-    id: data.id,
-    subtract: data.subtract,
-  };
-  if (typeof data.name === "string" && data.name.trim()) {
-    formula.name = data.name;
-  }
-  return formula;
-}
-
-function readDocument(): FormulasDocument {
-  try {
-    const raw = window.localStorage.getItem(FORMULAS_STORAGE_KEY);
-    if (!raw) {
-      return { scopes: {}, version: 1 };
-    }
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null) {
-      return { scopes: {}, version: 1 };
-    }
-    const data = parsed as Record<string, unknown>;
-    if (data.version !== 1 || typeof data.scopes !== "object" || data.scopes === null) {
-      return { scopes: {}, version: 1 };
-    }
-    const scopes: Record<string, SubtractionFormula[]> = {};
-    for (const [scope, value] of Object.entries(data.scopes as Record<string, unknown>)) {
-      if (!Array.isArray(value)) {
-        continue;
-      }
-      const formulas: SubtractionFormula[] = [];
-      for (const item of value as unknown[]) {
-        const formula = parseFormula(item);
-        if (formula) {
-          formulas.push(formula);
-        }
-      }
-      scopes[scope] = dedupeFormulas(formulas);
-    }
-    return { scopes, version: 1 };
-  } catch {
-    return { scopes: {}, version: 1 };
-  }
-}
-
-export function loadFormulas(scope: string): SubtractionFormula[] {
-  if (!scope) {
-    return [];
-  }
-  return readDocument().scopes[scope] ?? [];
-}
-
-export function saveFormulas(scope: string, formulas: SubtractionFormula[]): void {
-  if (!scope) {
-    return;
-  }
-  try {
-    const document = readDocument();
-    document.scopes[scope] = dedupeFormulas(formulas);
-    window.localStorage.setItem(FORMULAS_STORAGE_KEY, JSON.stringify(document));
-  } catch {
-    // Storage can be unavailable in private or restricted contexts.
-  }
 }
 
 export function newFormulaId(): string {

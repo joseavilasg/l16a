@@ -25,11 +25,13 @@ from l16a.domain.review import (
     ReviewCatalog,
     ReviewComment,
     ReviewFile,
+    ReviewFormula,
     ReviewLayout,
     ReviewLayoutRow,
     ReviewState,
     ReviewVariantState,
     WorkspaceSummary,
+    formula_expression_key,
 )
 from l16a.domain.subtraction import SubtractionExpression, SubtractionTermError
 from l16a.domain.workspace import Track, TrackSource, TrackSources, Workspace
@@ -262,7 +264,7 @@ class ReviewCommentSchema(BaseModel):
     id: str = Field(min_length=1)
     time_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     text: str = Field(min_length=1)
-    track: str | None = None
+    media_file_id: str | None = None
 
     @field_validator("text")
     @classmethod
@@ -272,11 +274,11 @@ class ReviewCommentSchema(BaseModel):
             raise ValueError(msg)
         return value
 
-    @field_validator("track")
+    @field_validator("media_file_id")
     @classmethod
-    def _track_has_content(cls, value: str | None) -> str | None:
+    def _media_file_id_has_content(cls, value: str | None) -> str | None:
         if value is not None and not value.strip():
-            msg = "comment track cannot be blank"
+            msg = "comment media file cannot be blank"
             raise ValueError(msg)
         return value
 
@@ -318,6 +320,17 @@ class ReviewLayoutSchema(BaseModel):
         return value
 
 
+class ReviewFormulaSchema(BaseModel):
+    """Saved subtraction formula of one variant."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1)
+    name: str | None = None
+    add: list[str]
+    subtract: list[str]
+
+
 class ReviewVariantStateSchema(BaseModel):
     """Review state stored for one variant of a track."""
 
@@ -325,6 +338,7 @@ class ReviewVariantStateSchema(BaseModel):
 
     comments: list[ReviewCommentSchema] = Field(default_factory=list[ReviewCommentSchema])
     layouts: list[ReviewLayoutSchema] = Field(default_factory=list[ReviewLayoutSchema])
+    formulas: list[ReviewFormulaSchema] = Field(default_factory=list[ReviewFormulaSchema])
 
 
 class ReviewTrackStateSchema(BaseModel):
@@ -732,7 +746,10 @@ def _register_review_route(
     def put_review(workspace_slug: str, payload: ReviewStateSchema) -> ReviewStateSchema:
         _load_workspace(workspaces, workspace_slug)
         state = _review_state(payload)
-        review_store.save(workspace_slug, state)
+        try:
+            review_store.save(workspace_slug, state)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
         return _review_schema(state)
 
 
@@ -929,7 +946,7 @@ def _variant_schema(variant_state: ReviewVariantState) -> ReviewVariantStateSche
                 id=comment.id,
                 time_seconds=comment.time_seconds,
                 text=comment.text,
-                track=comment.track,
+                media_file_id=comment.media_file_id,
             )
             for comment in variant_state.comments
         ],
@@ -950,6 +967,15 @@ def _variant_schema(variant_state: ReviewVariantState) -> ReviewVariantStateSche
             )
             for layout in variant_state.layouts
         ],
+        formulas=[
+            ReviewFormulaSchema(
+                id=formula.id,
+                name=formula.name,
+                add=list(formula.add),
+                subtract=list(formula.subtract),
+            )
+            for formula in variant_state.formulas
+        ],
     )
 
 
@@ -966,43 +992,88 @@ def _review_state(schema: ReviewStateSchema) -> ReviewState:
 
 
 def _variant_state(schema: ReviewVariantStateSchema) -> ReviewVariantState:
+    return ReviewVariantState(
+        comments=_variant_comments(schema.comments),
+        layouts=_variant_layouts(schema.layouts),
+        formulas=_variant_formulas(schema.formulas),
+    )
+
+
+def _variant_comments(comments: list[ReviewCommentSchema]) -> tuple[ReviewComment, ...]:
     seen_ids: set[str] = set()
-    comments: list[ReviewComment] = []
-    for comment in schema.comments:
+    result: list[ReviewComment] = []
+    for comment in comments:
         if comment.id in seen_ids:
             raise HTTPException(status_code=422, detail="duplicate comment id")
         seen_ids.add(comment.id)
-        comments.append(
+        result.append(
             ReviewComment(
                 id=comment.id,
                 time_seconds=comment.time_seconds,
                 text=comment.text,
-                track=comment.track,
+                media_file_id=comment.media_file_id,
             )
         )
+    return tuple(result)
+
+
+def _variant_layouts(layouts: list[ReviewLayoutSchema]) -> tuple[ReviewLayout, ...]:
     seen_layouts: set[str] = set()
-    layouts: list[ReviewLayout] = []
-    for layout in schema.layouts:
+    result: list[ReviewLayout] = []
+    for layout in layouts:
         if layout.id in seen_layouts:
             raise HTTPException(status_code=422, detail="duplicate layout id")
         seen_layouts.add(layout.id)
-        seen_files: set[str] = set()
-        rows: list[ReviewLayoutRow] = []
-        for row in layout.rows:
-            if row.file_id in seen_files:
-                raise HTTPException(status_code=422, detail="duplicate layout row")
-            seen_files.add(row.file_id)
-            rows.append(
-                ReviewLayoutRow(
-                    balance=row.balance,
-                    file_id=row.file_id,
-                    gain=row.gain,
-                    mute=row.mute,
-                    solo=row.solo,
-                )
+        result.append(
+            ReviewLayout(
+                id=layout.id,
+                name=layout.name,
+                rows=_variant_layout_rows(layout.rows),
             )
-        layouts.append(ReviewLayout(id=layout.id, name=layout.name, rows=tuple(rows)))
-    return ReviewVariantState(comments=tuple(comments), layouts=tuple(layouts))
+        )
+    return tuple(result)
+
+
+def _variant_layout_rows(rows: list[ReviewLayoutRowSchema]) -> tuple[ReviewLayoutRow, ...]:
+    seen_files: set[str] = set()
+    result: list[ReviewLayoutRow] = []
+    for row in rows:
+        if row.file_id in seen_files:
+            raise HTTPException(status_code=422, detail="duplicate layout row")
+        seen_files.add(row.file_id)
+        result.append(
+            ReviewLayoutRow(
+                balance=row.balance,
+                file_id=row.file_id,
+                gain=row.gain,
+                mute=row.mute,
+                solo=row.solo,
+            )
+        )
+    return tuple(result)
+
+
+def _variant_formulas(formulas: list[ReviewFormulaSchema]) -> tuple[ReviewFormula, ...]:
+    seen_formulas: set[str] = set()
+    seen_expressions: set[str] = set()
+    result: list[ReviewFormula] = []
+    for formula in formulas:
+        if formula.id in seen_formulas:
+            raise HTTPException(status_code=422, detail="duplicate formula id")
+        seen_formulas.add(formula.id)
+        expression = formula_expression_key(tuple(formula.add), tuple(formula.subtract))
+        if expression in seen_expressions:
+            raise HTTPException(status_code=422, detail="duplicate formula expression")
+        seen_expressions.add(expression)
+        result.append(
+            ReviewFormula(
+                id=formula.id,
+                name=formula.name,
+                add=tuple(formula.add),
+                subtract=tuple(formula.subtract),
+            )
+        )
+    return tuple(result)
 
 
 def _validate_review_key(value: str, label: str) -> None:

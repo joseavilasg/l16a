@@ -22,8 +22,9 @@ from l16a.domain.workspace import Track, Workspace
 from l16a.infra.audiost_review import AudiostReviewCatalog
 from l16a.infra.database import TrackVersionRow, create_session_factory
 from l16a.infra.ffmpeg.subtraction import FfmpegAudioSubtractor
+from l16a.infra.media_catalog import SqlAlchemyMediaCatalog
 from l16a.infra.profiles import SqlAlchemyProfilesRepository
-from l16a.infra.review_store import JsonReviewStore
+from l16a.infra.review_store import SqlAlchemyReviewStore
 from l16a.infra.settings import PathsSettings, Settings, StorageSettings
 from l16a.infra.sony360ra_profiles import (
     Sony360RAProfileImporter,
@@ -136,16 +137,18 @@ def _profiles_service(settings: Settings) -> ProfilesService:
 
 
 def _client(settings: Settings) -> TestClient:
-    catalog = AudiostReviewCatalog(
+    scanner = AudiostReviewCatalog(
         settings.paths.audiost_input or Path(), settings.paths.audiost_output or Path()
     )
+    session_factory = create_session_factory(settings.storage.database)
+    catalog = SqlAlchemyMediaCatalog(scanner, session_factory)
     repository = _repository(settings)
     return TestClient(
         create_review_app(
             ReviewServices(
                 catalog=catalog,
                 workspaces=repository,
-                review_store=JsonReviewStore(settings.paths.workspaces_in),
+                review_store=SqlAlchemyReviewStore(session_factory),
                 set_final_version=SetFinalVersion(catalog, repository),
                 subtractor=FfmpegAudioSubtractor(catalog),
                 profiles=_profiles_service(settings),
@@ -201,15 +204,17 @@ def test_review_api_serves_the_spa_for_deep_links(tmp_path: Path) -> None:
     assets.mkdir(parents=True)
     (static_dir / "index.html").write_text('<div id="root"></div>', encoding="utf-8")
     (assets / "app.js").write_text("console.log('ok')", encoding="utf-8")
-    catalog = AudiostReviewCatalog(
+    scanner = AudiostReviewCatalog(
         settings.paths.audiost_input or Path(), settings.paths.audiost_output or Path()
     )
+    session_factory = create_session_factory(settings.storage.database)
+    catalog = SqlAlchemyMediaCatalog(scanner, session_factory)
     repository = _repository(settings)
     app = create_review_app(
         ReviewServices(
             catalog=catalog,
             workspaces=repository,
-            review_store=JsonReviewStore(settings.paths.workspaces_in),
+            review_store=SqlAlchemyReviewStore(session_factory),
             set_final_version=SetFinalVersion(catalog, repository),
             subtractor=FfmpegAudioSubtractor(catalog),
             profiles=_profiles_service(settings),
@@ -445,35 +450,47 @@ def test_review_api_has_no_peaks_route(tmp_path: Path) -> None:
 
 
 def test_review_api_stores_comments_in_workspace_input(tmp_path: Path) -> None:
-    """Review comments round-trip through in/<workspace>/review.json."""
+    """Review comments round-trip through SQLite."""
     settings = _workspace_tree(tmp_path)
-    payload = {
-        "version": 1,
-        "tracks": {
-            AUDIOST_PROJECT: {
-                "variants": {
-                    "Instrumental": {
-                        "comments": [
-                            {
-                                "id": "c1",
-                                "text": "Sw keeps a distorted vocal detail.",
-                                "time_seconds": 71.205,
-                                "track": "SW · Instrumental",
-                            },
-                            {
-                                "id": "c2",
-                                "text": "Overall impression of the variant.",
-                                "time_seconds": None,
-                                "track": None,
-                            },
-                        ],
-                        "layouts": [],
+    with _client(settings) as client:
+        catalog = CatalogSchema.model_validate(
+            _json(client.get(f"/api/audiost-projects/{AUDIOST_PROJECT}/catalog"))
+        )
+        media_ids = [item.id for item in catalog.inputs] + [item.id for item in catalog.outputs]
+        payload = {
+            "version": 1,
+            "tracks": {
+                AUDIOST_PROJECT: {
+                    "variants": {
+                        "Instrumental": {
+                            "comments": [
+                                {
+                                    "id": "c1",
+                                    "text": "Sw keeps a distorted vocal detail.",
+                                    "time_seconds": 71.205,
+                                    "media_file_id": media_ids[0],
+                                },
+                                {
+                                    "id": "c2",
+                                    "text": "Overall impression of the variant.",
+                                    "time_seconds": None,
+                                    "media_file_id": None,
+                                },
+                            ],
+                            "layouts": [],
+                            "formulas": [
+                                {
+                                    "id": "f1",
+                                    "name": "Stored",
+                                    "add": [media_ids[0]],
+                                    "subtract": [media_ids[1]],
+                                }
+                            ],
+                        }
                     }
                 }
-            }
-        },
-    }
-    with _client(settings) as client:
+            },
+        }
         empty = client.get(f"/api/workspaces/{WORKSPACE_SLUG}/review")
         assert empty.status_code == 200
         assert _json(empty) == {"version": 1, "tracks": {}}
@@ -482,11 +499,14 @@ def test_review_api_stores_comments_in_workspace_input(tmp_path: Path) -> None:
         assert saved.status_code == 200
         assert _json(saved) == payload
 
-        path = settings.paths.workspaces_in / WORKSPACE_SLUG / "review.json"
-        assert path.is_file()
-        assert json.loads(path.read_text(encoding="utf-8")) == payload
-        assert not (settings.paths.workspaces_out / WORKSPACE_SLUG / "review.json").exists()
-        assert not list(path.parent.glob(".review-*.tmp"))
+        assert not (settings.paths.workspaces_in / WORKSPACE_SLUG / "review.json").exists()
+        stored = SqlAlchemyReviewStore(create_session_factory(settings.storage.database)).load(
+            WORKSPACE_SLUG
+        )
+        assert stored.tracks[AUDIOST_PROJECT]["Instrumental"].comments[0].text == (
+            "Sw keeps a distorted vocal detail."
+        )
+        assert stored.tracks[AUDIOST_PROJECT]["Instrumental"].formulas[0].name == "Stored"
 
         loaded = client.get(f"/api/workspaces/{WORKSPACE_SLUG}/review")
         assert loaded.status_code == 200
@@ -500,7 +520,9 @@ def test_review_api_rejects_invalid_review_requests(tmp_path: Path) -> None:
         assert client.get("/api/workspaces/missing/review").status_code == 404
         assert client.get("/api/workspaces/bad%20slug/review").status_code in {400, 404}
         with pytest.raises(ValueError, match="invalid workspace slug"):
-            JsonReviewStore(settings.paths.workspaces_in).load("../escape")
+            SqlAlchemyReviewStore(create_session_factory(settings.storage.database)).load(
+                "../escape"
+            )
         assert (
             client.put(
                 "/api/workspaces/missing/review",
@@ -530,7 +552,7 @@ def test_review_api_rejects_invalid_review_requests(tmp_path: Path) -> None:
                                     "id": "c1",
                                     "text": "ok",
                                     "time_seconds": None,
-                                    "track": "  ",
+                                    "media_file_id": "  ",
                                 }
                             ]
                         }
@@ -576,10 +598,6 @@ def test_review_api_rejects_invalid_review_requests(tmp_path: Path) -> None:
             client.put(f"/api/workspaces/{WORKSPACE_SLUG}/review", json=duplicate).status_code
             == 422
         )
-        corrupt = settings.paths.workspaces_in / WORKSPACE_SLUG / "review.json"
-        corrupt.parent.mkdir(parents=True, exist_ok=True)
-        corrupt.write_text("not json", encoding="utf-8")
-        assert client.get(f"/api/workspaces/{WORKSPACE_SLUG}/review").status_code == 422
         saved = client.put(
             f"/api/workspaces/{WORKSPACE_SLUG}/review",
             json={"version": 1, "tracks": {}},
@@ -590,41 +608,46 @@ def test_review_api_rejects_invalid_review_requests(tmp_path: Path) -> None:
 def test_review_api_stores_workspaces_with_mix_state(tmp_path: Path) -> None:
     """Workspaces round-trip with row order and mix controls."""
     settings = _workspace_tree(tmp_path)
-    payload = {
-        "version": 1,
-        "tracks": {
-            AUDIOST_PROJECT: {
-                "variants": {
-                    "Instrumental": {
-                        "comments": [],
-                        "layouts": [
-                            {
-                                "id": "ws-1",
-                                "name": "SW vs Res",
-                                "rows": [
-                                    {
-                                        "file_id": "sw",
-                                        "mute": False,
-                                        "solo": True,
-                                        "gain": 3.5,
-                                        "balance": -20.0,
-                                    },
-                                    {
-                                        "file_id": "res",
-                                        "mute": True,
-                                        "solo": False,
-                                        "gain": 0.0,
-                                        "balance": 0.0,
-                                    },
-                                ],
-                            }
-                        ],
+    with _client(settings) as client:
+        catalog = CatalogSchema.model_validate(
+            _json(client.get(f"/api/audiost-projects/{AUDIOST_PROJECT}/catalog"))
+        )
+        media_ids = [item.id for item in catalog.outputs]
+        payload = {
+            "version": 1,
+            "tracks": {
+                AUDIOST_PROJECT: {
+                    "variants": {
+                        "Instrumental": {
+                            "comments": [],
+                            "formulas": [],
+                            "layouts": [
+                                {
+                                    "id": "ws-1",
+                                    "name": "SW vs Res",
+                                    "rows": [
+                                        {
+                                            "file_id": media_ids[0],
+                                            "mute": False,
+                                            "solo": True,
+                                            "gain": 3.5,
+                                            "balance": -20.0,
+                                        },
+                                        {
+                                            "file_id": media_ids[1],
+                                            "mute": True,
+                                            "solo": False,
+                                            "gain": 0.0,
+                                            "balance": 0.0,
+                                        },
+                                    ],
+                                }
+                            ],
+                        }
                     }
                 }
-            }
-        },
-    }
-    with _client(settings) as client:
+            },
+        }
         saved = client.put(f"/api/workspaces/{WORKSPACE_SLUG}/review", json=payload)
         assert saved.status_code == 200
         assert _json(saved) == payload
@@ -632,27 +655,13 @@ def test_review_api_stores_workspaces_with_mix_state(tmp_path: Path) -> None:
         assert loaded.status_code == 200
         assert _json(loaded) == payload
 
-        path = settings.paths.workspaces_in / WORKSPACE_SLUG / "review.json"
-        data = json.loads(path.read_text(encoding="utf-8"))
-        assert data == payload
-
-        path.write_text(
-            json.dumps(
-                {
-                    "version": 1,
-                    "tracks": {AUDIOST_PROJECT: {"variants": {"Instrumental": {"comments": []}}}},
-                }
-            ),
-            encoding="utf-8",
+        stored = SqlAlchemyReviewStore(create_session_factory(settings.storage.database)).load(
+            WORKSPACE_SLUG
         )
-        old = client.get(f"/api/workspaces/{WORKSPACE_SLUG}/review")
-        assert old.status_code == 200
-        assert _json(old) == {
-            "version": 1,
-            "tracks": {
-                AUDIOST_PROJECT: {"variants": {"Instrumental": {"comments": [], "layouts": []}}}
-            },
-        }
+        rows = stored.tracks[AUDIOST_PROJECT]["Instrumental"].layouts[0].rows
+        assert [row.file_id for row in rows] == [media_ids[0], media_ids[1]]
+        assert rows[0].solo is True
+        assert rows[1].mute is True
 
 
 def test_review_api_rejects_invalid_workspaces(tmp_path: Path) -> None:
@@ -696,6 +705,7 @@ def test_review_api_rejects_invalid_workspaces(tmp_path: Path) -> None:
                         "variants": {
                             "Instrumental": {
                                 "comments": [],
+                                "formulas": [],
                                 "layouts": [workspace],
                             }
                         }

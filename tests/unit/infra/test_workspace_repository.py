@@ -127,6 +127,27 @@ def test_repository_rejects_duplicates_and_missing_workspaces(tmp_path: Path) ->
     assert (root / "demo").is_dir()
 
 
+def test_repository_rejects_sharing_audiost_project_between_tracks(tmp_path: Path) -> None:
+    """One audiost project cannot be attached to more than one track."""
+    repository, root = _repository(tmp_path)
+    first = _workspace(root, "first")
+    repository.create("first", "First")
+    repository.create("second", "Second")
+    first_track = first.tracks[0]
+    repository.save("first", first)
+    shared_track = Track(
+        number=2,
+        title="Other",
+        artist="Artist",
+        album="Demo",
+        year=2026,
+        cover=first_track.cover,
+        audiost_project=first_track.audiost_project,
+    )
+    with pytest.raises(ValueError, match="invalid workspace metadata"):
+        repository.save("second", Workspace(name="Second", tracks=(shared_track,)))
+
+
 def test_repository_reports_missing_media_files(tmp_path: Path) -> None:
     """Loading validates that covers and audio files exist on disk."""
     repository, root = _repository(tmp_path)

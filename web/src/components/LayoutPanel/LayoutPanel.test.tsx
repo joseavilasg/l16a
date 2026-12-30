@@ -854,8 +854,8 @@ describe("LayoutPanel", () => {
     const onSelectComment = vi.fn();
     const onMoveComments = vi.fn();
     const comments = [
-      { id: "c1", text: "Lead entry", time_seconds: 0.5, track: null },
-      { id: "c2", text: "Outside the window", time_seconds: 300, track: null },
+      { id: "c1", media_file_id: null, text: "Lead entry", time_seconds: 0.5 },
+      { id: "c2", media_file_id: null, text: "Outside the window", time_seconds: 300 },
     ];
     const { container } = renderPanel({ comments, onMoveComments, onSelectComment });
     await screen.findAllByTestId("waveform");
@@ -899,9 +899,9 @@ describe("LayoutPanel", () => {
     const onMoveComments = vi.fn();
     const onSelectComment = vi.fn();
     const comments = [
-      { id: "g1", text: "General note", time_seconds: null, track: null },
-      { id: "c1", text: "First", time_seconds: 0.5, track: null },
-      { id: "c2", text: "Second", time_seconds: 0.51, track: null },
+      { id: "g1", media_file_id: null, text: "General note", time_seconds: null },
+      { id: "c1", media_file_id: null, text: "First", time_seconds: 0.5 },
+      { id: "c2", media_file_id: null, text: "Second", time_seconds: 0.51 },
     ];
     const { container } = renderPanel({ comments, onMoveComments, onSelectComment });
     await screen.findAllByTestId("waveform");

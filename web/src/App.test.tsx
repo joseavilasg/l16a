@@ -907,9 +907,9 @@ describe("App", () => {
           variants: {
             Instrumental: {
               comments: [
-                { id: "c1", text: "First", time_seconds: 20, track: null },
-                { id: "c2", text: "Second", time_seconds: 20, track: null },
-                { id: "c3", text: "Third", time_seconds: 20, track: null },
+                { id: "c1", media_file_id: null, text: "First", time_seconds: 20 },
+                { id: "c2", media_file_id: null, text: "Second", time_seconds: 20 },
+                { id: "c3", media_file_id: null, text: "Third", time_seconds: 20 },
               ],
             },
           },
@@ -950,9 +950,9 @@ describe("App", () => {
         serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.comments,
       ).toEqual([
         expect.objectContaining({
+          media_file_id: "sw-inst",
           text: "Overall impression",
           time_seconds: null,
-          track: "studio_instrumental_mix_SW.wav",
         }),
       ]);
     });
@@ -970,7 +970,7 @@ describe("App", () => {
         "01. Artist - Demo": {
           variants: {
             Instrumental: {
-              comments: [{ id: "c1", text: "Far note", time_seconds: 120, track: null }],
+              comments: [{ id: "c1", media_file_id: null, text: "Far note", time_seconds: 120 }],
             },
           },
         },
@@ -1101,8 +1101,8 @@ describe("App", () => {
           variants: {
             Instrumental: {
               comments: [
-                { id: "c1", text: "First note", time_seconds: 10, track: null },
-                { id: "c2", text: "Second note", time_seconds: 20, track: null },
+                { id: "c1", media_file_id: null, text: "First note", time_seconds: 10 },
+                { id: "c2", media_file_id: null, text: "Second note", time_seconds: 20 },
               ],
             },
           },
@@ -1161,7 +1161,7 @@ describe("App", () => {
         "01. Artist - Demo": {
           variants: {
             Instrumental: {
-              comments: [{ id: "c1", text: "Old note", time_seconds: 12.5, track: null }],
+              comments: [{ id: "c1", media_file_id: null, text: "Old note", time_seconds: 12.5 }],
             },
           },
         },
@@ -1201,7 +1201,9 @@ describe("App", () => {
         "01. Artist - Demo": {
           variants: {
             Instrumental: {
-              comments: [{ id: "c1", text: "Restored note", time_seconds: 12.5, track: null }],
+              comments: [
+                { id: "c1", media_file_id: null, text: "Restored note", time_seconds: 12.5 },
+              ],
             },
           },
         },
@@ -1823,12 +1825,9 @@ describe("App", () => {
     await waitFor(() => expect(screen.getAllByText(/^Virtual:/).length).toBeGreaterThan(0));
     expect(subtractionRequests).toEqual([{ add: ["input-studio"], subtract: ["sw-inst"] }]);
     expect(screen.getByText("Saved formulas · 1")).toBeInTheDocument();
-    const stored = JSON.parse(window.localStorage.getItem("l16a.review.formulas") ?? "{}") as {
-      scopes: Record<string, { add: string[]; subtract: string[] }[]>;
-    };
-    expect(stored.scopes["demo|1|instrumental"]?.[0]).toMatchObject({
-      add: ["input-studio"],
-      subtract: ["sw-inst"],
+    await waitFor(() => {
+      const stored = serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.formulas;
+      expect(stored?.[0]).toMatchObject({ add: ["input-studio"], subtract: ["sw-inst"] });
     });
 
     await user.click(screen.getByRole("button", { name: /^Rename studio/ }));
@@ -1839,10 +1838,11 @@ describe("App", () => {
     await waitFor(() =>
       expect(screen.getAllByText(/^Virtual: My result/).length).toBeGreaterThan(0),
     );
-    const renamed = JSON.parse(window.localStorage.getItem("l16a.review.formulas") ?? "{}") as {
-      scopes: Record<string, { name?: string }[]>;
-    };
-    expect(renamed.scopes["demo|1|instrumental"]?.[0]?.name).toBe("My result");
+    await waitFor(() => {
+      const renamed =
+        serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.formulas;
+      expect(renamed?.[0]?.name).toBe("My result");
+    });
 
     await user.click(screen.getByRole("button", { name: "Edit My result formula" }));
     expect(screen.getByRole("button", { name: "Update result" })).toBeInTheDocument();
@@ -1907,6 +1907,41 @@ describe("App", () => {
     );
   });
 
+  it("restores saved formulas from the review state", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/workspaces/demo/tracks/1/instrumental");
+    serverReviewState = {
+      tracks: {
+        "01. Artist - Demo": {
+          variants: {
+            Instrumental: {
+              comments: [],
+              formulas: [
+                { add: ["input-studio"], id: "f-stored", name: "Stored", subtract: ["sw-inst"] },
+              ],
+              layouts: [],
+            },
+          },
+        },
+      },
+      version: 1,
+    };
+    render(<App />);
+    await screen.findAllByText("studio_instrumental_mix_SW.wav");
+    expect(await screen.findByText("Stored")).toBeInTheDocument();
+    expect(screen.getByText("Saved formulas · 1")).toBeInTheDocument();
+    const deleteButton = screen.getByRole("button", { name: "Delete formula Stored" });
+    await user.click(deleteButton);
+    expect(deleteButton).toHaveTextContent("Delete?");
+    await user.click(deleteButton);
+    await waitFor(() => expect(screen.queryByText("Stored")).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(
+        serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.formulas,
+      ).toEqual([]),
+    );
+  });
+
   it("reuses a saved formula instead of duplicating the same expression", async () => {
     const user = userEvent.setup();
     render(<App />);
@@ -1918,11 +1953,12 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "Subtract term" }));
     await user.click(screen.getByRole("button", { name: "Create result" }));
     await waitFor(() => expect(screen.getByText("Saved formulas · 1")).toBeInTheDocument());
-    const stored = JSON.parse(window.localStorage.getItem("l16a.review.formulas") ?? "{}") as {
-      scopes: Record<string, { id: string }[]>;
-    };
-    const originalId = stored.scopes["demo|1|instrumental"]?.[0]?.id;
-    expect(originalId).toBeTruthy();
+    let originalId: string | undefined;
+    await waitFor(() => {
+      const stored = serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.formulas;
+      originalId = stored?.[0]?.id;
+      expect(originalId).toBeTruthy();
+    });
 
     const virtualRow = document.querySelector<HTMLElement>("[data-testid^='track-row-virtual-']");
     expect(virtualRow).not.toBeNull();
@@ -1937,11 +1973,12 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "Create result" }));
     await waitFor(() => expect(screen.getAllByText(/^Virtual:/).length).toBeGreaterThan(0));
     expect(screen.getByText("Saved formulas · 1")).toBeInTheDocument();
-    const storedAgain = JSON.parse(window.localStorage.getItem("l16a.review.formulas") ?? "{}") as {
-      scopes: Record<string, { id: string }[]>;
-    };
-    expect(storedAgain.scopes["demo|1|instrumental"]).toHaveLength(1);
-    expect(storedAgain.scopes["demo|1|instrumental"]?.[0]?.id).toBe(originalId);
+    await waitFor(() => {
+      const storedAgain =
+        serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.formulas ?? [];
+      expect(storedAgain).toHaveLength(1);
+      expect(storedAgain[0]?.id).toBe(originalId);
+    });
   });
 
   it("locks the subtraction panel while computing and allows cancelling", async () => {

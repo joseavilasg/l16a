@@ -15,6 +15,11 @@ import { SubtractPanel, type SubtractPanelProps } from "./SubtractPanel";
 
 export type ReviewSaveStatus = "idle" | "saving" | "saved" | "error";
 
+export interface TrackOption {
+  id: string;
+  label: string;
+}
+
 interface RightPanelProps {
   comments: ReviewComment[];
   finalVersion: TrackVersion | null;
@@ -22,10 +27,11 @@ interface RightPanelProps {
   notesOpen: boolean;
   subtractOpen: boolean;
   selectedCommentIds?: string[];
-  trackOptions?: string[];
+  trackLabel?: (mediaFileId: string) => string;
+  trackOptions?: TrackOption[];
   onToggleNotes: () => void;
   onToggleSubtract: () => void;
-  onAddComment: (text: string, timeSeconds: number | null, track: string | null) => void;
+  onAddComment: (text: string, timeSeconds: number | null, mediaFileId: string | null) => void;
   onDeleteComment: (commentId: string) => void;
   onEditComment: (commentId: string, text: string) => void;
   onSelectComment: (comment: ReviewComment) => void;
@@ -73,6 +79,7 @@ export function RightPanel({
   notesOpen,
   subtractOpen,
   selectedCommentIds = [],
+  trackLabel = (mediaFileId: string) => mediaFileId,
   trackOptions = [],
   onToggleNotes,
   onToggleSubtract,
@@ -236,7 +243,7 @@ export function RightPanel({
     const label = noteLabel(comment);
     const editing = editingId === comment.id;
     const deleteArmedNote = deleteArmed?.variant === variant && deleteArmed.id === comment.id;
-    const track = comment.track?.trim();
+    const track = comment.media_file_id ? trackLabel(comment.media_file_id) : null;
     return (
       <li
         className={`${styles.comment} ${
@@ -421,8 +428,8 @@ export function RightPanel({
               >
                 <option value="">No track</option>
                 {trackOptions.map((option) => (
-                  <option key={option} value={option}>
-                    {option}
+                  <option key={option.id} value={option.id}>
+                    {option.label}
                   </option>
                 ))}
               </select>

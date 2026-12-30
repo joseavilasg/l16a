@@ -22,9 +22,12 @@ from l16a.domain.workspace import (
     Workspace,
 )
 from l16a.infra.database import (
+    AudiostProjectRow,
+    SourceRoleRow,
     TrackRow,
     TrackSourceRow,
     TrackVersionRow,
+    VariantRow,
     WorkspaceRow,
     utcnow,
 )
@@ -32,6 +35,15 @@ from l16a.infra.yaml_manifest import YamlManifestLoader
 
 MANIFEST_NAME = "workspace.yaml"
 _LOGGER = logging.getLogger(__name__)
+_VARIANT_KEY_BY_LABEL: dict[ThumbnailLabel, str] = {
+    ThumbnailLabel.INSTRUMENTAL: "instrumental",
+    ThumbnailLabel.VOCALS_ONLY: "vocals_only",
+    ThumbnailLabel.DOLBY_ATMOS_MIX: "dolby_atmos_mix",
+    ThumbnailLabel.SONY360RA_MIX: "360ra_mix",
+}
+_LABEL_BY_VARIANT_KEY: dict[str, ThumbnailLabel] = {
+    key: label for label, key in _VARIANT_KEY_BY_LABEL.items()
+}
 
 
 class SqlAlchemyWorkspaceRepository:
@@ -142,6 +154,10 @@ class SqlAlchemyWorkspaceRepository:
             if number not in desired:
                 session.delete(track_row)
         for number, track in desired.items():
+            project_id = _get_or_create_project(
+                session,
+                workspace.audiost_project_name(track),
+            )
             track_row = existing.get(number)
             if track_row is None:
                 track_row = TrackRow(workspace_id=workspace_id, number=number)
@@ -151,7 +167,7 @@ class SqlAlchemyWorkspaceRepository:
             track_row.album = track.album
             track_row.year = track.year
             track_row.cover_path = str(_absolute_path(base, track.cover))
-            track_row.audiost_project = workspace.audiost_project_name(track)
+            track_row.audiost_project_id = project_id
             track_row.updated_at = now
             session.flush()
             _replace_sources(session, track_row.id, track.sources)
@@ -184,18 +200,26 @@ class SqlAlchemyWorkspaceRepository:
         if check_files and not cover.is_file():
             msg = f"cover file not found: {cover}"
             raise ValueError(msg)
-        source_rows = session.scalars(
-            select(TrackSourceRow).where(TrackSourceRow.track_id == row.id)
+        source_rows = session.execute(
+            select(TrackSourceRow, SourceRoleRow.key)
+            .join(SourceRoleRow, TrackSourceRow.source_role_id == SourceRoleRow.id)
+            .where(TrackSourceRow.track_id == row.id)
         ).all()
         sources = _sources_from_rows(source_rows)
-        version_rows = session.scalars(
-            select(TrackVersionRow)
+        version_rows = session.execute(
+            select(TrackVersionRow, VariantRow.key)
+            .join(VariantRow, TrackVersionRow.variant_id == VariantRow.id)
             .where(TrackVersionRow.track_id == row.id)
             .order_by(TrackVersionRow.id)
         ).all()
         versions = tuple(
-            _version_from_row(version_row, check_files=check_files) for version_row in version_rows
+            _version_from_row(version_row, key, check_files=check_files)
+            for version_row, key in version_rows
         )
+        project = session.get(AudiostProjectRow, row.audiost_project_id)
+        if project is None:
+            msg = f"audiost project not found for track {row.number}"
+            raise ValueError(msg)
         return Track(
             number=row.number,
             title=row.title,
@@ -203,7 +227,7 @@ class SqlAlchemyWorkspaceRepository:
             album=row.album,
             year=row.year,
             cover=cover,
-            audiost_project=row.audiost_project,
+            audiost_project=project.name,
             sources=sources,
             versions=versions,
         )
@@ -263,11 +287,13 @@ def _resolved_path(value: str) -> Path:
     return Path(value)
 
 
-def _sources_from_rows(rows: Sequence[TrackSourceRow]) -> TrackSources:
+def _sources_from_rows(
+    rows: Sequence[tuple[TrackSourceRow, str]],
+) -> TrackSources:
     values: dict[str, TrackSource] = {}
-    for row in rows:
+    for row, role_key in rows:
         try:
-            role = SourceRole(row.role)
+            role = SourceRole(role_key)
         except ValueError:
             continue
         values[role.value] = TrackSource(provider=row.provider, id=row.external_id)
@@ -280,6 +306,7 @@ def _sources_from_rows(rows: Sequence[TrackSourceRow]) -> TrackSources:
 
 def _version_from_row(
     row: TrackVersionRow,
+    variant_key: str,
     *,
     check_files: bool,
 ) -> TrackVersion:
@@ -287,16 +314,34 @@ def _version_from_row(
     if check_files and not audio.is_file():
         msg = f"audio file not found: {audio}"
         raise ValueError(msg)
-    return TrackVersion(label=ThumbnailLabel(row.label), audio=audio)
+    label = _LABEL_BY_VARIANT_KEY.get(variant_key)
+    if label is None:
+        msg = f"unsupported variant: {variant_key!r}"
+        raise ValueError(msg)
+    return TrackVersion(label=label, audio=audio)
+
+
+def _get_or_create_project(session: Session, name: str) -> int:
+    existing = session.scalar(select(AudiostProjectRow).where(AudiostProjectRow.name == name))
+    if existing is not None:
+        return existing.id
+    row = AudiostProjectRow(name=name)
+    session.add(row)
+    session.flush()
+    return row.id
 
 
 def _replace_sources(session: Session, track_id: int, sources: TrackSources) -> None:
     session.execute(delete(TrackSourceRow).where(TrackSourceRow.track_id == track_id))
     for role, source in sources.items():
+        role_row = session.scalar(select(SourceRoleRow).where(SourceRoleRow.key == role.value))
+        if role_row is None:
+            msg = f"unknown source role: {role.value}"
+            raise ValueError(msg)
         session.add(
             TrackSourceRow(
                 track_id=track_id,
-                role=role.value,
+                source_role_id=role_row.id,
                 provider=source.provider,
                 external_id=source.id,
             )
@@ -312,12 +357,18 @@ def _replace_versions(
 ) -> None:
     session.execute(delete(TrackVersionRow).where(TrackVersionRow.track_id == track_id))
     for version in versions:
-        label = version.label.value
+        variant_key = _VARIANT_KEY_BY_LABEL.get(version.label)
+        if variant_key is None:
+            msg = f"unsupported variant label: {version.label}"
+            raise ValueError(msg)
+        variant = session.scalar(select(VariantRow).where(VariantRow.key == variant_key))
+        if variant is None:
+            msg = f"unknown variant: {variant_key}"
+            raise ValueError(msg)
         session.add(
             TrackVersionRow(
                 track_id=track_id,
-                variant=label,
-                label=label,
+                variant_id=variant.id,
                 audio_path=str(_absolute_path(base, version.audio)),
                 created_at=now,
             )

@@ -83,7 +83,7 @@ export interface ReviewComment {
   id: string;
   time_seconds: number | null;
   text: string;
-  track: string | null;
+  media_file_id: string | null;
 }
 
 export interface ReviewMixState {
@@ -103,9 +103,17 @@ export interface ReviewLayout {
   rows: ReviewLayoutRow[];
 }
 
+export interface ReviewFormula {
+  id: string;
+  name?: string | null;
+  add: string[];
+  subtract: string[];
+}
+
 export interface ReviewVariantState {
   comments: ReviewComment[];
   layouts?: ReviewLayout[];
+  formulas?: ReviewFormula[];
 }
 
 export interface ReviewTrackState {

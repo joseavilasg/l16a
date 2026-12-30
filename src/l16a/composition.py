@@ -5,6 +5,7 @@ from pathlib import Path
 from fastapi import FastAPI
 
 from l16a.application.ports.media_probe import MediaProbe
+from l16a.application.ports.review_catalog import ReviewCatalogPort
 from l16a.application.ports.track_matcher import TrackMatcher
 from l16a.application.profiles import ProfilesService
 from l16a.application.use_cases.acquire_workspace import AcquireWorkspace
@@ -27,10 +28,12 @@ from l16a.infra.ffmpeg.probe import FfprobeMediaProbe
 from l16a.infra.ffmpeg.subtraction import FfmpegAudioSubtractor
 from l16a.infra.ffmpeg.video import FfmpegVideoRenderer
 from l16a.infra.gomusic import GomusicConfig, GomusicDownloader, GomusicMatcher
+from l16a.infra.media_catalog import SqlAlchemyMediaCatalog
 from l16a.infra.process import SubprocessRunner
 from l16a.infra.profiles import SqlAlchemyProfilesRepository
 from l16a.infra.rclone import RcloneStorage
-from l16a.infra.review_store import JsonReviewStore
+from l16a.infra.review_json_importer import ReviewJsonImporter
+from l16a.infra.review_store import SqlAlchemyReviewStore
 from l16a.infra.settings import Settings
 from l16a.infra.sony360ra_profiles import (
     Sony360RAProfileImporter,
@@ -184,22 +187,26 @@ def build_workspace_use_case() -> BuildWorkspace:
     )
 
 
-def build_review_catalog(settings: Settings) -> AudiostReviewCatalog:
-    """Build the audiost file catalog configured from the local paths."""
+def build_review_catalog(settings: Settings) -> SqlAlchemyMediaCatalog:
+    """Build the database-backed audiost file catalog from the local paths."""
     input_dir = _required_path(settings.paths.audiost_input, AUDIOST_INPUT_SETTING)
     output_dir = _required_path(settings.paths.audiost_output, "paths.audiost_output")
-    return AudiostReviewCatalog(input_dir, output_dir)
+    scanner = AudiostReviewCatalog(input_dir, output_dir)
+    return SqlAlchemyMediaCatalog(scanner, create_session_factory(settings.storage.database))
 
 
-def build_review_store(settings: Settings) -> JsonReviewStore:
-    """Build the JSON review store rooted at the workspace input folder."""
-    return JsonReviewStore(settings.paths.workspaces_in)
+def build_review_store(settings: Settings) -> SqlAlchemyReviewStore:
+    """Build the SQLite review store and import legacy review.json files once."""
+    factory = create_session_factory(settings.storage.database)
+    store = SqlAlchemyReviewStore(factory)
+    ReviewJsonImporter(settings.paths.workspaces_in, store, factory).import_legacy()
+    return store
 
 
 def build_review_app(settings: Settings) -> FastAPI:
     """Build the review API with its audiost catalog and static web build."""
     static_dir = Path(__file__).resolve().parents[2] / "web" / "dist"
-    catalog = build_review_catalog(settings)
+    catalog: ReviewCatalogPort = build_review_catalog(settings)
     workspaces = build_workspace_repository(settings)
     return create_review_app(
         ReviewServices(

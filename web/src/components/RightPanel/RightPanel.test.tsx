@@ -100,8 +100,8 @@ describe("RightPanel", () => {
     const onSelectComment = vi.fn();
     renderPanel({
       comments: [
-        { id: "b", text: "Later note", time_seconds: 30, track: null },
-        { id: "a", text: "Earlier note", time_seconds: 5.5, track: null },
+        { id: "b", media_file_id: null, text: "Later note", time_seconds: 30 },
+        { id: "a", media_file_id: null, text: "Earlier note", time_seconds: 5.5 },
       ],
       onSelectComment,
     });
@@ -133,7 +133,7 @@ describe("RightPanel", () => {
     const onDeleteComment = vi.fn();
     const onEditComment = vi.fn();
     renderPanel({
-      comments: [{ id: "c1", text: "Old text", time_seconds: 12.5, track: null }],
+      comments: [{ id: "c1", media_file_id: null, text: "Old text", time_seconds: 12.5 }],
       onDeleteComment,
       onEditComment,
     });
@@ -169,25 +169,30 @@ describe("RightPanel", () => {
     renderPanel({
       onAddComment,
       selectedTime: 40,
-      trackOptions: ["SW · Instrumental", "Res · Instrumental"],
+      trackLabel: (id: string) => (id === "101" ? "SW · Instrumental" : id),
+      trackOptions: [
+        { id: "101", label: "SW · Instrumental" },
+        { id: "102", label: "Res · Instrumental" },
+      ],
     });
     const input = screen.getByLabelText("Add note");
     await user.click(screen.getByRole("button", { name: /At 00:40.000000/ }));
     expect(screen.getByRole("button", { name: "No timestamp" })).toBeInTheDocument();
     expect(input).toHaveAttribute("placeholder", "General note, then Ctrl+Enter");
-    await user.selectOptions(screen.getByLabelText("Note track"), "SW · Instrumental");
+    await user.selectOptions(screen.getByLabelText("Note track"), "101");
     await user.type(input, "Overall impression");
     fireEvent.keyDown(input, { ctrlKey: true, key: "Enter" });
-    expect(onAddComment).toHaveBeenCalledWith("Overall impression", null, "SW · Instrumental");
+    expect(onAddComment).toHaveBeenCalledWith("Overall impression", null, "101");
   });
 
   it("separates general notes from timeline notes and marks the selected one", () => {
     renderPanel({
       comments: [
-        { id: "g1", text: "General note", time_seconds: null, track: "SW · Instrumental" },
-        { id: "t1", text: "Timed note", time_seconds: 5, track: null },
+        { id: "g1", media_file_id: "101", text: "General note", time_seconds: null },
+        { id: "t1", media_file_id: null, text: "Timed note", time_seconds: 5 },
       ],
       selectedCommentIds: ["g1"],
+      trackLabel: (id: string) => (id === "101" ? "SW · Instrumental" : id),
     });
     expect(screen.getByRole("heading", { name: "General" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "On the timeline" })).toBeInTheDocument();

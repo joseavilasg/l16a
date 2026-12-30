@@ -1,22 +1,15 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   automaticFormulaName,
   dedupeFormulas,
   formulaExpressionKey,
-  formulaScopeKey,
   formulasHaveSameExpression,
-  loadFormulas,
   newFormulaId,
   type SubtractionFormula,
-  saveFormulas,
   validateSubtraction,
 } from "./subtractions";
 
 describe("subtractions", () => {
-  beforeEach(() => {
-    window.localStorage.clear();
-  });
-
   it("validates groups, duplicates and overlap", () => {
     expect(validateSubtraction([], [])).toContain("Add at least one");
     expect(validateSubtraction(["a"], [])).toContain("Subtract");
@@ -38,40 +31,8 @@ describe("subtractions", () => {
     expect(dedupeFormulas([first, duplicate, other])).toEqual([first, other]);
   });
 
-  it("builds automatic names and scope keys", () => {
+  it("builds automatic names", () => {
     expect(automaticFormulaName(["a", "b"], ["c"], (id) => id.toUpperCase())).toBe("A + B − C");
-    expect(formulaScopeKey("demo", 1, "Vocals Only")).toBe("demo|1|vocals only");
     expect(newFormulaId()).toBeTruthy();
-  });
-
-  it("persists formulas per scope and ignores invalid stored data", () => {
-    const first: SubtractionFormula = { add: ["a"], id: "f1", subtract: ["b"] };
-    const second: SubtractionFormula = { add: ["c"], id: "f2", name: "Named", subtract: ["d"] };
-    const duplicate: SubtractionFormula = { add: ["a"], id: "f-duplicate", subtract: ["b"] };
-    saveFormulas("demo|1|instrumental", [first, duplicate, second]);
-    saveFormulas("demo|1|360ra mix", [{ add: ["e"], id: "f3", subtract: ["f"] }]);
-
-    expect(loadFormulas("demo|1|instrumental")).toEqual([first, second]);
-    expect(loadFormulas("demo|1|360ra mix")).toHaveLength(1);
-    expect(loadFormulas("")).toEqual([]);
-
-    window.localStorage.setItem("l16a.review.formulas", "not json");
-    expect(loadFormulas("demo|1|instrumental")).toEqual([]);
-    window.localStorage.setItem(
-      "l16a.review.formulas",
-      JSON.stringify({
-        scopes: {
-          bad: "not-a-list",
-          "demo|1|instrumental": [
-            { add: "bad" },
-            { add: ["a"], id: "valid", name: "  ", subtract: ["b"] },
-          ],
-        },
-        version: 1,
-      }),
-    );
-    expect(loadFormulas("demo|1|instrumental")).toEqual([
-      { add: ["a"], id: "valid", subtract: ["b"] },
-    ]);
   });
 });

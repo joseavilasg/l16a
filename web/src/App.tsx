@@ -46,12 +46,9 @@ import {
 import {
   automaticFormulaName,
   dedupeFormulas,
-  formulaScopeKey,
   formulasHaveSameExpression,
-  loadFormulas,
   newFormulaId,
   type SubtractionFormula,
-  saveFormulas,
   type VirtualSubtraction,
   validateSubtraction,
 } from "./lib/subtractions";
@@ -718,12 +715,25 @@ function ReviewShell() {
 
   const formulaScope =
     workspaceSlug && selectedTrack
-      ? formulaScopeKey(workspaceSlug, selectedTrack.number, activeVariant)
+      ? `${workspaceSlug}|${selectedTrack.number.toString()}|${activeVariant.toLowerCase()}`
       : "";
+  const reviewFormulas = useMemo((): SubtractionFormula[] => {
+    if (!selectedTrack || !reviewState) {
+      return [];
+    }
+    const stored =
+      reviewState.tracks[selectedTrack.audiost_project]?.variants[activeVariant]?.formulas ?? [];
+    return stored.map((formula) => ({
+      add: formula.add,
+      id: formula.id,
+      subtract: formula.subtract,
+      ...(formula.name ? { name: formula.name } : {}),
+    }));
+  }, [selectedTrack, reviewState, activeVariant]);
 
   useEffect(() => {
-    setFormulas(formulaScope ? loadFormulas(formulaScope) : []);
-  }, [formulaScope]);
+    setFormulas(reviewFormulas);
+  }, [reviewFormulas]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset transient subtraction state when the scope or layout changes
   useEffect(() => {
@@ -840,7 +850,7 @@ function ReviewShell() {
     setSelectedCommentIds([]);
   }, [workspaceSlug, activeVariant, selectedTrack?.audiost_project]);
 
-  const addComment = (text: string, timeSeconds: number | null, track: string | null) => {
+  const addComment = (text: string, timeSeconds: number | null, mediaFileId: string | null) => {
     if (!selectedTrack || !workspaceSlug) {
       return;
     }
@@ -850,9 +860,9 @@ function ReviewShell() {
     const variantState = trackState.variants[activeVariant] ?? { comments: [] };
     const comment: ReviewComment = {
       id: newCommentId(),
+      media_file_id: mediaFileId,
       text,
       time_seconds: timeSeconds,
-      track,
     };
     const next: ReviewState = {
       tracks: {
@@ -933,15 +943,20 @@ function ReviewShell() {
     setSeekRequest({ time: target.time_seconds, token: seekTokenRef.current });
   };
 
-  const layoutTrackLabels = useMemo(
-    () => [
-      ...new Set(
-        layoutFiles
-          .map((file) => trackDisplayLabel(file).trim())
-          .filter((label) => label.length > 0),
-      ),
-    ],
-    [layoutFiles],
+  const layoutTrackOptions = useMemo(() => {
+    const seen = new Set<string>();
+    return layoutFiles
+      .filter((file) => !file.channel)
+      .map((file) => ({ id: file.id, label: trackDisplayLabel(file).trim() }))
+      .filter((option) => option.label && !seen.has(option.id) && seen.add(option.id));
+  }, [layoutFiles]);
+
+  const commentTrackLabel = useCallback(
+    (mediaFileId: string) => {
+      const file = filesById.get(mediaFileId);
+      return file ? trackDisplayLabel(file) : mediaFileId;
+    },
+    [filesById],
   );
 
   const addFileToLayout = (file: ReviewFile) => {
@@ -1164,7 +1179,31 @@ function ReviewShell() {
   const persistFormulas = (next: SubtractionFormula[]) => {
     const unique = dedupeFormulas(next);
     setFormulas(unique);
-    saveFormulas(formulaScope, unique);
+    if (!selectedTrack || !workspaceSlug) {
+      return;
+    }
+    const current = reviewStateRef.current ?? emptyReviewState();
+    const project = selectedTrack.audiost_project;
+    const trackState = current.tracks[project] ?? { variants: {} };
+    const variantState = trackState.variants[activeVariant];
+    const nextState: ReviewState = {
+      tracks: {
+        ...current.tracks,
+        [project]: {
+          variants: {
+            ...trackState.variants,
+            [activeVariant]: {
+              ...variantState,
+              comments: variantState?.comments ?? [],
+              formulas: unique,
+            },
+          },
+        },
+      },
+      version: current.version,
+    };
+    applyReviewState(nextState);
+    scheduleReviewSave(workspaceSlug, nextState, true);
   };
 
   const addTermsToGroup = (group: "add" | "subtract", ids: string[], moveExisting: boolean) => {
@@ -1562,7 +1601,8 @@ function ReviewShell() {
             termOptions,
           }}
           subtractOpen={subtractOpen}
-          trackOptions={layoutTrackLabels}
+          trackLabel={commentTrackLabel}
+          trackOptions={layoutTrackOptions}
           variant={activeVariant}
         />
       </main>

@@ -59,7 +59,7 @@ class ReviewComment:
     id: str
     time_seconds: float | None
     text: str
-    track: str | None = None
+    media_file_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,11 +83,27 @@ class ReviewLayout:
 
 
 @dataclass(frozen=True, slots=True)
+class ReviewFormula:
+    """A saved subtraction expression for one variant."""
+
+    id: str
+    add: tuple[str, ...]
+    subtract: tuple[str, ...]
+    name: str | None = None
+
+
+def formula_expression_key(add: tuple[str, ...], subtract: tuple[str, ...]) -> str:
+    """Return a stable key for the order-independent subtraction expression."""
+    return "\x00".join(sorted(add)) + "\x01" + "\x00".join(sorted(subtract))
+
+
+@dataclass(frozen=True, slots=True)
 class ReviewVariantState:
     """Review data stored for one variant of a track."""
 
     comments: tuple[ReviewComment, ...] = ()
     layouts: tuple[ReviewLayout, ...] = ()
+    formulas: tuple[ReviewFormula, ...] = ()
 
 
 def _empty_track_map() -> dict[str, dict[str, ReviewVariantState]]:
