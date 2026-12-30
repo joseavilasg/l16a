@@ -111,6 +111,14 @@
   border-radius: var(--radius-control);
 }
 
+.termActionArmed {
+  width: auto;
+  padding: 0 4px;
+  font-size: 10px;
+  font-weight: var(--font-weight-bold);
+  color: var(--color-danger);
+}
+
 .term > span,
 .formula > span {
   flex: 1;

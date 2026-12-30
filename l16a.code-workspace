@@ -8,5 +8,8 @@
             "name": "web",
             "path": "web"
         }
-    ]
+    ],
+    "settings": {
+        "liveServer.settings.multiRootWorkspaceName": "l16a"
+    }
 }

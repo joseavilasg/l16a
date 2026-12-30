@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+import unicodedata
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final, Self
 
@@ -13,8 +15,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from l16a.application.ports.audio_subtractor import AudioSubtractor, SubtractionAudio
 from l16a.application.ports.manifest_loader import ManifestLoader
+from l16a.application.ports.manifest_writer import ManifestWriter
 from l16a.application.ports.review_catalog import ReviewCatalogPort
 from l16a.application.ports.review_store import ReviewStorePort
+from l16a.application.ports.sony360ra_profiles import Sony360RAProfilesPort
 from l16a.application.use_cases.set_final_version import SetFinalVersion
 from l16a.domain.review import (
     REVIEW_STATE_VERSION,
@@ -27,11 +31,18 @@ from l16a.domain.review import (
     ReviewVariantState,
     WorkspaceSummary,
 )
+from l16a.domain.sony360ra import Sony360RAProfile
 from l16a.domain.subtraction import SubtractionExpression, SubtractionTermError
-from l16a.domain.workspace import Workspace
+from l16a.domain.workspace import Track, TrackSource, TrackSources, Workspace
 from l16a.infra.settings import Settings
 
 MANIFEST_NAME: Final = "workspace.yaml"
+_WORKSPACE_SLUG_CLEAN = re.compile(r"[^a-z0-9]+")
+ROLE_PROVIDERS: Final[dict[str, frozenset[str]]] = {
+    "studio": frozenset({"tidal", "qobuz", "deezer", "amazon"}),
+    "atmos": frozenset({"tidal", "amazon"}),
+    "360ra": frozenset({"amazon"}),
+}
 WORKSPACE_MANIFEST_NOT_FOUND: Final = "workspace manifest not found"
 AUDIO_MP4: Final = "audio/mp4"
 MEDIA_TYPES: Final[dict[str, str]] = {
@@ -54,6 +65,15 @@ CATALOG_ERROR_RESPONSES: Final[dict[int | str, dict[str, object]]] = {
 SUBTRACTION_ERROR_RESPONSES: Final[dict[int | str, dict[str, object]]] = {
     404: {"description": "Subtraction result or audio source not found."},
     422: {"description": "Invalid subtraction expression or audio source."},
+}
+WORKSPACE_CREATE_ERROR_RESPONSES: Final[dict[int | str, dict[str, object]]] = {
+    **WORKSPACE_ERROR_RESPONSES,
+    409: {"description": "Workspace already exists."},
+}
+PROFILES_ERROR_RESPONSES: Final[dict[int | str, dict[str, object]]] = {
+    400: {"description": "Invalid audiost project or track."},
+    404: {"description": "Workspace, track or audiost project not found."},
+    422: {"description": "Invalid 360RA profiles."},
 }
 
 
@@ -115,6 +135,25 @@ class VersionSchema(BaseModel):
     audio: str
 
 
+class TrackSourceSchema(BaseModel):
+    """Provider and id configured for one source role."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str = Field(min_length=1)
+    id: str = Field(min_length=1)
+
+
+class TrackSourcesUpdateSchema(BaseModel):
+    """Provider ids to store for the source roles of one track."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    studio: TrackSourceSchema | None = None
+    atmos: TrackSourceSchema | None = None
+    sony_360ra: TrackSourceSchema | None = Field(default=None, alias="360ra")
+
+
 class TrackSchema(BaseModel):
     """One track returned by the workspace endpoint."""
 
@@ -125,7 +164,56 @@ class TrackSchema(BaseModel):
     year: int
     cover: str
     audiost_project: str
+    sources: dict[str, TrackSourceSchema]
     versions: list[VersionSchema]
+
+
+class WorkspaceCreateSchema(BaseModel):
+    """Payload to create an empty workspace."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1)
+
+    @field_validator("name")
+    @classmethod
+    def _name_has_content(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            msg = "workspace name cannot be blank"
+            raise ValueError(msg)
+        return cleaned
+
+
+class Sony360RAProfileInputSchema(BaseModel):
+    """One 360RA profile sent by the profile editor."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1)
+    primary: list[str]
+
+
+class Sony360RAProfilesUpdateSchema(BaseModel):
+    """Full set of 360RA profiles saved for one track."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    profiles: list[Sony360RAProfileInputSchema]
+
+
+class Sony360RAProfileSchema(BaseModel):
+    """One 360RA profile returned to the profile editor."""
+
+    name: str
+    primary: list[str]
+    rest: list[str]
+
+
+class Sony360RAProfilesSchema(BaseModel):
+    """360RA profiles of one audiost project."""
+
+    profiles: list[Sony360RAProfileSchema]
 
 
 class WorkspaceSchema(BaseModel):
@@ -257,9 +345,11 @@ class ReviewServices:
 
     catalog: ReviewCatalogPort
     manifest_loader: ManifestLoader
+    manifest_writer: ManifestWriter
     review_store: ReviewStorePort
     set_final_version: SetFinalVersion
     subtractor: AudioSubtractor
+    profiles: Sony360RAProfilesPort
 
 
 def create_review_app(
@@ -301,6 +391,9 @@ def _register_routes(app: FastAPI, settings: Settings, services: ReviewServices)
     _register_health_route(app)
     _register_list_workspaces_route(app, settings, services.manifest_loader)
     _register_get_workspace_route(app, settings, services.manifest_loader)
+    _register_create_workspace_route(app, settings, services.manifest_writer)
+    _register_track_sources_route(app, settings, services.manifest_loader, services.manifest_writer)
+    _register_profiles_routes(app, settings, services.manifest_loader, services.profiles)
     _register_final_version_route(app, settings, services.set_final_version)
     _register_review_route(app, settings, services.review_store)
     _register_catalog_route(app, services.catalog)
@@ -355,6 +448,107 @@ def _register_get_workspace_route(
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         return _workspace_schema(workspace_slug, workspace)
+
+
+def _register_create_workspace_route(
+    app: FastAPI,
+    settings: Settings,
+    manifest_writer: ManifestWriter,
+) -> None:
+    @app.post("/api/workspaces", status_code=201, responses=WORKSPACE_CREATE_ERROR_RESPONSES)
+    def create_workspace(payload: WorkspaceCreateSchema) -> WorkspaceSchema:
+        slug = _workspace_slug_from_name(payload.name)
+        if not slug:
+            raise HTTPException(status_code=400, detail="invalid workspace name")
+        in_root = settings.paths.workspaces_in
+        workspace_dir = in_root / slug
+        manifest = workspace_dir / MANIFEST_NAME
+        if manifest.exists():
+            raise HTTPException(status_code=409, detail="workspace already exists")
+        workspace_dir.mkdir(parents=True, exist_ok=True)
+        workspace = Workspace(name=payload.name, tracks=())
+        manifest_writer.save(manifest, workspace)
+        return _workspace_schema(slug, workspace)
+
+
+def _register_track_sources_route(
+    app: FastAPI,
+    settings: Settings,
+    manifest_loader: ManifestLoader,
+    manifest_writer: ManifestWriter,
+) -> None:
+    @app.put(
+        "/api/workspaces/{workspace_slug}/tracks/{track_number}/sources",
+        responses=WORKSPACE_ERROR_RESPONSES,
+    )
+    def put_track_sources(
+        workspace_slug: str,
+        track_number: int,
+        payload: TrackSourcesUpdateSchema,
+    ) -> WorkspaceSchema:
+        manifest = _workspace_manifest(settings, workspace_slug)
+        workspace = _load_workspace(manifest_loader, manifest)
+        track = _find_track(workspace, track_number)
+        sources = TrackSources(
+            studio=_source_from_update("studio", payload.studio),
+            atmos=_source_from_update("atmos", payload.atmos),
+            sony_360ra=_source_from_update("360ra", payload.sony_360ra),
+        )
+        updated_track = replace(track, sources=sources)
+        updated = replace(
+            workspace,
+            tracks=tuple(
+                updated_track if item.number == track_number else item for item in workspace.tracks
+            ),
+        )
+        manifest_writer.save(manifest, updated)
+        return _workspace_schema(workspace_slug, updated)
+
+
+def _register_profiles_routes(
+    app: FastAPI,
+    settings: Settings,
+    manifest_loader: ManifestLoader,
+    profiles: Sony360RAProfilesPort,
+) -> None:
+    @app.get(
+        "/api/workspaces/{workspace_slug}/tracks/{track_number}/profiles",
+        responses=PROFILES_ERROR_RESPONSES,
+    )
+    def get_profiles(workspace_slug: str, track_number: int) -> Sony360RAProfilesSchema:
+        manifest = _workspace_manifest(settings, workspace_slug)
+        workspace = _load_workspace(manifest_loader, manifest)
+        track = _find_track(workspace, track_number)
+        project = workspace.audiost_project_name(track)
+        try:
+            loaded = profiles.load(project)
+        except (TypeError, ValueError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return _profiles_schema(loaded)
+
+    @app.put(
+        "/api/workspaces/{workspace_slug}/tracks/{track_number}/profiles",
+        responses=PROFILES_ERROR_RESPONSES,
+    )
+    def put_profiles(
+        workspace_slug: str,
+        track_number: int,
+        payload: Sony360RAProfilesUpdateSchema,
+    ) -> Sony360RAProfilesSchema:
+        manifest = _workspace_manifest(settings, workspace_slug)
+        workspace = _load_workspace(manifest_loader, manifest)
+        track = _find_track(workspace, track_number)
+        project = workspace.audiost_project_name(track)
+        try:
+            requested = [
+                Sony360RAProfile.from_primary(item.name, item.primary) for item in payload.profiles
+            ]
+            saved = profiles.save(project, requested)
+        except FileNotFoundError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except (TypeError, ValueError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return _profiles_schema(saved)
 
 
 def _register_review_route(
@@ -429,7 +623,7 @@ def _register_audio_route(app: FastAPI, catalog: ReviewCatalogPort) -> None:
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
         media_type = MEDIA_TYPES.get(path.suffix.lower(), "application/octet-stream")
-        return FileResponse(path, media_type=media_type, filename=path.name)
+        return FileResponse(path, media_type=media_type)
 
 
 def _register_subtraction_routes(app: FastAPI, subtractor: AudioSubtractor) -> None:
@@ -457,7 +651,7 @@ def _register_subtraction_routes(app: FastAPI, subtractor: AudioSubtractor) -> N
             path = subtractor.audio_path(result_id)
         except FileNotFoundError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
-        return FileResponse(path, media_type="audio/wav", filename=f"subtraction-{result_id}.wav")
+        return FileResponse(path, media_type="audio/wav")
 
 
 def _subtraction_schema(result: SubtractionAudio) -> SubtractionResultSchema:
@@ -471,10 +665,63 @@ def _subtraction_schema(result: SubtractionAudio) -> SubtractionResultSchema:
 
 
 def _require_workspace_manifest(settings: Settings, workspace_slug: str) -> None:
+    _workspace_manifest(settings, workspace_slug)
+
+
+def _workspace_manifest(settings: Settings, workspace_slug: str) -> Path:
     _validate_workspace_slug(workspace_slug)
     manifest = settings.paths.workspaces_in / workspace_slug / MANIFEST_NAME
     if not manifest.is_file():
         raise HTTPException(status_code=404, detail=WORKSPACE_MANIFEST_NOT_FOUND)
+    return manifest
+
+
+def _load_workspace(manifest_loader: ManifestLoader, manifest: Path) -> Workspace:
+    try:
+        return manifest_loader.load(manifest)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+def _find_track(workspace: Workspace, track_number: int) -> Track:
+    track = next((item for item in workspace.tracks if item.number == track_number), None)
+    if track is None:
+        raise HTTPException(status_code=404, detail=f"track not found: {track_number}")
+    return track
+
+
+def _source_from_update(role: str, payload: TrackSourceSchema | None) -> TrackSource | None:
+    if payload is None:
+        return None
+    provider = payload.provider.strip().lower()
+    track_id = payload.id.strip()
+    if not provider or not track_id:
+        raise HTTPException(status_code=422, detail=f"invalid {role} source")
+    if provider not in ROLE_PROVIDERS[role]:
+        msg = f"provider {provider!r} does not provide {role}"
+        raise HTTPException(status_code=422, detail=msg)
+    return TrackSource(provider=provider, id=track_id)
+
+
+def _workspace_slug_from_name(name: str) -> str:
+    normalized = unicodedata.normalize("NFKD", name)
+    ascii_value = normalized.encode("ascii", "ignore").decode("ascii").lower()
+    return _WORKSPACE_SLUG_CLEAN.sub("-", ascii_value).strip("-")
+
+
+def _profiles_schema(
+    profiles: tuple[Sony360RAProfile, ...],
+) -> Sony360RAProfilesSchema:
+    return Sony360RAProfilesSchema(
+        profiles=[
+            Sony360RAProfileSchema(
+                name=profile.name,
+                primary=list(profile.primary),
+                rest=list(profile.rest),
+            )
+            for profile in profiles
+        ]
+    )
 
 
 def _validate_workspace_slug(workspace_slug: str) -> None:
@@ -610,6 +857,10 @@ def _workspace_schema(slug: str, workspace: Workspace) -> WorkspaceSchema:
             year=track.year,
             cover=track.cover.as_posix(),
             audiost_project=workspace.audiost_project_name(track),
+            sources={
+                role.value: TrackSourceSchema(provider=source.provider, id=source.id)
+                for role, source in track.sources.items()
+            },
             versions=[
                 VersionSchema(label=version.label.value, audio=version.audio.as_posix())
                 for version in track.versions

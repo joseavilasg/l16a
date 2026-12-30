@@ -10,7 +10,7 @@ from l16a.application.use_cases.prepare_sources import PrepareSources
 from l16a.application.use_cases.pull_workspace import PullWorkspace
 from l16a.application.use_cases.push_workspace import PushWorkspace
 from l16a.application.use_cases.separate_workspace import SeparateWorkspace
-from l16a.domain.separation import REALITY_AUDIO_PAIRS, ModelWork, Stage
+from l16a.domain.separation import SONY360RA_PAIRS, ModelWork, Stage
 from l16a.domain.workspace import Track, Workspace
 
 
@@ -46,7 +46,7 @@ class FakePreparer:
         work = self.input_dir / project / "_360ra_work"
         work.mkdir(parents=True, exist_ok=True)
         names = ["360ra_channels.wav", "360ra_stereo.wav"]
-        names.extend(f"360ra_pair_{pair}.wav" for pair in REALITY_AUDIO_PAIRS)
+        names.extend(f"360ra_pair_{pair}.wav" for pair in SONY360RA_PAIRS)
         for name in names:
             (work / name).write_bytes(b"channels")
 

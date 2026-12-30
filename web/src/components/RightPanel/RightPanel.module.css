@@ -215,6 +215,14 @@
   color: var(--color-text);
 }
 
+.commentActionArmed {
+  width: auto;
+  padding: 0 4px;
+  font-size: 10px;
+  font-weight: var(--font-weight-bold);
+  color: var(--color-danger);
+}
+
 .commentTime {
   align-self: flex-start;
   padding: 0;

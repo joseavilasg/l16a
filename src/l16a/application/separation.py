@@ -10,7 +10,7 @@ from typing import cast
 from l16a.domain.separation import ModelWork, SeparationPlan, Stage
 
 STUDIO_EXTS = frozenset({".flac", ".wav", ".mp3", ".m4a"})
-REALITY_AUDIO_EXTS = frozenset({".mp4", ".m4a", ".mhas"})
+SONY360RA_EXTS = frozenset({".mp4", ".m4a", ".mhas"})
 PROFILES_FILENAME = "360ra.toml"
 
 
@@ -18,7 +18,7 @@ def local_stages(project_dir: Path) -> tuple[Stage, ...]:
     """Return the source stages available in a local project folder."""
     has_studio = False
     has_atmos = False
-    has_reality_audio = False
+    has_sony360ra = False
     for path in project_dir.iterdir():
         if not path.is_file():
             continue
@@ -28,19 +28,19 @@ def local_stages(project_dir: Path) -> tuple[Stage, ...]:
             has_studio = True
         elif suffix == ".m4a" and stem.startswith("dolby"):
             has_atmos = True
-        elif suffix in REALITY_AUDIO_EXTS and stem.startswith("360ra"):
-            has_reality_audio = True
+        elif suffix in SONY360RA_EXTS and stem.startswith("360ra"):
+            has_sony360ra = True
     stages: list[Stage] = []
     if has_studio:
         stages.append(Stage.STUDIO)
     if has_atmos:
         stages.append(Stage.ATMOS)
-    if has_reality_audio:
-        stages.append(Stage.REALITY_AUDIO)
+    if has_sony360ra:
+        stages.append(Stage.SONY360RA)
     return tuple(stages)
 
 
-def reality_audio_profiles(project_dir: Path) -> tuple[str, ...]:
+def sony360ra_profiles(project_dir: Path) -> tuple[str, ...]:
     """Read the 360RA profile names configured for a project."""
     config_path = project_dir / PROFILES_FILENAME
     if not config_path.is_file():
@@ -80,7 +80,7 @@ STAGE_MARKER_FILENAME = "stage_complete.json"
 STAGE_DIRS = {
     Stage.STUDIO: "studio",
     Stage.ATMOS: "atmos",
-    Stage.REALITY_AUDIO: "360ra/pairs",
+    Stage.SONY360RA: "360ra/pairs",
 }
 
 
@@ -119,7 +119,7 @@ def stage_outputs(project: str, model: str, stage: Stage) -> tuple[str, ...]:
 def _legacy_outputs(
     project: str, model: str, stage: Stage, profiles: Sequence[str]
 ) -> tuple[str, ...]:
-    if stage is not Stage.REALITY_AUDIO:
+    if stage is not Stage.SONY360RA:
         return stage_outputs(project, model, stage)
     if not profiles:
         return ()
@@ -160,7 +160,7 @@ def build_separation_plan(
     stages = local_stages(project_dir)
     if not stages:
         return None
-    profiles = reality_audio_profiles(project_dir) if Stage.REALITY_AUDIO in stages else ()
+    profiles = sony360ra_profiles(project_dir) if Stage.SONY360RA in stages else ()
     work: list[ModelWork] = []
     for model in models:
         missing = tuple(

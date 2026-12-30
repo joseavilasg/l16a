@@ -31,8 +31,10 @@
 }
 
 .layoutTabActive {
-  color: var(--color-accent-contrast);
-  background: var(--color-text);
+  color: var(--layout-tab-active-color);
+  background: var(--layout-tab-active-bg);
+  box-shadow: inset 0 calc(-1 * var(--phase-tab-underline-height)) 0
+    var(--layout-tab-active-underline);
 }
 
 .layoutTabName,
@@ -52,6 +54,14 @@
   padding-right: var(--space-1);
   padding-left: 0;
   font-size: var(--text-xs);
+}
+
+.layoutTabButtonArmed {
+  width: auto;
+  padding: 0 4px;
+  font-size: 10px;
+  font-weight: var(--font-weight-bold);
+  color: var(--color-danger);
 }
 
 .layoutRenameInput {
@@ -405,6 +415,14 @@
   color: var(--color-text);
 }
 
+.channelGroupRemoveArmed {
+  width: auto;
+  padding: 0 4px;
+  font-size: 10px;
+  font-weight: var(--font-weight-bold);
+  color: var(--color-danger);
+}
+
 .emptyTracks {
   padding: var(--space-4);
   color: var(--color-text-muted);
@@ -437,7 +455,7 @@
 }
 
 .selectedRow {
-  outline: 2px solid var(--color-accent);
+  outline: var(--timeline-selected-outline);
   outline-offset: -1px;
   background: var(--timeline-row-selected);
 }
@@ -504,6 +522,14 @@
 
 .rowTinyButton:hover {
   background: var(--color-surface-subtle);
+}
+
+.rowTinyButtonArmed {
+  width: auto;
+  padding: 0 4px;
+  font-size: 10px;
+  font-weight: var(--font-weight-bold);
+  color: var(--color-danger);
 }
 
 .rowToggle {

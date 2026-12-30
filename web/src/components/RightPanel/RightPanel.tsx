@@ -90,6 +90,7 @@ export function RightPanel({
   const [pinned, setPinned] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
+  const [deleteArmed, setDeleteArmed] = useState<{ id: string; variant: string } | null>(null);
   const skipBlurRef = useRef(false);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const [splitRatio, setSplitRatio] = useState(readStoredSplit);
@@ -234,6 +235,7 @@ export function RightPanel({
     const timeText = timeSeconds !== null ? formatNoteTime(timeSeconds) : null;
     const label = noteLabel(comment);
     const editing = editingId === comment.id;
+    const deleteArmedNote = deleteArmed?.variant === variant && deleteArmed.id === comment.id;
     const track = comment.track?.trim();
     return (
       <li
@@ -308,12 +310,19 @@ export function RightPanel({
           </button>
           <button
             aria-label={`Delete note ${label}`}
-            className={styles.commentAction}
-            onClick={() => onDeleteComment(comment.id)}
-            title="Delete note"
+            className={`${styles.commentAction} ${deleteArmedNote ? styles.commentActionArmed : ""}`}
+            onClick={() => {
+              if (!deleteArmedNote) {
+                setDeleteArmed({ id: comment.id, variant });
+                return;
+              }
+              setDeleteArmed(null);
+              onDeleteComment(comment.id);
+            }}
+            title={deleteArmedNote ? "Click again to delete" : "Delete note"}
             type="button"
           >
-            <Icon icon={X} size="xs" />
+            {deleteArmedNote ? "Delete?" : <Icon icon={X} size="xs" />}
           </button>
         </span>
       </li>

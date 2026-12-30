@@ -6,8 +6,8 @@ from pathlib import Path
 
 from l16a.application.ports.source_preparer import SourcePreparer
 from l16a.application.selection import select_tracks
-from l16a.application.separation import local_stages, reality_audio_profiles
-from l16a.domain.separation import REALITY_AUDIO_PAIRS, Stage
+from l16a.application.separation import local_stages, sony360ra_profiles
+from l16a.domain.separation import SONY360RA_PAIRS, Stage
 from l16a.domain.workspace import Track, Workspace
 
 
@@ -65,7 +65,7 @@ class PrepareSources:
             self._preparer.prepare_dolby(audiost_project, force=force, on_output=on_output)
             self._validate_dolby(project_dir, audiost_project)
             did_work = True
-        if Stage.REALITY_AUDIO in stages:
+        if Stage.SONY360RA in stages:
             self._announce(on_output, f"{audiost_project}: 360RA")
             self._preparer.prepare_360ra(audiost_project, on_output=on_output)
             self._validate_360ra(project_dir, audiost_project)
@@ -93,8 +93,8 @@ class PrepareSources:
         if not (work / "360ra_stereo.wav").is_file():
             msg = f"audiost did not produce 360ra_stereo.wav for project {project!r}"
             raise RuntimeError(msg)
-        reality_audio_profiles(project_dir)
-        for pair in REALITY_AUDIO_PAIRS:
+        sony360ra_profiles(project_dir)
+        for pair in SONY360RA_PAIRS:
             expected = work / f"360ra_pair_{pair}.wav"
             if not expected.is_file():
                 msg = f"audiost did not produce 360RA pair {expected.name} for project {project!r}"

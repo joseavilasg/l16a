@@ -67,7 +67,14 @@ export function SubtractPanel({
   const [pickedTerm, setPickedTerm] = useState("");
   const [dragActive, setDragActive] = useState(false);
   const [overGroup, setOverGroup] = useState<Group | null>(null);
+  const [deleteArmedId, setDeleteArmedId] = useState<string | null>(null);
   const validation = validateSubtraction(add, subtract);
+
+  useEffect(() => {
+    if (busy) {
+      setDeleteArmedId(null);
+    }
+  }, [busy]);
 
   useEffect(() => {
     const handleDragStart = () => {
@@ -288,6 +295,7 @@ export function SubtractPanel({
             formulas.map((formula) => {
               const name =
                 formula.name ?? automaticFormulaName(formula.add, formula.subtract, labelFor);
+              const deleteArmed = deleteArmedId === formula.id;
               return (
                 <div className={styles.formula} key={formula.id}>
                   <span title={name}>{name}</span>
@@ -301,12 +309,20 @@ export function SubtractPanel({
                   </button>
                   <button
                     aria-label={`Delete formula ${name}`}
-                    className={`${styles.termButton} ${styles.termAction}`}
+                    className={`${styles.termButton} ${styles.termAction} ${deleteArmed ? styles.termActionArmed : ""}`}
                     disabled={busy}
-                    onClick={() => onDeleteFormula(formula.id)}
+                    onClick={() => {
+                      if (!deleteArmed) {
+                        setDeleteArmedId(formula.id);
+                        return;
+                      }
+                      setDeleteArmedId(null);
+                      onDeleteFormula(formula.id);
+                    }}
+                    title={deleteArmed ? "Click again to delete" : "Delete formula"}
                     type="button"
                   >
-                    <Icon icon={X} size="xs" />
+                    {deleteArmed ? "Delete?" : <Icon icon={X} size="xs" />}
                   </button>
                 </div>
               );

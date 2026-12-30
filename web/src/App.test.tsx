@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import type { ReviewState } from "./api/review";
+import { SONY360RA_PAIRS } from "./lib/workspace";
+import { FakeAudioContext, resetAudioFakes } from "./test/audioFakes";
 
 function variantButton(name: RegExp): HTMLElement {
   return within(screen.getByRole("navigation", { name: "Variants" })).getByRole("button", {
@@ -27,6 +29,7 @@ type AppWorkspace = {
     audiost_project: string;
     cover: string;
     number: number;
+    sources?: Record<string, { id: string; provider: string }>;
     title: string;
     versions: { audio: string; label: string }[];
     year: number;
@@ -44,6 +47,7 @@ function initialWorkspace(): AppWorkspace {
         audiost_project: "01. Artist - Demo",
         cover: "cover.png",
         number: 1,
+        sources: { studio: { id: "584791181", provider: "tidal" } },
         title: "Demo",
         versions: [
           {
@@ -101,6 +105,14 @@ const catalog = {
       relative_path: "_360ra_work/360ra_channels.wav",
       size_bytes: 100,
     },
+    ...SONY360RA_PAIRS.map((pair) => ({
+      area: "input",
+      channels: 2,
+      id: `input-360-pair-${pair}`,
+      name: `360ra_pair_${pair}.wav`,
+      relative_path: `_360ra_work/360ra_pair_${pair}.wav`,
+      size_bytes: 100,
+    })),
   ],
   outputs: [
     outputFile(
@@ -146,16 +158,87 @@ function jsonResponse(data: unknown): Response {
 
 let serverReviewState: ReviewState = { tracks: {}, version: 1 };
 let serverWorkspace: AppWorkspace = initialWorkspace();
+let serverProfiles: { name: string; primary: string[]; rest: string[] }[] = [];
+let createdWorkspace: AppWorkspace | null = null;
+let failingUrls: Set<string> = new Set();
 let subtractionRequests: { add: string[]; subtract: string[] }[] = [];
 let subtractionFailure: string | null = null;
 
 function mockFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input);
-  if (url === "/api/workspaces") {
+  if (failingUrls.has(url)) {
+    return Promise.resolve(new Response("simulated failure", { status: 500 }));
+  }
+  if (url === "/api/workspaces" && init?.method !== "POST") {
     return Promise.resolve(jsonResponse(workspaces));
+  }
+  if (url === "/api/workspaces" && init?.method === "POST") {
+    const payload = JSON.parse(String(init.body)) as { name: string };
+    createdWorkspace = {
+      name: payload.name,
+      slug: "road-trip-mix",
+      tracks: [],
+    };
+    return Promise.resolve(jsonResponse(createdWorkspace));
+  }
+  if (url === "/api/workspaces/road-trip-mix") {
+    return Promise.resolve(
+      createdWorkspace
+        ? jsonResponse(createdWorkspace)
+        : new Response("not found", { status: 404 }),
+    );
   }
   if (url === "/api/workspaces/demo") {
     return Promise.resolve(jsonResponse(serverWorkspace));
+  }
+  if (url === "/api/workspaces/demo/tracks/1/sources" && init?.method === "PUT") {
+    const payload = JSON.parse(String(init.body)) as Record<
+      string,
+      { id: string; provider: string } | null
+    >;
+    const track = serverWorkspace.tracks[0];
+    if (track) {
+      const sources: Record<string, { id: string; provider: string }> = {};
+      for (const [role, source] of Object.entries(payload)) {
+        if (source) {
+          sources[role] = source;
+        }
+      }
+      serverWorkspace = {
+        ...serverWorkspace,
+        tracks: serverWorkspace.tracks.map((item) =>
+          item.number === 1 ? { ...item, sources } : item,
+        ),
+      };
+    }
+    return Promise.resolve(jsonResponse(serverWorkspace));
+  }
+  if (url === "/api/workspaces/demo/tracks/1/profiles") {
+    if (init?.method === "PUT") {
+      const payload = JSON.parse(String(init.body)) as {
+        profiles: { name: string; primary: string[] }[];
+      };
+      const allPairs = [
+        "1-2",
+        "3-4",
+        "5-6",
+        "7-8",
+        "9-10",
+        "11-12",
+        "13-14",
+        "15-16",
+        "17-18",
+        "19-20",
+        "21-22",
+        "23-24",
+      ];
+      serverProfiles = payload.profiles.map((profile) => ({
+        name: profile.name,
+        primary: profile.primary,
+        rest: allPairs.filter((pair) => !profile.primary.includes(pair)),
+      }));
+    }
+    return Promise.resolve(jsonResponse({ profiles: serverProfiles }));
   }
   if (url === "/api/workspaces/demo/review") {
     if (init?.method === "PUT") {
@@ -216,13 +299,25 @@ function mockFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
       }),
     );
   }
+  if (url.startsWith("/api/files/input-360-pair-") && url.endsWith("/audio")) {
+    return Promise.resolve(
+      new Response(JSON.stringify({ channels: 2, duration: 10, sampleRate: 1000 }), {
+        status: 200,
+      }),
+    );
+  }
   return Promise.resolve(new Response("not found", { status: 404 }));
 }
 
 describe("App", () => {
   beforeEach(() => {
+    resetAudioFakes();
+    vi.stubGlobal("AudioContext", FakeAudioContext);
     serverReviewState = { tracks: {}, version: 1 };
     serverWorkspace = initialWorkspace();
+    serverProfiles = [];
+    createdWorkspace = null;
+    failingUrls = new Set();
     subtractionRequests = [];
     subtractionFailure = null;
     window.history.replaceState(
@@ -239,11 +334,11 @@ describe("App", () => {
     vi.unstubAllGlobals();
   });
 
-  it("loads the Swiss poster header, variant tabs, library and real layout", async () => {
+  it("loads the shared workspace header, variant tabs, library and real layout", async () => {
     render(<App />);
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Demo" })).toBeInTheDocument();
-    expect(screen.getByText("Artist · Demo")).toBeInTheDocument();
+    expect(await screen.findByRole("navigation", { name: "Workspace phases" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Track" })).toHaveValue("1");
     expect(variantButton(/Instrumental/)).toHaveAttribute("aria-pressed", "true");
     expect(variantButton(/Vocals Only/)).toBeInTheDocument();
     expect(await screen.findAllByText("studio_instrumental_mix_SW.wav")).not.toHaveLength(0);
@@ -459,6 +554,8 @@ describe("App", () => {
     await user.keyboard("{Enter}");
     expect(screen.getByText("Mix B")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Remove Mix B" }));
+    expect(screen.getByRole("button", { name: "Remove Mix B" })).toHaveTextContent("Delete?");
+    await user.click(screen.getByRole("button", { name: "Remove Mix B" }));
     expect(screen.queryByText("Mix B")).not.toBeInTheDocument();
   });
 
@@ -574,6 +671,10 @@ describe("App", () => {
     });
 
     await user.click(screen.getByRole("button", { name: "Remove 360ra_channels.wav group" }));
+    expect(
+      screen.getByRole("button", { name: "Remove 360ra_channels.wav group" }),
+    ).toHaveTextContent("Remove?");
+    await user.click(screen.getByRole("button", { name: "Remove 360ra_channels.wav group" }));
     await waitFor(() => {
       const rows =
         serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.layouts?.[0]?.rows;
@@ -615,7 +716,7 @@ describe("App", () => {
     expect(
       await screen.findByText("studio_instrumental_mix_SW.wav", { selector: "p" }),
     ).toBeInTheDocument();
-    expect(variantButton(/Instrumental/)).toHaveTextContent("Final set");
+    expect(variantButton(/Instrumental/)).toHaveAttribute("title", "Final set");
 
     await user.click(
       screen.getByRole("button", {
@@ -627,7 +728,7 @@ describe("App", () => {
         serverWorkspace.tracks[0]?.versions.some((version) => version.label === "INSTRUMENTAL"),
       ).toBe(false),
     );
-    expect(variantButton(/Instrumental/)).toHaveTextContent("No final yet");
+    expect(variantButton(/Instrumental/)).toHaveAttribute("title", "No final yet");
   });
 
   it("shows the manifest final version in its variant tab and notes", async () => {
@@ -637,7 +738,7 @@ describe("App", () => {
 
     await user.click(variantButton(/360RA Mix/));
 
-    expect(variantButton(/360RA Mix/)).toHaveTextContent("Final set");
+    expect(variantButton(/360RA Mix/)).toHaveAttribute("title", "Final set");
     expect(await screen.findByText("360RA Mix notes")).toBeInTheDocument();
     expect(
       screen.getAllByText("360ra_stereo_minus_more_vocals_primary.wav").length,
@@ -651,7 +752,9 @@ describe("App", () => {
     );
     render(<App />);
 
-    expect(await screen.findByText("Request failed (500): /api/workspaces")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Request failed (500): /api/workspaces/demo"),
+    ).toBeInTheDocument();
   });
 
   it("shows the selection time in notes and saves new comments", async () => {
@@ -973,6 +1076,10 @@ describe("App", () => {
     expect(screen.getByText("Updated note")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Delete note 00:12.500000" }));
+    expect(screen.getByRole("button", { name: "Delete note 00:12.500000" })).toHaveTextContent(
+      "Delete?",
+    );
+    await user.click(screen.getByRole("button", { name: "Delete note 00:12.500000" }));
     await waitFor(() => {
       expect(
         serverReviewState.tracks["01. Artist - Demo"]?.variants.Instrumental?.comments,
@@ -1000,27 +1107,512 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "00:12.500000" })).toBeInTheDocument();
   });
 
-  it("updates workspace and track selectors", async () => {
+  it("updates the track selector from the shared header", async () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findAllByText("studio_instrumental_mix_SW.wav");
 
-    await user.selectOptions(screen.getByLabelText("Workspace"), "demo");
     await user.selectOptions(screen.getByLabelText("Track"), "1");
 
     expect(variantButton(/Instrumental/)).toBeInTheDocument();
-    expect(within(screen.getByLabelText("Workspace")).getByText("Demo")).toBeInTheDocument();
+    expect(screen.getByLabelText("Track")).toHaveValue("1");
   });
 
-  it("redirects the root route to the first workspace, track and layout name", async () => {
+  it("opens the start screen at the root route and follows an existing workspace", async () => {
+    const user = userEvent.setup();
     window.history.replaceState(null, "", "/");
     render(<App />);
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Demo" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "l16a" })).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: /Demo/ }));
+    expect(await screen.findByRole("columnheader", { name: "Sources" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/workspaces/demo");
+  });
+
+  it("shows the workspace overview from real workspace and catalog data", async () => {
+    window.history.replaceState(null, "", "/workspaces/demo");
+    render(<App />);
+
+    expect(await screen.findByRole("columnheader", { name: "Sources" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "1 / 4" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "✓ Done" }).length).toBeGreaterThan(0);
+    expect(screen.getByRole("checkbox", { name: "Select all" })).toBeInTheDocument();
+  });
+
+  it("toggles overview selections, starts jobs and opens phase cells", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/workspaces/demo");
+    render(<App />);
+    await screen.findByRole("columnheader", { name: "Sources" });
+
+    const selectAll = screen.getByRole("checkbox", { name: "Select all" });
+    await user.click(selectAll);
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+    await user.click(selectAll);
+    expect(screen.getByText("0 selected")).toBeInTheDocument();
+
+    const selectRow = screen.getByRole("checkbox", { name: "Select Demo" });
+    await user.click(selectRow);
+    await user.click(selectRow);
+    expect(screen.getByText("0 selected")).toBeInTheDocument();
+    await user.click(selectRow);
+
+    await user.click(screen.getByRole("button", { name: "Download and prepare" }));
+    expect(await screen.findByText("Download and prepare · 1 track(s)")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() =>
-      expect(window.location.pathname).toBe(
-        "/workspaces/demo/tracks/1/instrumental/studio-instrumentals",
+      expect(screen.queryByText("Download and prepare · 1 track(s)")).not.toBeInTheDocument(),
+    );
+    await user.click(screen.getByRole("button", { name: "Separate on Colab" }));
+    expect(await screen.findByText("Colab batch · 1 track(s)")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    const row = screen.getByText("Demo", { selector: "strong" }).closest("tr") as HTMLElement;
+    await user.click(within(row).getAllByRole("button")[0] as HTMLElement);
+    await waitFor(() => expect(window.location.pathname).toBe("/workspaces/demo/sources"));
+  });
+
+  it("opens a workspace or its sources from the start actions", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/");
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "l16a" });
+
+    await user.click(screen.getByRole("button", { name: /Open workspace/ }));
+    expect(await screen.findByRole("columnheader", { name: "Sources" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/workspaces/demo");
+
+    await user.click(screen.getByRole("button", { name: "Start screen" }));
+    await screen.findByRole("heading", { level: 1, name: "l16a" });
+    await user.click(screen.getByRole("button", { name: /Search a song or album/ }));
+    expect(await screen.findByLabelText("Search")).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/workspaces/demo/sources");
+  });
+
+  it("shows the sources search, provider toggles, candidate radios and add flow", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/workspaces/demo");
+    render(<App />);
+    await screen.findByRole("columnheader", { name: "Sources" });
+
+    await user.click(screen.getByRole("button", { name: "Sources" }));
+    const search = await screen.findByLabelText("Search");
+    expect(search).toHaveValue("sawadika lisa");
+    expect(window.location.pathname).toBe("/workspaces/demo/sources");
+
+    const tidal = screen.getByRole("button", { name: "Tidal ✓" });
+    await user.click(tidal);
+    expect(tidal).toHaveAttribute("aria-pressed", "false");
+    expect(tidal).toHaveTextContent("Tidal off");
+    await user.click(tidal);
+
+    await user.click(screen.getByRole("button", { name: "Open Tarantino" }));
+    expect(await screen.findByRole("heading", { name: "Studio" })).toBeInTheDocument();
+    const qobuz = screen.getByRole("radio", { name: /Qobuz/ });
+    await user.click(qobuz);
+    expect(qobuz).toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: /5\/6 added/ }));
+    await user.click(screen.getByRole("button", { name: "Add 1 track" }));
+    expect(screen.getByText("In this workspace · 6")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(screen.getByLabelText("Search")).toHaveValue("");
+    expect(screen.queryByText("Results")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open Tarantino" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "Open Cobra" })).not.toHaveAttribute("aria-current");
+  });
+
+  it("highlights the shown track after clearing the search", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/workspaces/demo/sources");
+    render(<App />);
+    await screen.findByLabelText("Search");
+    await user.click(screen.getByRole("button", { name: "Remove SaWaDiKa from workspace" }));
+    await user.click(screen.getByRole("button", { name: "Remove SaWaDiKa from workspace" }));
+    expect(screen.getByText("In this workspace · 4")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(screen.getByRole("button", { name: "Open V12" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "Open Cobra" })).not.toHaveAttribute("aria-current");
+  });
+
+  it("removes a workspace track from Sources with the two-step button", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/workspaces/demo/sources");
+    render(<App />);
+    await screen.findByLabelText("Search");
+
+    await user.click(screen.getByRole("button", { name: "Remove Cobra from workspace" }));
+    expect(screen.getByRole("button", { name: "Remove Cobra from workspace" })).toHaveTextContent(
+      "Remove?",
+    );
+    await user.click(screen.getByRole("button", { name: "Remove Cobra from workspace" }));
+    expect(screen.getByText("In this workspace · 4")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Open SaWaDiKa" }));
+    expect(await screen.findByRole("heading", { name: "360RA" })).toBeInTheDocument();
+  });
+
+  it("edits and saves 360RA profiles with listening controls and stale warning", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/workspaces/demo/profiles");
+    render(<App />);
+    expect(await screen.findByText(/Profiles of/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "+ New profile" }));
+    const nameInput = screen.getByLabelText("Profile name");
+    await user.clear(nameInput);
+    await user.type(nameInput, "more_vocals");
+    await user.click(
+      within(screen.getByRole("group", { name: "Group of pair 7-8" })).getByRole("button", {
+        name: "Primary",
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Solo pair 7-8" }));
+    await user.click(screen.getByRole("button", { name: "Mute pair 1-2" }));
+    await user.click(screen.getByRole("button", { name: "Listen Primary" }));
+    await user.click(screen.getByRole("button", { name: "Listen Rest" }));
+    await user.click(screen.getByRole("button", { name: "Listen All" }));
+    await user.click(screen.getByRole("button", { name: "Solo pair 7-8" }));
+    await user.click(screen.getByRole("button", { name: "Mute pair 1-2" }));
+    await user.click(screen.getByRole("button", { name: "▷ Play" }));
+    expect(await screen.findByRole("button", { name: "❚❚ Pause" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "❚❚ Pause" }));
+
+    await user.click(screen.getByRole("button", { name: "Save profile" }));
+    expect(
+      screen.getByText(/A final version uses this profile\. Saving marks it/),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save anyway" }));
+
+    await waitFor(() =>
+      expect(serverProfiles[0]).toEqual({
+        name: "more_vocals",
+        primary: ["7-8"],
+        rest: [
+          "1-2",
+          "3-4",
+          "5-6",
+          "9-10",
+          "11-12",
+          "13-14",
+          "15-16",
+          "17-18",
+          "19-20",
+          "21-22",
+          "23-24",
+        ],
+      }),
+    );
+  });
+
+  it("shows the profile ruler, real pair rows and deletes a profile from its tab X", async () => {
+    const user = userEvent.setup();
+    serverProfiles = [
+      { name: "more_vocals", primary: ["7-8"], rest: [] },
+      { name: "fewer_vocals", primary: ["7-8"], rest: [] },
+    ];
+    window.history.replaceState(null, "", "/workspaces/demo/profiles");
+    render(<App />);
+    expect(await screen.findByRole("slider", { name: "Profile timeline" })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId("ruler-end-label")).toHaveTextContent("00:10.000"),
+    );
+    expect(screen.getByText("Pair 1-2")).toBeInTheDocument();
+    expect(screen.getByText("Pair 23-24")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Delete profile fewer_vocals" }));
+    expect(screen.getByRole("button", { name: "Delete profile fewer_vocals" })).toHaveTextContent(
+      "Delete?",
+    );
+    await user.click(screen.getByRole("button", { name: "Delete profile fewer_vocals" }));
+    expect(screen.queryByRole("button", { name: "fewer_vocals" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete profile more_vocals" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Save profile" }));
+    await user.click(screen.getByRole("button", { name: "Save anyway" }));
+    await waitFor(() =>
+      expect(serverProfiles.map((profile) => profile.name)).toEqual(["more_vocals"]),
+    );
+  });
+
+  it("handles profile tracks without 360RA pair audio and seeks from the profile ruler", async () => {
+    const user = userEvent.setup();
+    const baseFetch = vi.fn(mockFetch);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).endsWith("/catalog")) {
+          return Promise.resolve(
+            jsonResponse({ audiost_project: "01. Artist - Demo", inputs: [], outputs: [] }),
+          );
+        }
+        return baseFetch(input, init);
+      }),
+    );
+    serverProfiles = [{ name: "more_vocals", primary: ["7-8"], rest: [] }];
+    window.history.replaceState(null, "", "/workspaces/demo/profiles");
+    render(<App />);
+    expect(
+      await screen.findByText(/No 360RA pair audio found\. Run preparation/),
+    ).toBeInTheDocument();
+    const timeline = screen.getByRole("slider", { name: "Profile timeline" });
+    Object.defineProperty(timeline, "getBoundingClientRect", {
+      value: () => ({
+        bottom: 34,
+        height: 34,
+        left: 0,
+        right: 200,
+        toJSON: () => ({}),
+        top: 0,
+        width: 200,
+        x: 0,
+      }),
+    });
+    await user.click(timeline);
+    fireEvent.keyDown(timeline, { key: "ArrowRight" });
+    fireEvent.keyDown(timeline, { key: "ArrowLeft" });
+    await user.click(screen.getByRole("button", { name: "▷ Play" }));
+    expect(await screen.findByText(/No 360RA pair audio found for this track/)).toBeInTheDocument();
+  });
+
+  it("shows a profile catalog error", async () => {
+    failingUrls.add("/api/audiost-projects/01.%20Artist%20-%20Demo/catalog");
+    window.history.replaceState(null, "", "/workspaces/demo/profiles");
+    render(<App />);
+    expect(
+      await screen.findByText(
+        "Request failed (500): /api/audiost-projects/01.%20Artist%20-%20Demo/catalog",
       ),
+    ).toBeInTheDocument();
+  });
+
+  it("zooms the profile timeline with controls, keys and wheel shortcuts", async () => {
+    const user = userEvent.setup();
+    serverProfiles = [{ name: "more_vocals", primary: ["7-8"], rest: [] }];
+    window.history.replaceState(null, "", "/workspaces/demo/profiles");
+    render(<App />);
+    const timeline = await screen.findByRole("slider", { name: "Profile timeline" });
+    Object.defineProperty(timeline, "getBoundingClientRect", {
+      value: () => ({
+        bottom: 34,
+        height: 34,
+        left: 0,
+        right: 200,
+        toJSON: () => ({}),
+        top: 0,
+        width: 200,
+        x: 0,
+      }),
+    });
+    await waitFor(() => expect(timeline).toHaveAttribute("aria-valuemax", "10"));
+
+    await user.click(screen.getByRole("button", { name: "Zoom in" }));
+    await waitFor(() => expect(timeline).toHaveAttribute("aria-valuemax", "5"));
+    fireEvent.keyDown(timeline, { key: "+" });
+    await waitFor(() => expect(timeline).toHaveAttribute("aria-valuemax", "3"));
+    fireEvent.keyDown(timeline, { key: "-" });
+    await waitFor(() => expect(timeline).toHaveAttribute("aria-valuemax", "5"));
+    fireEvent.keyDown(timeline, { key: "0" });
+    await waitFor(() => expect(timeline).toHaveAttribute("aria-valuemax", "10"));
+
+    fireEvent.wheel(timeline, { altKey: true, clientX: 100, deltaY: -100 });
+    await waitFor(() => expect(timeline).toHaveAttribute("aria-valuemax", "9"));
+    expect(timeline).toHaveAttribute("aria-valuemin", "1");
+    fireEvent.wheel(timeline, { deltaY: 100, shiftKey: true });
+    await waitFor(() => expect(timeline).toHaveAttribute("aria-valuemin", "2"));
+
+    await user.click(screen.getByRole("button", { name: "Zoom out" }));
+    await user.click(screen.getByRole("button", { name: "Fit timeline" }));
+    await waitFor(() => expect(timeline).toHaveAttribute("aria-valuemax", "10"));
+    expect(timeline).toHaveAttribute("aria-valuemin", "0");
+  });
+
+  it("shows the publish mockup rows and render/upload simulation", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/workspaces/demo/publish");
+    render(<App />);
+    await screen.findByText("Instrumental");
+
+    expect(screen.getAllByText("Not rendered")).toHaveLength(1);
+    expect(screen.getAllByText("No final version")).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: "Render 4K" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Choose in Review" })).toHaveLength(3);
+
+    await user.click(screen.getAllByRole("button", { name: "Render 4K" })[0] as HTMLElement);
+    expect(await screen.findByText("Rendering…")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("Video ready")).toBeInTheDocument(), {
+      timeout: 2000,
+    });
+    await user.click(screen.getByRole("button", { name: "Preview upload" }));
+    expect(await screen.findByText("Private")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Upload as private" }));
+    await waitFor(() => expect(screen.getByText("Uploaded · private")).toBeInTheDocument(), {
+      timeout: 2000,
+    });
+  });
+
+  it("navigates workspace phases, track selector and start link from the chrome", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/workspaces/demo");
+    render(<App />);
+    await screen.findByRole("columnheader", { name: "Sources" });
+
+    await user.selectOptions(screen.getByLabelText("Track"), "1");
+    expect(`${window.location.pathname}${window.location.search}`).toBe("/workspaces/demo?track=1");
+    await user.click(screen.getByRole("button", { name: "Profiles" }));
+    expect(await screen.findByText(/Profiles of/)).toBeInTheDocument();
+    expect(`${window.location.pathname}${window.location.search}`).toBe(
+      "/workspaces/demo/profiles?track=1",
+    );
+
+    await user.selectOptions(await screen.findByLabelText("Track"), "1");
+    expect(window.location.pathname).toBe("/workspaces/demo/profiles");
+    await user.click(screen.getByRole("button", { name: "Overview" }));
+    expect(await screen.findByRole("columnheader", { name: "Sources" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    await waitFor(() =>
+      expect(window.location.pathname).toMatch(/^\/workspaces\/demo\/tracks\/1\/instrumental/),
+    );
+  });
+
+  it("returns from a workspace to the start screen", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/workspaces/demo");
+    render(<App />);
+    await screen.findByRole("columnheader", { name: "Sources" });
+
+    await user.click(screen.getByRole("button", { name: "Start screen" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "l16a" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/");
+  });
+
+  it("creates a workspace from the start screen and opens the empty overview", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/");
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "l16a" });
+
+    await user.click(screen.getByRole("button", { name: /New workspace/ }));
+    await user.type(screen.getByLabelText("Workspace name"), "Road Trip Mix");
+    await user.click(screen.getByRole("button", { name: "Create" }));
+
+    expect(
+      await screen.findByRole("heading", { level: 3, name: "Road Trip Mix" }),
+    ).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/workspaces/road-trip-mix");
+    expect(screen.getByText("This workspace has no tracks yet.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Profiles" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Publish" }));
+    expect(window.location.pathname).toBe("/workspaces/road-trip-mix/publish");
+    expect(screen.getByText("This workspace has no tracks yet.")).toBeInTheDocument();
+  });
+
+  it("shows start screen errors when loading or creating workspaces fails", async () => {
+    const user = userEvent.setup();
+    failingUrls.add("/api/workspaces");
+    window.history.replaceState(null, "", "/");
+    render(<App />);
+    expect(await screen.findByText("Request failed (500): /api/workspaces")).toBeInTheDocument();
+
+    failingUrls.delete("/api/workspaces");
+    failingUrls.add("/api/workspaces");
+    await user.click(screen.getByRole("button", { name: /New workspace/ }));
+    await user.type(screen.getByLabelText("Workspace name"), "Broken");
+    await user.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByText("Could not create workspace (500)")).toBeInTheDocument();
+  });
+
+  it("opens a review phase from an overview cell and handles a missing catalog", async () => {
+    const user = userEvent.setup();
+    failingUrls.add("/api/audiost-projects/01.%20Artist%20-%20Demo/catalog");
+    window.history.replaceState(null, "", "/workspaces/demo");
+    render(<App />);
+    await screen.findByRole("columnheader", { name: "Sources" });
+
+    await user.click(screen.getByRole("button", { name: "1 / 4" }));
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/workspaces/demo/tracks/1/instrumental"),
+    );
+  });
+
+  it("shows a workspace error page and returns to start", async () => {
+    const user = userEvent.setup();
+    failingUrls.add("/api/workspaces/demo");
+    window.history.replaceState(null, "", "/workspaces/demo");
+    render(<App />);
+
+    expect(
+      await screen.findByRole("heading", { name: "Could not open workspace" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Back to start" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "l16a" })).toBeInTheDocument();
+  });
+
+  it("loads, duplicates and deletes profiles with a save error", async () => {
+    const user = userEvent.setup();
+    const rest = [
+      "1-2",
+      "3-4",
+      "5-6",
+      "9-10",
+      "11-12",
+      "13-14",
+      "15-16",
+      "17-18",
+      "19-20",
+      "21-22",
+      "23-24",
+    ];
+    serverProfiles = [{ name: "more_vocals", primary: ["7-8"], rest }];
+    window.history.replaceState(null, "", "/workspaces/demo/profiles");
+    render(<App />);
+    expect(await screen.findByText(/Profiles of/)).toBeInTheDocument();
+
+    expect(await screen.findByRole("button", { name: "more_vocals" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Duplicate" }));
+    expect(screen.getByLabelText("Profile name")).toHaveValue("more_vocals_copy");
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    expect(screen.getByRole("button", { name: "Delete?" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Delete?" }));
+    expect(screen.getByLabelText("Profile name")).toHaveValue("more_vocals");
+    expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
+
+    await user.click(
+      within(screen.getByRole("group", { name: "Group of pair 7-8" })).getByRole("button", {
+        name: "Primary",
+      }),
+    );
+    failingUrls.add("/api/workspaces/demo/tracks/1/profiles");
+    await user.click(screen.getByRole("button", { name: "Save profile" }));
+    await user.click(screen.getByRole("button", { name: "Save anyway" }));
+    expect(await screen.findByText("Could not save profiles (500)")).toBeInTheDocument();
+  });
+
+  it("shows a profiles loading error", async () => {
+    failingUrls.add("/api/workspaces/demo/tracks/1/profiles");
+    window.history.replaceState(null, "", "/workspaces/demo/profiles");
+    render(<App />);
+    expect(
+      await screen.findByText("Request failed (500): /api/workspaces/demo/tracks/1/profiles"),
+    ).toBeInTheDocument();
+  });
+
+  it("opens a review variant from Publish", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/workspaces/demo/publish");
+    render(<App />);
+    await screen.findByText("Instrumental");
+
+    await user.click(screen.getAllByRole("button", { name: "Choose in Review" })[0] as HTMLElement);
+    await waitFor(() =>
+      expect(window.location.pathname).toMatch(/^\/workspaces\/demo\/tracks\/1\/instrumental/),
     );
   });
 
@@ -1135,6 +1727,8 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "Edit My result formula" }));
     expect(screen.getByRole("button", { name: "Update result" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Remove My result" }));
+    expect(screen.getByRole("button", { name: "Remove My result" })).toHaveTextContent("Remove?");
+    await user.click(screen.getByRole("button", { name: "Remove My result" }));
     await waitFor(() => expect(screen.queryByText(/^Virtual:/)).not.toBeInTheDocument());
     expect(screen.getByText("Saved formulas · 1")).toBeInTheDocument();
 
@@ -1212,6 +1806,7 @@ describe("App", () => {
 
     const virtualRow = document.querySelector<HTMLElement>("[data-testid^='track-row-virtual-']");
     expect(virtualRow).not.toBeNull();
+    await user.click(within(virtualRow as HTMLElement).getByRole("button", { name: /^Remove / }));
     await user.click(within(virtualRow as HTMLElement).getByRole("button", { name: /^Remove / }));
     await waitFor(() => expect(screen.queryByText(/^Virtual:/)).not.toBeInTheDocument());
 
@@ -1294,7 +1889,7 @@ describe("App", () => {
     window.history.replaceState(null, "", "/workspaces/demo/tracks/9/not-a-variant/not-a-layout");
     render(<App />);
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Demo" })).toBeInTheDocument();
+    expect(await screen.findByRole("navigation", { name: "Workspace phases" })).toBeInTheDocument();
     await waitFor(() =>
       expect(window.location.pathname).toBe(
         "/workspaces/demo/tracks/1/instrumental/studio-instrumentals",

@@ -28,7 +28,58 @@ function makeMixer(fetchImpl = makeFetch()) {
   return { fetchImpl, mixer };
 }
 
+function pcm32StereoWav(samples: [number, number][]): ArrayBuffer {
+  const dataSize = samples.length * 8;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+  const writeText = (offset: number, text: string) => {
+    for (let index = 0; index < text.length; index += 1) {
+      view.setUint8(offset + index, text.charCodeAt(index));
+    }
+  };
+  writeText(0, "RIFF");
+  view.setUint32(4, 36 + dataSize, true);
+  writeText(8, "WAVE");
+  writeText(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 2, true);
+  view.setUint32(24, 48000, true);
+  view.setUint32(28, 48000 * 8, true);
+  view.setUint16(32, 8, true);
+  view.setUint16(34, 32, true);
+  writeText(36, "data");
+  view.setUint32(40, dataSize, true);
+  let offset = 44;
+  for (const [left, right] of samples) {
+    view.setInt32(offset, left, true);
+    view.setInt32(offset + 4, right, true);
+    offset += 8;
+  }
+  return buffer;
+}
+
 describe("LayoutMixer", () => {
+  it("decodes 32-bit PCM WAV files that the browser rejects", async () => {
+    const wav = pcm32StereoWav([
+      [1073741824, -1073741824],
+      [536870912, 0],
+    ]);
+    const fetchImpl = makeFetch(() =>
+      Promise.resolve(new Response(wav, { headers: { "Content-Type": "audio/wav" }, status: 200 })),
+    );
+    const { mixer } = makeMixer(fetchImpl);
+    await expect(mixer.ensureLoaded(["pair-1-2"])).resolves.toBeUndefined();
+    const context = FakeAudioContext.instances[0];
+    expect(context?.decodeAudioData).not.toHaveBeenCalled();
+    const decoded = mixer.getBuffer("pair-1-2");
+    expect(decoded?.numberOfChannels).toBe(2);
+    expect(decoded?.length).toBe(2);
+    expect(decoded?.sampleRate).toBe(48000);
+    expect(Array.from(decoded?.getChannelData(0) ?? [])).toEqual([0.5, 0.25]);
+    expect(Array.from(decoded?.getChannelData(1) ?? [])).toEqual([-0.5, 0]);
+    expect(mixer.getLoadError("pair-1-2")).toBeNull();
+  });
   beforeEach(() => {
     resetAudioFakes();
   });

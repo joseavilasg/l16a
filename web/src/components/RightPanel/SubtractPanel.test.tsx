@@ -190,6 +190,11 @@ describe("SubtractPanel", () => {
     await user.click(screen.getByRole("button", { name: "Open" }));
     expect(onOpenFormula).toHaveBeenCalledWith("f1");
     await user.click(screen.getByRole("button", { name: "Delete formula Saved" }));
+    expect(onDeleteFormula).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Delete formula Saved" })).toHaveTextContent(
+      "Delete?",
+    );
+    await user.click(screen.getByRole("button", { name: "Delete formula Saved" }));
     expect(onDeleteFormula).toHaveBeenCalledWith("f1");
     await user.click(screen.getByRole("button", { name: "Clear" }));
     expect(props.onClear).toHaveBeenCalledTimes(1);

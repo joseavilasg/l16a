@@ -1,0 +1,703 @@
+.shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+
+:where(.shell, .startMain)
+  :where(button, input:not([type="checkbox"]):not([type="radio"]), select) {
+  min-height: var(--control-height);
+  padding: 0 var(--control-padding-x);
+  font-family: var(--font-sans);
+  font-size: var(--control-font-size);
+  line-height: 1;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--control-radius);
+}
+
+:where(.shell, .startMain) :where(button) {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  justify-content: center;
+  font-weight: var(--button-font-weight);
+  cursor: pointer;
+}
+
+:where(.shell, .startMain) :where(button:disabled) {
+  cursor: default;
+  opacity: 0.35;
+}
+
+.header {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 0;
+  align-items: stretch;
+  min-height: var(--phase-header-height);
+  background: var(--color-surface);
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
+.brand {
+  align-self: center;
+  padding: var(--brand-padding);
+  margin: 0 var(--space-2);
+  font-size: var(--brand-font-size);
+  font-weight: var(--font-weight-heading);
+  color: var(--brand-color);
+  letter-spacing: 0.04em;
+  background: var(--brand-bg);
+  border: 0;
+  border-radius: var(--brand-radius);
+}
+
+.workspaceName {
+  align-self: center;
+  margin-right: var(--space-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+}
+
+.trackSelect {
+  align-self: center;
+  max-width: 220px;
+  padding: 2px var(--space-1);
+  margin-right: var(--space-2);
+  font-size: var(--control-font-size);
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: var(--button-border);
+  border-radius: var(--button-radius);
+}
+
+.phaseNav {
+  display: flex;
+  align-self: stretch;
+  margin-left: auto;
+}
+
+.phaseTab {
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--control-font-size);
+  font-weight: var(--font-weight-bold);
+  color: var(--phase-tab-color);
+  background: var(--color-surface);
+  border: 0;
+  border-left: var(--border-width) solid var(--color-border);
+  border-radius: 0;
+}
+
+.phaseTab:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.phaseTabActive {
+  color: var(--phase-tab-active-color);
+  background: var(--phase-tab-active-bg);
+  box-shadow: inset 0 calc(-1 * var(--phase-tab-underline-height)) 0
+    var(--phase-tab-active-underline);
+}
+
+.headerTools {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-2);
+  border-left: var(--border-width) solid var(--color-border);
+}
+
+.main {
+  flex: 1;
+  min-height: 0;
+  padding: var(--page-padding);
+}
+
+.startMain {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: 100dvh;
+  padding: var(--page-padding);
+}
+
+.startBox {
+  width: min(100%, var(--start-max-width));
+  margin-top: 6vh;
+}
+
+.startLogo {
+  display: inline-block;
+  padding: 0 14px;
+  margin: 0;
+  font-size: var(--start-logo-size);
+  font-weight: var(--font-weight-heading);
+  line-height: 1.1;
+  color: var(--brand-color);
+  letter-spacing: -0.03em;
+  background: var(--brand-bg);
+}
+
+.startCols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: var(--space-8);
+  margin-top: 40px;
+}
+
+.newTitle {
+  margin: 0 0 14px;
+  font-size: 32px;
+  font-weight: var(--font-weight-heading);
+}
+
+.newRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.newRow input {
+  flex: 1;
+  min-width: 180px;
+}
+
+.actRow {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  justify-content: space-between;
+  width: 100%;
+  padding: 14px 10px;
+  font-weight: var(--font-weight-heading);
+  color: var(--color-text);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-bottom: var(--border-width) solid var(--color-border);
+  border-radius: 0;
+}
+
+.actRow:hover {
+  background: var(--color-warning-bg, #fff6c2);
+}
+
+.actRow small {
+  font-weight: var(--font-weight-regular);
+  color: var(--color-text-muted);
+  text-align: right;
+}
+
+.redButton {
+  color: var(--color-accent-contrast);
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.sectionBar {
+  padding: var(--panel-header-padding);
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-heading);
+  color: var(--panel-header-color);
+  text-transform: uppercase;
+  background: var(--panel-header-bg);
+}
+
+.createForm {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) 0;
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
+.createLabel {
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-bold);
+}
+
+.createForm input {
+  width: 100%;
+  padding: var(--space-2);
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: var(--button-border);
+  border-radius: var(--button-radius);
+}
+
+.primaryButton {
+  color: var(--color-accent-contrast);
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.secondaryButton {
+  color: var(--button-color);
+  background: var(--button-bg);
+  border-color: var(--color-border);
+}
+
+.startRow,
+.trackListRow {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  justify-content: space-between;
+  width: 100%;
+  padding: var(--space-3) var(--space-2);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-bottom: var(--border-width) solid var(--color-border);
+  border-radius: 0;
+}
+
+.startRow:hover,
+.trackListRow:hover {
+  background: var(--library-row-hover-bg);
+}
+
+.startRow small,
+.trackListRow small {
+  font-weight: var(--font-weight-regular);
+  color: var(--color-text-muted);
+}
+
+.mutedText {
+  margin: var(--space-2) 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.errorBanner,
+.warningBanner {
+  padding: var(--space-2) var(--space-3);
+  margin-top: var(--space-3);
+  font-size: var(--text-sm);
+  background: color-mix(in srgb, var(--color-warning) 16%, var(--color-surface));
+  border: var(--border-width) solid var(--color-border);
+}
+
+.errorBanner {
+  color: var(--color-danger);
+}
+
+.loadingNote {
+  padding: var(--page-padding);
+  color: var(--color-text-muted);
+}
+
+.errorPage {
+  padding: var(--page-padding);
+}
+
+.pageHeading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-bottom: var(--space-4);
+}
+
+.pageHeading h1 {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: var(--font-weight-heading);
+  letter-spacing: -0.02em;
+}
+
+.eyebrow {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-items: center;
+  padding: 48px var(--space-4);
+  text-align: center;
+  border: var(--border-width) dashed var(--color-border);
+}
+
+.emptyState h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.tableScroll {
+  overflow-x: auto;
+}
+
+.overviewTable {
+  width: 100%;
+  min-width: 760px;
+  border-collapse: collapse;
+}
+
+.overviewTable th {
+  padding: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--panel-header-color);
+  text-align: left;
+  text-transform: uppercase;
+  background: var(--panel-header-bg);
+}
+
+.overviewTable td {
+  padding: 0;
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
+.checkCell {
+  width: 34px;
+  text-align: center;
+}
+
+.overviewTable th.checkCell,
+.overviewTable td.checkCell {
+  padding: var(--space-2);
+}
+
+.emptyWorkspaceTitle {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-xl);
+  font-weight: var(--font-weight-heading);
+}
+
+.batchBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  margin-top: 14px;
+}
+
+.jobsDock {
+  margin-top: var(--space-4);
+  border-top: var(--border-width) solid var(--color-border);
+}
+
+.jobRow {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 20%, transparent);
+}
+
+.jobRow span {
+  flex: 1;
+}
+
+.jobRow progress {
+  width: 200px;
+  accent-color: var(--color-accent);
+}
+
+.trackNameCell {
+  padding: var(--space-3) var(--space-2);
+  font-weight: var(--font-weight-bold);
+}
+
+.overviewTable th:first-child + th,
+.overviewTable td.trackNameCell {
+  width: 30%;
+}
+
+.trackNameInner {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+}
+
+.trackNameInner span {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.statusCell {
+  display: block;
+  width: 100%;
+  padding: var(--space-3) var(--space-2);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+.statusCell:hover {
+  background: var(--library-row-hover-bg);
+}
+
+.status_done {
+  color: var(--color-success);
+  background: color-mix(in srgb, var(--color-success) 10%, var(--color-surface));
+}
+
+.status_todo {
+  font-weight: var(--font-weight-regular);
+  color: var(--color-text-muted);
+}
+
+.status_missing,
+.status_warn {
+  color: var(--color-warning);
+  background: color-mix(in srgb, var(--color-warning) 12%, var(--color-surface));
+}
+
+.status_na {
+  font-weight: var(--font-weight-regular);
+  color: var(--color-text-muted);
+}
+
+.status_info {
+  color: var(--color-info);
+  background: color-mix(in srgb, var(--color-info) 10%, var(--color-surface));
+}
+
+.twoColumn {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+
+.trackList {
+  padding-right: var(--space-3);
+  border-right: var(--border-width) solid var(--color-border);
+}
+
+.trackListRowActive {
+  box-shadow: inset 4px 0 0 var(--color-accent);
+}
+
+.trackHeading {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--font-weight-heading);
+}
+
+.roleGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.roleCard {
+  padding: var(--space-3);
+  background: var(--color-surface);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-card);
+}
+
+.roleCard h3 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-heading);
+}
+
+.field {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+  font-size: var(--text-xs);
+}
+
+.field input,
+.field select,
+.profileInput {
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: var(--button-border);
+  border-radius: var(--button-radius);
+}
+
+.field input:disabled {
+  opacity: 0.5;
+}
+
+.roleFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: var(--space-3);
+}
+
+.stateLabel {
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-success);
+}
+
+.externalLink {
+  display: inline-flex;
+  color: var(--color-text);
+}
+
+.errorText {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-xs);
+  color: var(--color-danger);
+}
+
+.actionRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  margin-top: var(--space-4);
+}
+
+.savedText {
+  font-size: var(--text-sm);
+  color: var(--color-success);
+}
+
+.profileTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding-bottom: var(--space-2);
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
+.profileTab {
+  padding: var(--space-1) var(--space-3);
+  background: var(--color-surface);
+  border: var(--button-border);
+  border-radius: var(--button-radius);
+}
+
+.profileTabActive {
+  color: var(--phase-tab-active-color);
+  background: var(--phase-tab-active-bg);
+  box-shadow: inset 0 calc(-1 * var(--phase-tab-underline-height)) 0
+    var(--phase-tab-active-underline);
+}
+
+.profileToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  margin-top: var(--space-3);
+}
+
+.profileInput {
+  width: 220px;
+}
+
+.pairList {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: var(--space-3);
+}
+
+.pairRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-surface);
+  border: var(--border-width) solid var(--color-border);
+  border-left: 6px solid var(--track-input);
+}
+
+.segmented {
+  display: flex;
+}
+
+.segmented button {
+  padding: var(--space-1) var(--space-2);
+  background: var(--color-surface);
+  border: var(--button-border);
+  border-radius: 0;
+}
+
+.segmented button[aria-pressed="true"],
+.segmentOn {
+  color: var(--color-accent-contrast);
+  background: var(--color-text);
+  border-color: var(--color-text);
+}
+
+.publishList {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.publishCard {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-3);
+  background: var(--color-surface);
+  border: var(--border-width) solid var(--color-border);
+}
+
+.publishCard h3 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-heading);
+}
+
+.publishFile {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  word-break: break-all;
+}
+
+.publishAction {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+@media (max-width: 800px) {
+  .twoColumn {
+    grid-template-columns: 1fr;
+  }
+
+  .trackList {
+    padding-right: 0;
+    border-right: 0;
+    border-bottom: var(--border-width) solid var(--color-border);
+  }
+
+  .phaseNav {
+    order: 10;
+    width: 100%;
+    margin-left: 0;
+    overflow-x: auto;
+    border-top: var(--border-width) solid var(--color-border);
+  }
+
+  .phaseTab {
+    flex: 1 0 auto;
+  }
+}

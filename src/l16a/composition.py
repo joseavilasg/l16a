@@ -29,6 +29,7 @@ from l16a.infra.process import SubprocessRunner
 from l16a.infra.rclone import RcloneStorage
 from l16a.infra.review_store import JsonReviewStore
 from l16a.infra.settings import Settings
+from l16a.infra.sony360ra_profiles import AudiostSony360RAProfiles
 from l16a.infra.thumbnails.pillow_renderer import PillowThumbnailRenderer
 from l16a.infra.yaml_manifest import YamlManifestLoader, YamlManifestWriter
 from l16a.presentation.review_api import ReviewServices, create_review_app
@@ -160,11 +161,15 @@ def build_review_app(settings: Settings) -> FastAPI:
         ReviewServices(
             catalog=catalog,
             manifest_loader=build_manifest_loader(),
+            manifest_writer=YamlManifestWriter(),
             review_store=build_review_store(settings),
             set_final_version=SetFinalVersion(
                 catalog, build_manifest_loader(), YamlManifestWriter()
             ),
             subtractor=FfmpegAudioSubtractor(catalog),
+            profiles=AudiostSony360RAProfiles(
+                _required_path(settings.paths.audiost_input, AUDIOST_INPUT_SETTING)
+            ),
         ),
         static_dir,
     )

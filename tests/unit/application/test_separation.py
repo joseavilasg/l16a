@@ -9,7 +9,7 @@ import pytest
 from l16a.application.separation import (
     build_separation_plan,
     local_stages,
-    reality_audio_profiles,
+    sony360ra_profiles,
     stage_complete,
     stage_marker_path,
     stage_outputs,
@@ -39,7 +39,7 @@ def test_local_stages_detects_sources_in_fixed_order(tmp_path: Path) -> None:
     _touch(tmp_path / "notes.txt")
     _touch(tmp_path / "dolby_channel.wav")
 
-    assert local_stages(tmp_path) == (Stage.STUDIO, Stage.ATMOS, Stage.REALITY_AUDIO)
+    assert local_stages(tmp_path) == (Stage.STUDIO, Stage.ATMOS, Stage.SONY360RA)
 
 
 def test_local_stages_accepts_all_supported_extensions(tmp_path: Path) -> None:
@@ -53,27 +53,27 @@ def test_local_stages_accepts_all_supported_extensions(tmp_path: Path) -> None:
         folder = tmp_path / name.replace(".", "_")
         folder.mkdir()
         _touch(folder / name)
-        assert local_stages(folder) == (Stage.REALITY_AUDIO,)
+        assert local_stages(folder) == (Stage.SONY360RA,)
     empty = tmp_path / "empty"
     empty.mkdir()
     assert local_stages(empty) == ()
 
 
-def test_reality_audio_profiles_reads_names_and_rejects_bad_configs(tmp_path: Path) -> None:
+def test_sony360ra_profiles_reads_names_and_rejects_bad_configs(tmp_path: Path) -> None:
     """Profile names are read in order and malformed configs are rejected."""
     _profiles(tmp_path)
-    assert reality_audio_profiles(tmp_path) == ("v1", "v2")
+    assert sony360ra_profiles(tmp_path) == ("v1", "v2")
 
     missing = tmp_path / "missing"
     missing.mkdir()
     with pytest.raises(FileNotFoundError, match=r"360ra\.toml"):
-        reality_audio_profiles(missing)
+        sony360ra_profiles(missing)
 
     bad = tmp_path / "bad"
     bad.mkdir()
     _touch(bad / "360ra.toml", b"not toml = [")
     with pytest.raises(ValueError, match="invalid 360RA profiles config"):
-        reality_audio_profiles(bad)
+        sony360ra_profiles(bad)
 
     for content, message in [
         (b"other = []\n", "must define \\[\\[profiles\\]\\]"),
@@ -87,7 +87,7 @@ def test_reality_audio_profiles_reads_names_and_rejects_bad_configs(tmp_path: Pa
         folder.mkdir()
         _touch(folder / "360ra.toml", content)
         with pytest.raises(ValueError, match=message):
-            reality_audio_profiles(folder)
+            sony360ra_profiles(folder)
 
 
 def _legacy_profile_outputs(project: str, model: str, profiles: tuple[str, ...]) -> dict[str, int]:
@@ -114,9 +114,9 @@ def test_stage_outputs_match_the_audiost_layout() -> None:
         "model/atmos/postprocessed/all_variants_vocals_mix_proj_model.wav",
     )
     with pytest.raises(ValueError, match="stage marker"):
-        stage_outputs("proj", "model", Stage.REALITY_AUDIO)
+        stage_outputs("proj", "model", Stage.SONY360RA)
 
-    marker = stage_marker_path("model", Stage.REALITY_AUDIO)
+    marker = stage_marker_path("model", Stage.SONY360RA)
     assert marker == "model/360ra/pairs/stage_complete.json"
 
 
@@ -133,15 +133,15 @@ def test_stage_complete_requires_every_positive_size() -> None:
 
 def test_stage_complete_prefers_marker_and_falls_back_to_legacy_outputs() -> None:
     """New markers win; old outputs stay complete through the legacy layout."""
-    marker = stage_marker_path("model", Stage.REALITY_AUDIO)
-    assert stage_complete({marker: 10}, "proj", "model", Stage.REALITY_AUDIO) is True
+    marker = stage_marker_path("model", Stage.SONY360RA)
+    assert stage_complete({marker: 10}, "proj", "model", Stage.SONY360RA) is True
 
     profiles = ("v1", "v2")
     legacy = _legacy_profile_outputs("proj", "model", profiles)
-    assert stage_complete(legacy, "proj", "model", Stage.REALITY_AUDIO, profiles) is True
+    assert stage_complete(legacy, "proj", "model", Stage.SONY360RA, profiles) is True
 
     del legacy[next(iter(legacy))]
-    assert stage_complete(legacy, "proj", "model", Stage.REALITY_AUDIO, profiles) is False
+    assert stage_complete(legacy, "proj", "model", Stage.SONY360RA, profiles) is False
 
 
 def test_plan_runs_all_stages_when_remote_output_is_empty(tmp_path: Path) -> None:
@@ -157,8 +157,8 @@ def test_plan_runs_all_stages_when_remote_output_is_empty(tmp_path: Path) -> Non
     assert plan == SeparationPlan(
         audiost_project="proj",
         models=(
-            ModelWork("a", (Stage.STUDIO, Stage.ATMOS, Stage.REALITY_AUDIO)),
-            ModelWork("b", (Stage.STUDIO, Stage.ATMOS, Stage.REALITY_AUDIO)),
+            ModelWork("a", (Stage.STUDIO, Stage.ATMOS, Stage.SONY360RA)),
+            ModelWork("b", (Stage.STUDIO, Stage.ATMOS, Stage.SONY360RA)),
         ),
     )
     assert plan.input_patterns == (
@@ -192,7 +192,7 @@ def test_plan_handles_360ra_markers_and_legacy_outputs(tmp_path: Path) -> None:
     """The 360RA stage is complete by marker or by the legacy profile layout."""
     _touch(tmp_path / "360ra.mp4")
     _profiles(tmp_path)
-    marker = stage_marker_path("m", Stage.REALITY_AUDIO)
+    marker = stage_marker_path("m", Stage.SONY360RA)
     remote = {marker: 10}
 
     assert build_separation_plan("proj", tmp_path, ("m",), remote) is None
@@ -200,7 +200,7 @@ def test_plan_handles_360ra_markers_and_legacy_outputs(tmp_path: Path) -> None:
     del remote[marker]
     plan = build_separation_plan("proj", tmp_path, ("m",), remote)
     assert plan is not None
-    assert plan == SeparationPlan("proj", (ModelWork("m", (Stage.REALITY_AUDIO,)),))
+    assert plan == SeparationPlan("proj", (ModelWork("m", (Stage.SONY360RA,)),))
     assert plan.input_patterns == ("360ra.*", "_360ra_work/**")
 
     remote.update(_legacy_profile_outputs("proj", "m", ("v1", "v2")))

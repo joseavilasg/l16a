@@ -7,7 +7,6 @@ import {
   createSubtraction,
   fetchCatalog,
   fetchReview,
-  fetchWorkspace,
   fetchWorkspaces,
   parseChannelRowId,
   type ReviewCatalog,
@@ -16,7 +15,6 @@ import {
   type ReviewLayout,
   type ReviewState,
   type ReviewVariantState,
-  type ReviewWorkspace,
   SubtractionRequestError,
   saveFinalVersion,
   saveReview,
@@ -28,7 +26,6 @@ import { LayoutPanel } from "./components/LayoutPanel/LayoutPanel";
 import { DEFAULT_TRACK_MIX_STATE, type TrackMixMap } from "./components/LayoutPanel/trackMix";
 import { LibraryPanel } from "./components/LibraryPanel/LibraryPanel";
 import { type ReviewSaveStatus, RightPanel } from "./components/RightPanel/RightPanel";
-import { ThemeSwitcher } from "./components/ThemeSwitcher/ThemeSwitcher";
 import {
   defaultLayoutFiles,
   defaultLayoutName,
@@ -58,6 +55,15 @@ import {
   type VirtualSubtraction,
   validateSubtraction,
 } from "./lib/subtractions";
+import { OverviewPage } from "./pages/OverviewPage";
+import { ProfilesPage } from "./pages/ProfilesPage";
+import { PublishPage } from "./pages/PublishPage";
+import { SourcesPage } from "./pages/SourcesPage";
+import { StartPage } from "./pages/StartPage";
+import { useWorkspacePage } from "./pages/useWorkspacePage";
+import { WorkspaceHeader } from "./pages/WorkspaceHeader";
+import { WorkspacePhaseLayout } from "./pages/WorkspacePhaseLayout";
+import { WorkspaceProvider } from "./pages/WorkspaceProvider";
 import { ThemeProvider } from "./theme/ThemeProvider";
 
 interface LayoutRow {
@@ -304,8 +310,8 @@ function ReviewShell() {
   const routeVariant = parseVariantSlug(params.variantSlug);
   const layoutSlugParam = params.layoutSlug;
   const activeVariant = routeVariant ?? "Instrumental";
+  const { updateWorkspace, workspace } = useWorkspacePage();
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[] | null>(null);
-  const [workspace, setWorkspace] = useState<ReviewWorkspace | null>(null);
   const [catalog, setCatalog] = useState<ReviewCatalog | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
@@ -529,12 +535,10 @@ function ReviewShell() {
       saveTimerRef.current = null;
     }
     if (!workspaceSlug) {
-      setWorkspace(null);
       applyReviewState(null);
       return;
     }
     let cancelled = false;
-    setWorkspace(null);
     applyReviewState(null);
     setReviewSaveStatus("idle");
     fetchReview(workspaceSlug)
@@ -547,20 +551,6 @@ function ReviewShell() {
         if (!cancelled) {
           applyReviewState(emptyReviewState());
           setReviewSaveStatus("error");
-        }
-      });
-    fetchWorkspace(workspaceSlug)
-      .then((loaded) => {
-        if (!cancelled) {
-          setWorkspace(loaded);
-        }
-      })
-      .catch((reason: unknown) => {
-        if (!cancelled) {
-          setError(
-            (current) =>
-              current ?? (reason instanceof Error ? reason.message : "Could not load workspace"),
-          );
         }
       });
     return () => {
@@ -1093,7 +1083,7 @@ function ReviewShell() {
     setReviewSaveStatus("saving");
     saveFinalVersion(workspaceSlug, selectedTrack.number, activeVariant, fileId)
       .then((updated) => {
-        setWorkspace(updated);
+        updateWorkspace(updated);
         setReviewSaveStatus("saved");
       })
       .catch(() => {
@@ -1420,48 +1410,41 @@ function ReviewShell() {
 
   return (
     <div className={styles.shell}>
-      <header className={styles.header}>
-        <div className={styles.headerTitle}>
-          <span className={styles.brand}>l16a</span>
-          <div>
-            <h1 className={styles.title}>{selectedTrack?.title ?? "Review layout"}</h1>
-            <p className={styles.subtitle}>
-              {selectedTrack ? `${selectedTrack.artist} · ${selectedTrack.album}` : "review layout"}
-            </p>
-          </div>
-        </div>
-        <div className={styles.headerControls}>
-          <select
-            aria-label="Workspace"
-            className={styles.headerSelect}
-            disabled={!workspaces || workspaces.length === 0}
-            onChange={(event) => navigate(reviewPath(event.target.value, 1, activeVariant))}
-            value={workspaceSlug}
-          >
-            {(workspaces ?? []).map((item) => (
-              <option key={item.slug} value={item.slug}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Track"
-            className={styles.headerSelect}
-            disabled={!workspace}
-            onChange={(event) => {
-              if (workspaceSlug) {
-                navigate(reviewPath(workspaceSlug, Number(event.target.value), activeVariant));
-              }
-            }}
-            value={selectedTrack?.number ?? ""}
-          >
-            {(workspace?.tracks ?? []).map((track) => (
-              <option key={track.number} value={track.number}>
-                {String(track.number).padStart(2, "0")} — {track.title}
-              </option>
-            ))}
-          </select>
-          <ThemeSwitcher />
+      {workspace ? (
+        <WorkspaceHeader
+          activePhase="review"
+          onTrackChange={(next) => {
+            if (workspaceSlug) {
+              navigate(reviewPath(workspaceSlug, next, activeVariant));
+            }
+          }}
+          selectedTrackNumber={selectedTrack?.number}
+          workspace={workspace}
+        />
+      ) : null}
+
+      <nav aria-label="Variants" className={styles.variantTabs}>
+        {REVIEW_VARIANTS.map((variant) => {
+          const active = variant === activeVariant;
+          const hasFinal = finalVersionByVariant.has(normalizeFinalLabel(variant));
+          return (
+            <button
+              aria-pressed={active}
+              className={`${styles.variantTab} ${active ? styles.variantTabActive : ""}`}
+              key={variant}
+              onClick={() => {
+                if (workspaceSlug && selectedTrack) {
+                  navigate(reviewPath(workspaceSlug, selectedTrack.number, variant));
+                }
+              }}
+              title={hasFinal ? "Final set" : "No final yet"}
+              type="button"
+            >
+              {variant}
+            </button>
+          );
+        })}
+        <span className={styles.variantActions}>
           <button
             aria-label="Toggle library"
             aria-pressed={showLibrary}
@@ -1483,30 +1466,7 @@ function ReviewShell() {
           >
             <Icon icon={PanelRight} />
           </button>
-        </div>
-      </header>
-
-      <nav aria-label="Variants" className={styles.variantTabs}>
-        {REVIEW_VARIANTS.map((variant) => {
-          const active = variant === activeVariant;
-          const hasFinal = finalVersionByVariant.has(normalizeFinalLabel(variant));
-          return (
-            <button
-              aria-pressed={active}
-              className={`${styles.variantTab} ${active ? styles.variantTabActive : ""}`}
-              key={variant}
-              onClick={() => {
-                if (workspaceSlug && selectedTrack) {
-                  navigate(reviewPath(workspaceSlug, selectedTrack.number, variant));
-                }
-              }}
-              type="button"
-            >
-              <span>{variant}</span>
-              <small>{hasFinal ? "Final set" : "No final yet"}</small>
-            </button>
-          );
-        })}
+        </span>
       </nav>
 
       {error ? <div className={styles.error}>{error}</div> : null}
@@ -1613,17 +1573,19 @@ function ReviewShell() {
 function AppRoutes() {
   return (
     <Routes>
-      <Route element={<ReviewShell />} path="/" />
-      <Route element={<ReviewShell />} path="/workspaces/:workspaceSlug" />
-      <Route element={<ReviewShell />} path="/workspaces/:workspaceSlug/tracks/:trackNumber" />
-      <Route
-        element={<ReviewShell />}
-        path="/workspaces/:workspaceSlug/tracks/:trackNumber/:variantSlug"
-      />
-      <Route
-        element={<ReviewShell />}
-        path="/workspaces/:workspaceSlug/tracks/:trackNumber/:variantSlug/:layoutSlug"
-      />
+      <Route element={<StartPage />} path="/" />
+      <Route element={<WorkspaceProvider />} path="/workspaces/:workspaceSlug">
+        <Route element={<WorkspacePhaseLayout />}>
+          <Route element={<OverviewPage />} index />
+          <Route element={<SourcesPage />} path="sources" />
+          <Route element={<ProfilesPage />} path="profiles" />
+          <Route element={<PublishPage />} path="publish" />
+        </Route>
+        <Route element={<ReviewShell />} path="review" />
+        <Route element={<ReviewShell />} path="tracks/:trackNumber" />
+        <Route element={<ReviewShell />} path="tracks/:trackNumber/:variantSlug" />
+        <Route element={<ReviewShell />} path="tracks/:trackNumber/:variantSlug/:layoutSlug" />
+      </Route>
       <Route element={<Navigate replace to="/" />} path="*" />
     </Routes>
   );

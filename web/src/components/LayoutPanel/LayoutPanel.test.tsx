@@ -199,6 +199,7 @@ describe("LayoutPanel", () => {
     await user.click(toggle);
     expect(screen.getByLabelText("Gain dolby_channel.wav Ch 4")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Remove dolby_channel.wav group" }));
+    await user.click(screen.getByRole("button", { name: "Remove dolby_channel.wav group" }));
     expect(onRemoveGroup).toHaveBeenCalledWith("multi");
   });
 
@@ -279,6 +280,11 @@ describe("LayoutPanel", () => {
         name: "Remove studio_instrumental_mix_SW.wav as final version",
       }),
     );
+    await user.click(screen.getByRole("button", { name: "Remove studio_instrumental_mix_SW.wav" }));
+    expect(props.onRemoveFile).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("button", { name: "Remove studio_instrumental_mix_SW.wav" }),
+    ).toHaveTextContent("Remove?");
     await user.click(screen.getByRole("button", { name: "Remove studio_instrumental_mix_SW.wav" }));
     expect(props.onRemoveFile).toHaveBeenCalledWith("sw");
   });
@@ -420,6 +426,7 @@ describe("LayoutPanel", () => {
 
     await user.click(screen.getByRole("button", { name: "Studio instrumentals" }));
     expect(props.onSelectLayout).toHaveBeenCalledWith("ws-1");
+    await user.click(screen.getByRole("button", { name: "Remove Studio instrumentals" }));
     await user.click(screen.getByRole("button", { name: "Remove Studio instrumentals" }));
     expect(props.onRemoveLayout).toHaveBeenCalledWith("ws-1");
     await user.click(screen.getByRole("button", { name: "New layout" }));

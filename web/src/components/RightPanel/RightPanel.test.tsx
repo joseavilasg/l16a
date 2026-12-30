@@ -139,6 +139,11 @@ describe("RightPanel", () => {
     });
 
     await user.click(screen.getByRole("button", { name: "Delete note 00:12.500000" }));
+    expect(onDeleteComment).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Delete note 00:12.500000" })).toHaveTextContent(
+      "Delete?",
+    );
+    await user.click(screen.getByRole("button", { name: "Delete note 00:12.500000" }));
     expect(onDeleteComment).toHaveBeenCalledWith("c1");
 
     await user.dblClick(screen.getByText("Old text"));

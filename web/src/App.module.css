@@ -28,11 +28,14 @@
 .brand {
   flex: none;
   padding: var(--brand-padding);
+  font-family: inherit;
   font-size: var(--brand-font-size);
   font-weight: var(--font-weight-heading);
   color: var(--brand-color);
   letter-spacing: 0.04em;
+  cursor: pointer;
   background: var(--brand-bg);
+  border: 0;
   border-radius: var(--brand-radius);
 }
 
@@ -86,41 +89,36 @@
   display: flex;
   flex: none;
   flex-wrap: wrap;
-  justify-content: flex-start;
+  align-items: stretch;
   border-bottom: var(--border-width) solid var(--color-border);
 }
 
 .variantTab {
-  display: flex;
+  display: inline-flex;
   flex: 0 0 auto;
-  flex-direction: column;
-  align-items: flex-start;
-  padding: var(--tab-padding);
-  font-size: var(--tab-font-size);
-  font-weight: var(--tab-font-weight);
-  color: var(--tab-color);
-  text-align: left;
+  align-items: center;
+  padding: var(--review-variant-tab-padding);
+  font-size: var(--review-variant-tab-size);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.2;
+  color: var(--color-text);
   background: var(--color-surface);
   border: 0;
-  border-top: var(--tab-border);
-  border-right: var(--tab-border);
-  border-radius: var(--tab-radius);
-}
-
-.variantTab small {
-  font-size: var(--text-xs);
-  font-weight: var(--font-weight-regular);
-  color: var(--tab-state-color);
+  border-right: var(--border-width) solid var(--color-border);
+  border-radius: 0;
 }
 
 .variantTabActive {
-  color: var(--tab-active-color);
-  background: var(--tab-active-bg);
+  color: var(--color-accent-contrast);
+  background: var(--color-accent);
 }
 
-.variantTabActive small {
-  color: inherit;
-  opacity: 0.8;
+.variantActions {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  padding: 6px;
+  margin-left: auto;
 }
 
 .error {

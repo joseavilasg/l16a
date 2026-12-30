@@ -38,6 +38,7 @@ import { modelInfo, type ReviewVariant, trackDisplayLabel } from "../../lib/cata
 import { formatNoteTime, snapTimeToSample } from "../../lib/time";
 import { Icon } from "../icons/Icon";
 import styles from "./LayoutPanel.module.css";
+import { RulerScale } from "./TimelineRuler";
 import { DEFAULT_TRACK_MIX_STATE, type TrackMixMap } from "./trackMix";
 import { useTrackMix } from "./useTrackMix";
 import { WaveformCanvas } from "./WaveformCanvas";
@@ -121,15 +122,12 @@ interface CommentDrag {
   width: number;
 }
 
+export { formatRulerTime, rulerStep, rulerTicks } from "./TimelineRuler";
+
 const EMPTY_MIX: TrackMixMap = {};
-const MAX_RULER_LABELS = 6;
 const MIN_ROW_HEIGHT = 120;
 const MAX_ROW_HEIGHT = 900;
 const ROW_KEYBOARD_STEP = 20;
-const RULER_STEPS = [
-  0.00001, 0.00002, 0.00005, 0.0001, 0.0002, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1,
-  0.2, 0.5, 1, 2, 5, 10, 15, 30, 60,
-];
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -140,70 +138,6 @@ function formatTime(seconds: number): string {
   const minutes = Math.floor(safe / 60);
   const rest = safe - minutes * 60;
   return `${minutes.toString().padStart(2, "0")}:${rest.toFixed(3).padStart(6, "0")}`;
-}
-
-function rulerDecimals(step: number): number {
-  if (step >= 1) {
-    return 0;
-  }
-  let decimals = 0;
-  let resolution = 1;
-  while (resolution > step + 1e-12 && decimals < 6) {
-    resolution /= 10;
-    decimals += 1;
-  }
-  return decimals;
-}
-
-export function formatRulerTime(seconds: number, step: number): string {
-  const safe = Math.max(0, seconds);
-  const decimals = rulerDecimals(step);
-  let minutes = Math.floor(safe / 60);
-  let rest = safe - minutes * 60;
-  if (decimals === 0) {
-    return `${minutes.toString().padStart(2, "0")}:${Math.floor(rest).toString().padStart(2, "0")}`;
-  }
-  const factor = 10 ** decimals;
-  rest = Math.round(rest * factor) / factor;
-  if (rest >= 60) {
-    minutes += 1;
-    rest -= 60;
-  }
-  return `${minutes.toString().padStart(2, "0")}:${rest.toFixed(decimals).padStart(decimals + 3, "0")}`;
-}
-
-interface RulerTick {
-  time: number;
-  major: boolean;
-  percent: number;
-  label?: string | undefined;
-}
-
-export function rulerStep(visibleSpan: number): number {
-  return RULER_STEPS.find((step) => visibleSpan / step <= MAX_RULER_LABELS) ?? 60;
-}
-
-export function rulerTicks(visibleStart: number, visibleSpan: number): RulerTick[] {
-  const majorStep = rulerStep(visibleSpan);
-  const minorStep = majorStep / 5;
-  const firstIndex = Math.ceil(visibleStart / minorStep - 1e-9);
-  const lastIndex = Math.floor((visibleStart + visibleSpan) / minorStep + 1e-9);
-  const ticks: RulerTick[] = [];
-  for (let index = firstIndex; index <= lastIndex; index += 1) {
-    const time = index * minorStep;
-    const major = ((index % 5) + 5) % 5 === 0;
-    const percent = ((time - visibleStart) / visibleSpan) * 100;
-    if (percent < -0.01 || percent > 100.01) {
-      continue;
-    }
-    ticks.push({
-      label: major ? formatRulerTime(time, majorStep) : undefined,
-      major,
-      percent,
-      time,
-    });
-  }
-  return ticks;
 }
 
 function visibleRangeBox(
@@ -290,6 +224,7 @@ function TrackRow({
   rowHeight,
 }: TrackRowProps) {
   const [renaming, setRenaming] = useState(false);
+  const [removeArmed, setRemoveArmed] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const waveCellRef = useRef<HTMLDivElement | null>(null);
   const info = modelInfo(file);
@@ -385,14 +320,20 @@ function TrackRow({
         <div className={styles.rowLine}>
           <button
             aria-label={`Remove ${controlName}`}
-            className={styles.rowTinyButton}
+            className={`${styles.rowTinyButton} ${removeArmed ? styles.rowTinyButtonArmed : ""}`}
             onClick={(event) => {
               event.stopPropagation();
+              if (!removeArmed) {
+                setRemoveArmed(true);
+                return;
+              }
+              setRemoveArmed(false);
               onRemove();
             }}
+            title={removeArmed ? "Click again to remove" : "Remove from layout"}
             type="button"
           >
-            <Icon icon={X} size="xs" />
+            {removeArmed ? "Remove?" : <Icon icon={X} size="xs" />}
           </button>
           {renaming ? (
             <input
@@ -682,6 +623,8 @@ export function LayoutPanel({
   const [visibleSpan, setVisibleSpan] = useState(180);
   const [editingLayoutId, setEditingLayoutId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
+  const [deleteArmedLayoutId, setDeleteArmedLayoutId] = useState<string | null>(null);
+  const [removeArmedGroup, setRemoveArmedGroup] = useState<string | null>(null);
   const [starredId, setStarredId] = useState<string | null>(null);
   const [scrollbarWidth, setScrollbarWidth] = useState(0);
   const [rulerWidth, setRulerWidth] = useState(0);
@@ -1280,12 +1223,6 @@ export function LayoutPanel({
     }
   };
 
-  const ticks = useMemo(() => rulerTicks(visibleStart, visibleSpan), [visibleStart, visibleSpan]);
-  const rulerEndTime = Math.min(duration, visibleStart + visibleSpan);
-  const rulerEndLabel = useMemo(() => {
-    const step = rulerStep(visibleSpan);
-    return step < 1 ? formatRulerTime(rulerEndTime, step) : formatTime(rulerEndTime);
-  }, [rulerEndTime, visibleSpan]);
   const playheadPercent =
     currentTime >= visibleStart && currentTime <= visibleStart + visibleSpan
       ? ((currentTime - visibleStart) / visibleSpan) * 100
@@ -1591,6 +1528,7 @@ export function LayoutPanel({
       <div className={styles.layoutBar}>
         {layouts.map((layout) => {
           const active = layout.id === activeLayoutId;
+          const deleteArmed = deleteArmedLayoutId === layout.id;
           return (
             <div
               className={`${styles.layoutTab} ${active ? styles.layoutTabActive : ""}`}
@@ -1616,7 +1554,10 @@ export function LayoutPanel({
                 <button
                   aria-pressed={active}
                   className={styles.layoutTabName}
-                  onClick={() => onSelectLayout(layout.id)}
+                  onClick={() => {
+                    setDeleteArmedLayoutId(null);
+                    onSelectLayout(layout.id);
+                  }}
                   onDoubleClick={() => startRenaming(layout)}
                   type="button"
                 >
@@ -1633,16 +1574,31 @@ export function LayoutPanel({
               </button>
               <button
                 aria-label={`Remove ${layout.name}`}
-                className={styles.layoutTabButton}
-                onClick={() => onRemoveLayout(layout.id)}
+                className={`${styles.layoutTabButton} ${deleteArmed ? styles.layoutTabButtonArmed : ""}`}
+                onClick={() => {
+                  if (!deleteArmed) {
+                    setDeleteArmedLayoutId(layout.id);
+                    return;
+                  }
+                  setDeleteArmedLayoutId(null);
+                  onRemoveLayout(layout.id);
+                }}
+                title={deleteArmed ? "Click again to delete" : "Delete layout"}
                 type="button"
               >
-                <Icon icon={X} size="sm" />
+                {deleteArmed ? "Delete?" : <Icon icon={X} size="sm" />}
               </button>
             </div>
           );
         })}
-        <button className={styles.newLayoutButton} onClick={onNewLayout} type="button">
+        <button
+          className={styles.newLayoutButton}
+          onClick={() => {
+            setDeleteArmedLayoutId(null);
+            onNewLayout();
+          }}
+          type="button"
+        >
           <Icon icon={Plus} size="sm" /> New layout
         </button>
       </div>
@@ -1759,88 +1715,59 @@ export function LayoutPanel({
               onPointerUp={endLoopDrag}
               ref={rulerRef}
             >
-              {ticks.map((tick) => (
-                <span
-                  className={`${styles.rulerTick} ${tick.major ? styles.rulerTickMajor : ""}`}
-                  key={`tick-${tick.time.toString()}`}
-                  style={{ left: `${tick.percent}%` }}
-                />
-              ))}
-              {ticks.map((tick) =>
-                tick.label &&
-                tick.percent <= 90 &&
-                (rulerWidth === 0 ||
-                  ((100 - tick.percent) / 100) * rulerWidth > rulerEndLabel.length * 8 + 16) ? (
-                  <span
-                    className={styles.rulerLabel}
-                    key={`label-${tick.time.toString()}`}
-                    style={{
-                      left: `${tick.percent}%`,
-                      transform:
-                        tick.percent <= 0
-                          ? "none"
-                          : tick.percent >= 100
-                            ? "translateX(-100%)"
-                            : "translateX(-50%)",
-                    }}
-                  >
-                    {tick.label}
-                  </span>
-                ) : null,
-              )}
-              <span
-                className={`${styles.rulerLabel} ${styles.rulerEndLabel}`}
-                data-testid="ruler-end-label"
-                style={{ left: "100%", transform: "translateX(-100%)" }}
+              <RulerScale
+                duration={duration}
+                rulerWidth={rulerWidth}
+                visibleSpan={visibleSpan}
+                visibleStart={visibleStart}
               >
-                {rulerEndLabel}
-              </span>
-              {rulerLoopBox ? (
-                <div
-                  className={styles.loopRegion}
-                  style={{
-                    left: `${rulerLoopBox.left}%`,
-                    width: `${rulerLoopBox.width}%`,
-                  }}
-                />
-              ) : null}
-              {anchorPercent !== null ? (
-                <div className={styles.anchorRulerMarker} style={{ left: `${anchorPercent}%` }} />
-              ) : null}
-              {commentClusters.map((cluster) => {
-                const dragging = cluster.comments.some(
-                  (comment) => draggingComments?.[comment.id] !== undefined,
-                );
-                const active = cluster.comments.some((comment) =>
-                  selectedCommentIds.includes(comment.id),
-                );
-                const count = cluster.comments.length;
-                const summaries = cluster.comments.map((comment) => comment.text).join("\n");
-                return (
-                  <button
-                    aria-label={
-                      count > 1
-                        ? `Notes at ${formatNoteTime(cluster.time)} (${count.toString()})`
-                        : `Comment at ${formatNoteTime(cluster.time)}: ${cluster.comments[0]?.text ?? ""}`
-                    }
-                    className={`${styles.commentMarker} ${active ? styles.commentMarkerActive : ""} ${
-                      dragging ? styles.commentMarkerDragging : ""
-                    }`}
-                    key={cluster.id}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      handleCommentClick(cluster);
+                {rulerLoopBox ? (
+                  <div
+                    className={styles.loopRegion}
+                    style={{
+                      left: `${rulerLoopBox.left}%`,
+                      width: `${rulerLoopBox.width}%`,
                     }}
-                    onPointerDown={(event) => startCommentDrag(cluster, event)}
-                    style={{ left: `${cluster.percent}%` }}
-                    title={`${formatNoteTime(cluster.time)}\n${summaries}`}
-                    type="button"
-                  >
-                    <Icon icon={MessageSquare} size="xs" />
-                    {count > 1 ? <em>{count.toString()}</em> : null}
-                  </button>
-                );
-              })}
+                  />
+                ) : null}
+                {anchorPercent !== null ? (
+                  <div className={styles.anchorRulerMarker} style={{ left: `${anchorPercent}%` }} />
+                ) : null}
+                {commentClusters.map((cluster) => {
+                  const dragging = cluster.comments.some(
+                    (comment) => draggingComments?.[comment.id] !== undefined,
+                  );
+                  const active = cluster.comments.some((comment) =>
+                    selectedCommentIds.includes(comment.id),
+                  );
+                  const count = cluster.comments.length;
+                  const summaries = cluster.comments.map((comment) => comment.text).join("\n");
+                  return (
+                    <button
+                      aria-label={
+                        count > 1
+                          ? `Notes at ${formatNoteTime(cluster.time)} (${count.toString()})`
+                          : `Comment at ${formatNoteTime(cluster.time)}: ${cluster.comments[0]?.text ?? ""}`
+                      }
+                      className={`${styles.commentMarker} ${active ? styles.commentMarkerActive : ""} ${
+                        dragging ? styles.commentMarkerDragging : ""
+                      }`}
+                      key={cluster.id}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        handleCommentClick(cluster);
+                      }}
+                      onPointerDown={(event) => startCommentDrag(cluster, event)}
+                      style={{ left: `${cluster.percent}%` }}
+                      title={`${formatNoteTime(cluster.time)}\n${summaries}`}
+                      type="button"
+                    >
+                      <Icon icon={MessageSquare} size="xs" />
+                      {count > 1 ? <em>{count.toString()}</em> : null}
+                    </button>
+                  );
+                })}
+              </RulerScale>
             </section>
           </div>
 
@@ -1897,12 +1824,27 @@ export function LayoutPanel({
                         {onRemoveGroup ? (
                           <button
                             aria-label={`Remove ${group.sourceName} group`}
-                            className={styles.channelGroupRemove}
-                            onClick={() => onRemoveGroup(group.sourceFileId)}
-                            title="Remove group"
+                            className={`${styles.channelGroupRemove} ${removeArmedGroup === group.sourceFileId ? styles.channelGroupRemoveArmed : ""}`}
+                            onClick={() => {
+                              if (removeArmedGroup !== group.sourceFileId) {
+                                setRemoveArmedGroup(group.sourceFileId);
+                                return;
+                              }
+                              setRemoveArmedGroup(null);
+                              onRemoveGroup(group.sourceFileId);
+                            }}
+                            title={
+                              removeArmedGroup === group.sourceFileId
+                                ? "Click again to remove"
+                                : "Remove group"
+                            }
                             type="button"
                           >
-                            <Icon icon={X} size="xs" />
+                            {removeArmedGroup === group.sourceFileId ? (
+                              "Remove?"
+                            ) : (
+                              <Icon icon={X} size="xs" />
+                            )}
                           </button>
                         ) : null}
                       </div>

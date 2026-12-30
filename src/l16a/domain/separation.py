@@ -5,9 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-REALITY_AUDIO_PAIRS: tuple[str, ...] = tuple(
-    f"{channel}-{channel + 1}" for channel in range(1, 24, 2)
-)
+SONY360RA_PAIRS: tuple[str, ...] = tuple(f"{channel}-{channel + 1}" for channel in range(1, 24, 2))
 
 
 class Stage(StrEnum):
@@ -15,7 +13,7 @@ class Stage(StrEnum):
 
     STUDIO = "studio"
     ATMOS = "atmos"
-    REALITY_AUDIO = "360ra"
+    SONY360RA = "360ra"
 
     @property
     def display_name(self) -> str:

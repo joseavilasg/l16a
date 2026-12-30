@@ -65,6 +65,21 @@
   --header-controls-padding: 0 16px;
   --header-controls-gap: 8px;
 
+  --control-height: 32px;
+  --control-padding-x: 10px;
+  --control-font-size: 14px;
+  --control-radius: 0px;
+  --color-warning-bg: #fff6c2;
+  --phase-header-height: 48px;
+  --phase-tab-color: #111;
+  --phase-tab-active-bg: #fff;
+  --phase-tab-active-color: #111;
+  --phase-tab-underline-height: 5px;
+  --phase-tab-active-underline: var(--color-accent);
+  --page-padding: 24px;
+  --start-max-width: 820px;
+  --start-logo-size: 64px;
+
   --brand-bg: #e30613;
   --brand-color: #fff;
   --brand-radius: 0px;
@@ -77,6 +92,8 @@
   --button-radius: 0px;
   --button-font-weight: 700;
 
+  --review-variant-tab-size: 16px;
+  --review-variant-tab-padding: 10px 18px;
   --tab-font-size: 24px;
   --tab-font-weight: 900;
   --tab-padding: 10px 16px;
@@ -164,6 +181,10 @@
   --timeline-row-bg: #fff;
   --timeline-row-border: 1px solid #111;
   --timeline-row-selected: #f2f2f2;
+  --timeline-selected-outline: 2px solid #111;
+  --layout-tab-active-bg: #fff;
+  --layout-tab-active-color: #111;
+  --layout-tab-active-underline: var(--color-accent);
   --timeline-playhead-width: 1px;
   --timeline-ruler-height: 52px;
   --timeline-comment-marker-bg: var(--color-text);

@@ -72,6 +72,17 @@ export function workspacePath(workspaceSlug: string): string {
   return encodedWorkspace(workspaceSlug);
 }
 
+export type WorkspacePhase = "sources" | "profiles" | "publish";
+
+export function workspacePhasePath(
+  workspaceSlug: string,
+  phase: WorkspacePhase,
+  trackNumber?: number,
+): string {
+  const base = `${encodedWorkspace(workspaceSlug)}/${phase}`;
+  return trackNumber === undefined ? base : `${base}?track=${trackNumber.toString()}`;
+}
+
 export function reviewPath(
   workspaceSlug: string,
   trackNumber: number,

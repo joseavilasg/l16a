@@ -128,6 +128,26 @@ export interface TrackVersion {
   audio: string;
 }
 
+export type TrackSourceRole = "studio" | "atmos" | "360ra";
+
+export interface TrackSource {
+  provider: string;
+  id: string;
+}
+
+export type TrackSources = Partial<Record<TrackSourceRole, TrackSource>>;
+
+export interface Sony360RAProfile {
+  name: string;
+  primary: string[];
+  rest: string[];
+}
+
+export interface Sony360RAProfileInput {
+  name: string;
+  primary: string[];
+}
+
 export interface ReviewTrack {
   number: number;
   title: string;
@@ -136,6 +156,7 @@ export interface ReviewTrack {
   year: number;
   cover: string;
   audiost_project: string;
+  sources?: TrackSources;
   versions: TrackVersion[];
 }
 
@@ -159,6 +180,81 @@ export function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 
 export function fetchWorkspace(slug: string): Promise<ReviewWorkspace> {
   return getJson<ReviewWorkspace>(`/api/workspaces/${encodeURIComponent(slug)}`);
+}
+
+export async function errorDetail(response: Response, fallback: string): Promise<string> {
+  try {
+    const payload: unknown = await response.json();
+    if (typeof payload === "object" && payload !== null && "detail" in payload) {
+      if (typeof payload.detail === "string") {
+        return payload.detail;
+      }
+    }
+  } catch {
+    // The error body was not JSON.
+  }
+  return `${fallback} (${response.status.toString()})`;
+}
+
+export async function createWorkspace(name: string): Promise<ReviewWorkspace> {
+  const response = await fetch("/api/workspaces", {
+    body: JSON.stringify({ name }),
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+  });
+  if (!response.ok) {
+    throw new Error(await errorDetail(response, "Could not create workspace"));
+  }
+  return (await response.json()) as ReviewWorkspace;
+}
+
+export async function saveTrackSources(
+  workspaceSlug: string,
+  trackNumber: number,
+  sources: TrackSources,
+): Promise<ReviewWorkspace> {
+  const response = await fetch(
+    `/api/workspaces/${encodeURIComponent(workspaceSlug)}/tracks/${trackNumber.toString()}/sources`,
+    {
+      body: JSON.stringify(sources),
+      headers: { "Content-Type": "application/json" },
+      method: "PUT",
+    },
+  );
+  if (!response.ok) {
+    throw new Error(await errorDetail(response, "Could not save sources"));
+  }
+  return (await response.json()) as ReviewWorkspace;
+}
+
+export async function fetchSony360RAProfiles(
+  workspaceSlug: string,
+  trackNumber: number,
+): Promise<Sony360RAProfile[]> {
+  const payload = await getJson<{ profiles: Sony360RAProfile[] }>(
+    `/api/workspaces/${encodeURIComponent(workspaceSlug)}/tracks/${trackNumber.toString()}/profiles`,
+  );
+  return payload.profiles;
+}
+
+export async function saveSony360RAProfiles(
+  workspaceSlug: string,
+  trackNumber: number,
+  profiles: Sony360RAProfileInput[],
+): Promise<Sony360RAProfile[]> {
+  const response = await fetch(
+    `/api/workspaces/${encodeURIComponent(workspaceSlug)}/tracks/${trackNumber.toString()}/profiles`,
+    {
+      body: JSON.stringify({ profiles }),
+      headers: { "Content-Type": "application/json" },
+      method: "PUT",
+    },
+  );
+  if (!response.ok) {
+    throw new Error(await errorDetail(response, "Could not save profiles"));
+  }
+  const payload = (await response.json()) as { profiles: Sony360RAProfile[] };
+  return payload.profiles;
 }
 
 export function fetchCatalog(audiostProject: string): Promise<ReviewCatalog> {

@@ -15,6 +15,7 @@ body,
 body {
   min-width: 320px;
   font-family: var(--font-sans);
+  font-size: 14px;
   font-synthesis: none;
   color: var(--color-text);
   background-color: var(--color-bg);

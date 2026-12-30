@@ -17,7 +17,7 @@ FINAL_VARIANT_LABELS: dict[str, ThumbnailLabel] = {
     "Instrumental": ThumbnailLabel.INSTRUMENTAL,
     "Vocals Only": ThumbnailLabel.VOCALS_ONLY,
     "Dolby Atmos Mix": ThumbnailLabel.DOLBY_ATMOS_MIX,
-    "360RA Mix": ThumbnailLabel.REALITY_AUDIO_MIX,
+    "360RA Mix": ThumbnailLabel.SONY360RA_MIX,
 }
 
 

@@ -49,7 +49,7 @@ def test_job_payload_carries_project_models_and_transfer_settings() -> None:
     )
     models = (
         ModelWork("ModelA", (Stage.STUDIO,)),
-        ModelWork("ModelB", (Stage.ATMOS, Stage.REALITY_AUDIO)),
+        ModelWork("ModelB", (Stage.ATMOS, Stage.SONY360RA)),
     )
 
     payload = separator._job_payload("project", models, "secret")  # pyright: ignore[reportPrivateUsage]

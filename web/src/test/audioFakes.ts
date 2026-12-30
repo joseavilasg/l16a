@@ -62,6 +62,16 @@ export class FakeAudioContext {
   panners: FakePannerNode[] = [];
   splitters: FakeSplitterNode[] = [];
   resume = vi.fn(() => Promise.resolve());
+  createBuffer = vi.fn((channels: number, length: number, sampleRate: number) => {
+    const channelData = Array.from({ length: channels }, () => new Float32Array(length));
+    return {
+      duration: length / sampleRate,
+      getChannelData: (channel: number) => channelData[channel] ?? new Float32Array(length),
+      length,
+      numberOfChannels: channels,
+      sampleRate,
+    } as AudioBuffer;
+  });
   decodeAudioData = vi.fn((data: ArrayBuffer): Promise<AudioBuffer> => {
     let payload: DecodedPayload = {};
     try {

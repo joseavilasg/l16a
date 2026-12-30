@@ -19,6 +19,7 @@ from l16a.infra.audiost_review import AudiostReviewCatalog
 from l16a.infra.ffmpeg.subtraction import FfmpegAudioSubtractor
 from l16a.infra.review_store import JsonReviewStore
 from l16a.infra.settings import PathsSettings, Settings
+from l16a.infra.sony360ra_profiles import AudiostSony360RAProfiles
 from l16a.infra.yaml_manifest import YamlManifestLoader, YamlManifestWriter
 from l16a.presentation.review_api import (
     CatalogSchema,
@@ -102,9 +103,11 @@ def _client(settings: Settings) -> TestClient:
             ReviewServices(
                 catalog=catalog,
                 manifest_loader=loader,
+                manifest_writer=YamlManifestWriter(),
                 review_store=JsonReviewStore(settings.paths.workspaces_in),
                 set_final_version=SetFinalVersion(catalog, loader, YamlManifestWriter()),
                 subtractor=FfmpegAudioSubtractor(catalog),
+                profiles=AudiostSony360RAProfiles(settings.paths.audiost_input or Path()),
             ),
         ),
         raise_server_exceptions=True,
@@ -166,9 +169,11 @@ def test_review_api_serves_the_spa_for_deep_links(tmp_path: Path) -> None:
         ReviewServices(
             catalog=catalog,
             manifest_loader=loader,
+            manifest_writer=YamlManifestWriter(),
             review_store=JsonReviewStore(settings.paths.workspaces_in),
             set_final_version=SetFinalVersion(catalog, loader, YamlManifestWriter()),
             subtractor=FfmpegAudioSubtractor(catalog),
+            profiles=AudiostSony360RAProfiles(settings.paths.audiost_input or Path()),
         ),
         static_dir=static_dir,
     )
@@ -741,3 +746,89 @@ def test_review_api_sets_and_clears_final_version(tmp_path: Path) -> None:
             json={"variant": "Instrumental", "file_id": "missing"},
         )
         assert bad_file.status_code == 422
+
+
+def test_workspace_create_writes_an_empty_manifest(tmp_path: Path) -> None:
+    """Creating a workspace initializes an empty manifest and rejects duplicates."""
+    settings = _workspace_tree(tmp_path)
+    client = _client(settings)
+
+    response = client.post("/api/workspaces", json={"name": "Road Trip Mix"})
+    assert response.status_code == 201
+    created = WorkspaceSchema.model_validate(_json(response))
+    assert created.slug == "road-trip-mix"
+    assert created.name == "Road Trip Mix"
+    assert created.tracks == []
+    manifest = settings.paths.workspaces_in / "road-trip-mix" / "workspace.yaml"
+    assert manifest.is_file()
+    assert client.post("/api/workspaces", json={"name": "Road Trip Mix"}).status_code == 409
+
+
+def test_track_sources_round_trip_and_role_validation(tmp_path: Path) -> None:
+    """Source roles can be edited and must respect provider capabilities."""
+    settings = _workspace_tree(tmp_path)
+    client = _client(settings)
+    url = f"/api/workspaces/{WORKSPACE_SLUG}/tracks/1/sources"
+
+    response = client.put(
+        url,
+        json={
+            "studio": {"provider": "Tidal", "id": "584791181"},
+            "atmos": {"provider": "tidal", "id": "584792237"},
+            "360ra": {"provider": "amazon", "id": "B0HTGSD8FG"},
+        },
+    )
+    assert response.status_code == 200
+    updated = WorkspaceSchema.model_validate(_json(response))
+    sources = updated.tracks[0].sources
+    assert sources["studio"].id == "584791181"
+    assert sources["360ra"].provider == "amazon"
+    assert client.get(f"/api/workspaces/{WORKSPACE_SLUG}").status_code == 200
+
+    invalid = client.put(url, json={"360ra": {"provider": "tidal", "id": "1"}})
+    assert invalid.status_code == 422
+    cleared = client.put(url, json={"studio": None, "atmos": None, "360ra": None})
+    assert cleared.status_code == 200
+    assert WorkspaceSchema.model_validate(_json(cleared)).tracks[0].sources == {}
+
+
+def test_sony360ra_profiles_round_trip_and_validation(tmp_path: Path) -> None:
+    """Profiles read and write 360ra.toml and validate the pair partition."""
+    settings = _workspace_tree(tmp_path)
+    client = _client(settings)
+    url = f"/api/workspaces/{WORKSPACE_SLUG}/tracks/1/profiles"
+
+    empty = client.get(url)
+    assert empty.status_code == 200
+    assert _json(empty) == {"profiles": []}
+
+    saved = client.put(
+        url,
+        json={"profiles": [{"name": "more_vocals", "primary": ["7-8", "11-12"]}]},
+    )
+    assert saved.status_code == 200
+    payload = cast(dict[str, list[dict[str, object]]], _json(saved))
+    profile = payload["profiles"][0]
+    assert profile["name"] == "more_vocals"
+    assert profile["primary"] == ["7-8", "11-12"]
+    assert len(cast(list[str], profile["rest"])) == 10
+
+    loaded = client.get(url)
+    assert loaded.status_code == 200
+    assert cast(dict[str, object], _json(loaded)) == cast(dict[str, object], _json(saved))
+
+    invalid = client.put(
+        url,
+        json={"profiles": [{"name": "bad name", "primary": ["7-8"]}]},
+    )
+    assert invalid.status_code == 422
+    unknown_pair = client.put(
+        url,
+        json={"profiles": [{"name": "bad_pair", "primary": ["99-100"]}]},
+    )
+    assert unknown_pair.status_code == 422
+    duplicate_pair = client.put(
+        url,
+        json={"profiles": [{"name": "duplicate", "primary": ["7-8", "7-8"]}]},
+    )
+    assert duplicate_pair.status_code == 422
