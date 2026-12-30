@@ -8,6 +8,10 @@ import pytest
 from PIL import Image
 from typer.testing import CliRunner
 
+from l16a.domain.thumbnail import ThumbnailLabel
+from l16a.domain.workspace import Track, TrackVersion, Workspace
+from l16a.infra.database import create_session_factory
+from l16a.infra.workspace_repository import SqlAlchemyWorkspaceRepository
 from l16a.presentation.cli import app
 
 
@@ -37,20 +41,32 @@ def test_build_command_writes_the_thumbnail_and_the_video(
         ],
         check=True,
     )
-    manifest = workspace_dir / "workspace.yaml"
-    manifest.write_text(
-        "name: Christmas Came Early\n"
-        "tracks:\n"
-        "  - number: 1\n"
-        "    title: Christmas Came Early\n"
-        "    artist: LISA\n"
-        "    album: Christmas Came Early\n"
-        "    year: 2026\n"
-        "    cover: cover.png\n"
-        "    versions:\n"
-        "      - label: VOCALS ONLY\n"
-        "        audio: vocals.wav\n",
-        encoding="utf-8",
+    repository = SqlAlchemyWorkspaceRepository(
+        create_session_factory(Path("l16a.db")),
+        Path("in"),
+    )
+    repository.create("christmas-came-early", "Christmas Came Early")
+    repository.save(
+        "christmas-came-early",
+        Workspace(
+            name="Christmas Came Early",
+            tracks=(
+                Track(
+                    number=1,
+                    title="Christmas Came Early",
+                    artist="LISA",
+                    album="Christmas Came Early",
+                    year=2026,
+                    cover=workspace_dir / "cover.png",
+                    versions=(
+                        TrackVersion(
+                            label=ThumbnailLabel.VOCALS_ONLY,
+                            audio=workspace_dir / "vocals.wav",
+                        ),
+                    ),
+                ),
+            ),
+        ),
     )
     output_dir = tmp_path / "out" / "christmas-came-early"
 

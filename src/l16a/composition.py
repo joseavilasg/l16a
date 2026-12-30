@@ -4,7 +4,6 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
-from l16a.application.ports.manifest_loader import ManifestLoader
 from l16a.application.ports.media_probe import MediaProbe
 from l16a.application.ports.track_matcher import TrackMatcher
 from l16a.application.profiles import ProfilesService
@@ -38,7 +37,11 @@ from l16a.infra.sony360ra_profiles import (
     Sony360RAProfileMaterializer,
 )
 from l16a.infra.thumbnails.pillow_renderer import PillowThumbnailRenderer
-from l16a.infra.yaml_manifest import YamlManifestLoader, YamlManifestWriter
+from l16a.infra.workspace_repository import (
+    SqlAlchemyWorkspaceRepository,
+    YamlWorkspaceImporter,
+)
+from l16a.infra.yaml_manifest import YamlManifestLoader
 from l16a.presentation.review_api import ReviewServices, create_review_app
 
 AUDIOST_INPUT_SETTING = "paths.audiost_input"
@@ -59,11 +62,6 @@ def build_media_probe() -> MediaProbe:
     return FfprobeMediaProbe()
 
 
-def build_manifest_loader() -> ManifestLoader:
-    """Build the loader that reads workspace manifests from YAML."""
-    return YamlManifestLoader()
-
-
 def build_settings() -> Settings:
     """Build the settings read from the environment and the local `.env` file."""
     return Settings()
@@ -82,14 +80,31 @@ def build_matcher(settings: Settings) -> TrackMatcher:
     return GomusicMatcher(_gomusic_config(settings))
 
 
+def build_workspace_repository(settings: Settings) -> SqlAlchemyWorkspaceRepository:
+    """Build the workspace repository and import legacy YAML manifests once."""
+    repository = SqlAlchemyWorkspaceRepository(
+        create_session_factory(settings.storage.database),
+        settings.paths.workspaces_in,
+    )
+    YamlWorkspaceImporter(
+        repository,
+        YamlManifestLoader(),
+        settings.paths.workspaces_in,
+    ).import_legacy()
+    return repository
+
+
 def build_match_use_case(settings: Settings) -> MatchWorkspace:
-    """Build the match use case with gomusic and the YAML manifest writer."""
-    return MatchWorkspace(build_matcher(settings), YamlManifestWriter())
+    """Build the match use case with gomusic and the workspace repository."""
+    return MatchWorkspace(build_matcher(settings), build_workspace_repository(settings))
 
 
 def build_acquire_use_case(settings: Settings) -> AcquireWorkspace:
-    """Build the acquisition use case with gomusic and the YAML manifest writer."""
-    return AcquireWorkspace(GomusicDownloader(_gomusic_config(settings)), YamlManifestWriter())
+    """Build the acquisition use case with gomusic and the workspace repository."""
+    return AcquireWorkspace(
+        GomusicDownloader(_gomusic_config(settings)),
+        build_workspace_repository(settings),
+    )
 
 
 def _required_path(value: Path | None, name: str) -> Path:
@@ -185,16 +200,13 @@ def build_review_app(settings: Settings) -> FastAPI:
     """Build the review API with its audiost catalog and static web build."""
     static_dir = Path(__file__).resolve().parents[2] / "web" / "dist"
     catalog = build_review_catalog(settings)
+    workspaces = build_workspace_repository(settings)
     return create_review_app(
-        settings,
         ReviewServices(
             catalog=catalog,
-            manifest_loader=build_manifest_loader(),
-            manifest_writer=YamlManifestWriter(),
+            workspaces=workspaces,
             review_store=build_review_store(settings),
-            set_final_version=SetFinalVersion(
-                catalog, build_manifest_loader(), YamlManifestWriter()
-            ),
+            set_final_version=SetFinalVersion(catalog, workspaces),
             subtractor=FfmpegAudioSubtractor(catalog),
             profiles=build_profiles_service(settings),
         ),

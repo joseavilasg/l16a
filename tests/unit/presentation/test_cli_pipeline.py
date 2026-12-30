@@ -9,25 +9,11 @@ from typer.testing import CliRunner
 from l16a.application.use_cases.acquire_workspace import AcquireResult
 from l16a.application.use_cases.prepare_sources import PrepareResult
 from l16a.application.use_cases.pull_workspace import PullResult
-from l16a.domain.workspace import Workspace
+from l16a.domain.workspace import Track, TrackSource, TrackSources, Workspace
+from l16a.infra.database import create_session_factory
 from l16a.infra.settings import Settings
+from l16a.infra.workspace_repository import SqlAlchemyWorkspaceRepository
 from l16a.presentation import cli
-
-MANIFEST = """\
-name: Always Lalisa
-tracks:
-  - number: 1
-    title: Leave With Me
-    artist: LISA
-    album: Always Lalisa
-    year: 2026
-    cover: cover.jpg
-    audiost_project: 01. LISA - Leave With Me
-    sources:
-      studio:
-        provider: tidal
-        id: "580085478"
-"""
 
 CONFIG = """\
 [paths]
@@ -47,13 +33,36 @@ remote = 'teldriveovh:audiost'
 ALBUM = "always-lalisa"
 
 
-def _workspace(tmp_path: Path) -> Path:
+def _workspace(tmp_path: Path) -> str:
     folder = tmp_path / "in" / ALBUM
     folder.mkdir(parents=True)
-    (folder / "cover.jpg").write_bytes(b"")
-    (folder / "workspace.yaml").write_text(MANIFEST, encoding="utf-8")
+    cover = folder / "cover.jpg"
+    cover.write_bytes(b"")
+    repository = SqlAlchemyWorkspaceRepository(
+        create_session_factory(Path("l16a.db")),
+        Path("in"),
+    )
+    repository.create(ALBUM, "Always Lalisa")
+    repository.save(
+        ALBUM,
+        Workspace(
+            name="Always Lalisa",
+            tracks=(
+                Track(
+                    number=1,
+                    title="Leave With Me",
+                    artist="LISA",
+                    album="Always Lalisa",
+                    year=2026,
+                    cover=cover,
+                    audiost_project="01. LISA - Leave With Me",
+                    sources=TrackSources(studio=TrackSource(provider="tidal", id="580085478")),
+                ),
+            ),
+        ),
+    )
     (tmp_path / "l16a.toml").write_text(CONFIG, encoding="utf-8")
-    return folder / "workspace.yaml"
+    return ALBUM
 
 
 def _install(monkeypatch: pytest.MonkeyPatch, name: str, use_case: object) -> None:
@@ -244,11 +253,11 @@ class FakeAcquire:
     def execute(
         self,
         workspace: Workspace,
-        manifest: Path,
+        workspace_slug: str,
         input_dir: Path,
         observer: object = None,
     ) -> AcquireResult:
-        _ = (workspace, manifest, input_dir, observer)
+        _ = (workspace, workspace_slug, input_dir, observer)
         self.order.append("acquire")
         return AcquireResult(files=(), skipped=())
 

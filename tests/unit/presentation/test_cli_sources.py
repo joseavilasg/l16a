@@ -15,36 +15,44 @@ from l16a.domain.match import (
     ProviderState,
     TrackMatch,
 )
-from l16a.domain.workspace import Workspace
+from l16a.domain.workspace import Track, TrackSource, TrackSources, Workspace
+from l16a.infra.database import create_session_factory
 from l16a.infra.settings import Settings
+from l16a.infra.workspace_repository import SqlAlchemyWorkspaceRepository
 from l16a.presentation import cli
 
 WORKSPACE = "christmas-came-early"
 
-MANIFEST = """\
-name: Christmas Came Early
-tracks:
-  - number: 1
-    title: Christmas Came Early
-    artist: LISA
-    album: Christmas Came Early
-    year: 2026
-    cover: cover.jpg
-    audiost_project: 01. LISA - Christmas Came Early
-    sources:
-      studio:
-        provider: tidal
-        id: "584791181"
-"""
 
-
-def _manifest(tmp_path: Path) -> Path:
+def _workspace(tmp_path: Path) -> str:
     folder = tmp_path / "in" / WORKSPACE
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "cover.jpg").write_bytes(b"")
-    path = folder / "workspace.yaml"
-    path.write_text(MANIFEST, encoding="utf-8")
-    return path
+    cover = folder / "cover.jpg"
+    cover.write_bytes(b"")
+    repository = SqlAlchemyWorkspaceRepository(
+        create_session_factory(Path("l16a.db")),
+        Path("in"),
+    )
+    repository.create(WORKSPACE, "Christmas Came Early")
+    repository.save(
+        WORKSPACE,
+        Workspace(
+            name="Christmas Came Early",
+            tracks=(
+                Track(
+                    number=1,
+                    title="Christmas Came Early",
+                    artist="LISA",
+                    album="Christmas Came Early",
+                    year=2026,
+                    cover=cover,
+                    audiost_project="01. LISA - Christmas Came Early",
+                    sources=TrackSources(studio=TrackSource(provider="tidal", id="584791181")),
+                ),
+            ),
+        ),
+    )
+    return WORKSPACE
 
 
 class FakeMatchUseCase:
@@ -53,17 +61,17 @@ class FakeMatchUseCase:
     def __init__(self, report: MatchReport, error: str | None = None) -> None:
         self.report = report
         self.error = error
-        self.calls: list[tuple[Workspace, Path, tuple[str, ...], bool]] = []
+        self.calls: list[tuple[Workspace, str, tuple[str, ...], bool]] = []
 
     def execute(
         self,
         workspace: Workspace,
-        manifest: Path,
+        workspace_slug: str,
         providers: tuple[str, ...],
         *,
         force: bool = False,
     ) -> MatchReport:
-        self.calls.append((workspace, manifest, providers, force))
+        self.calls.append((workspace, workspace_slug, providers, force))
         if self.error is not None:
             msg = self.error
             raise RuntimeError(msg)
@@ -76,16 +84,16 @@ class FakeAcquireUseCase:
     def __init__(self, result: AcquireResult | None = None, error: str | None = None) -> None:
         self.result = result if result is not None else AcquireResult(files=(), skipped=())
         self.error = error
-        self.calls: list[tuple[Workspace, Path, Path]] = []
+        self.calls: list[tuple[Workspace, str, Path]] = []
 
     def execute(
         self,
         workspace: Workspace,
-        manifest: Path,
+        workspace_slug: str,
         input_dir: Path,
         _observer: object = None,
     ) -> AcquireResult:
-        self.calls.append((workspace, manifest, input_dir))
+        self.calls.append((workspace, workspace_slug, input_dir))
         if self.error is not None:
             raise RuntimeError(self.error)
         return self.result
@@ -170,7 +178,7 @@ def test_match_command_prints_report_and_passes_providers(
 ) -> None:
     """The CLI normalizes providers, calls the use case and prints every outcome."""
     monkeypatch.chdir(tmp_path)
-    manifest = _manifest(tmp_path)
+    workspace_slug = _workspace(tmp_path)
     use_case = FakeMatchUseCase(_report())
     _install_match(monkeypatch, use_case)
 
@@ -181,9 +189,9 @@ def test_match_command_prints_report_and_passes_providers(
 
     assert result.exit_code == 0, result.output
     assert len(use_case.calls) == 1
-    workspace, manifest_arg, providers, force = use_case.calls[0]
+    workspace, slug_arg, providers, force = use_case.calls[0]
     assert workspace.tracks[0].artist == "LISA"
-    assert manifest_arg == manifest
+    assert slug_arg == workspace_slug
     assert providers == ("tidal", "qobuz")
     assert force is True
     assert "tidal: ready" in result.output
@@ -195,7 +203,7 @@ def test_match_command_prints_report_and_passes_providers(
     assert "tidal 1  Leave With Me [Always Lalisa]" in result.output
     assert "atmos   matched    tidal 580391882  Dolby Atmos" in result.output
     assert "360ra   missing" in result.output
-    assert f"Manifest updated: {manifest}" in result.output
+    assert f"Workspace updated: {workspace_slug}" in result.output
 
 
 def test_match_command_defaults_to_tidal_qobuz_and_amazon(
@@ -203,7 +211,7 @@ def test_match_command_defaults_to_tidal_qobuz_and_amazon(
 ) -> None:
     """The default provider list includes Amazon so 360RA resolves."""
     monkeypatch.chdir(tmp_path)
-    _manifest(tmp_path)
+    _workspace(tmp_path)
     use_case = FakeMatchUseCase(_report())
     _install_match(monkeypatch, use_case)
 
@@ -218,7 +226,7 @@ def test_match_command_rejects_an_empty_provider_list(
 ) -> None:
     """An empty --providers value is a usage error."""
     monkeypatch.chdir(tmp_path)
-    _manifest(tmp_path)
+    _workspace(tmp_path)
     use_case = FakeMatchUseCase(_report())
     _install_match(monkeypatch, use_case)
 
@@ -237,7 +245,7 @@ def test_match_command_reports_use_case_errors(
 ) -> None:
     """A matcher failure exits with code 1 and prints the message."""
     monkeypatch.chdir(tmp_path)
-    _manifest(tmp_path)
+    _workspace(tmp_path)
 
     failing = FakeMatchUseCase(_report(), error="gomusic exited with code 1: boom")
     _install_match(monkeypatch, failing)
@@ -263,10 +271,10 @@ def test_match_command_rejects_an_invalid_workspace_name(
     assert use_case.calls == []
 
 
-def test_match_command_reports_a_missing_workspace_manifest(
+def test_match_command_reports_a_missing_workspace(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A missing in/<workspace>/workspace.yaml is reported before matching."""
+    """A missing workspace is reported before matching."""
     monkeypatch.chdir(tmp_path)
     use_case = FakeMatchUseCase(_report())
     _install_match(monkeypatch, use_case)
@@ -274,24 +282,24 @@ def test_match_command_reports_a_missing_workspace_manifest(
     result = CliRunner().invoke(cli.app, ["match", WORKSPACE])
 
     assert result.exit_code == 1
-    assert "workspace manifest not found" in result.output
+    assert "workspace not found" in result.output
     assert use_case.calls == []
 
 
-def test_match_command_rejects_an_invalid_manifest(
+def test_match_command_rejects_invalid_workspace_metadata(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Manifest validation errors are shown without running the matcher."""
+    """Workspace validation errors are shown without running the matcher."""
     monkeypatch.chdir(tmp_path)
-    manifest = _manifest(tmp_path)
-    manifest.write_text("artist: LISA\ntracks: []\n", encoding="utf-8")
+    _workspace(tmp_path)
+    (tmp_path / "in" / WORKSPACE / "cover.jpg").unlink()
     use_case = FakeMatchUseCase(_report())
     _install_match(monkeypatch, use_case)
 
     result = CliRunner().invoke(cli.app, ["match", WORKSPACE])
 
     assert result.exit_code == 1
-    assert "invalid workspace manifest" in result.output
+    assert "cover file not found" in result.output
     assert use_case.calls == []
 
 
@@ -300,7 +308,7 @@ def test_acquire_command_uses_the_input_option(
 ) -> None:
     """The audiost project and sources are handed to the acquisition use case."""
     monkeypatch.chdir(tmp_path)
-    manifest = _manifest(tmp_path)
+    workspace_slug = _workspace(tmp_path)
     use_case = FakeAcquireUseCase(
         AcquireResult(
             files=(),
@@ -317,9 +325,9 @@ def test_acquire_command_uses_the_input_option(
 
     assert result.exit_code == 0, result.output
     assert len(use_case.calls) == 1
-    workspace, manifest_arg, root = use_case.calls[0]
+    workspace, slug_arg, root = use_case.calls[0]
     assert workspace.tracks[0].audiost_project == "01. LISA - Christmas Came Early"
-    assert manifest_arg == manifest
+    assert slug_arg == workspace_slug
     assert root == input_dir
     assert "Track 02: no resolved sources; skipped" in result.output
     assert "Done: 0 files" in result.output
@@ -330,7 +338,7 @@ def test_acquire_command_reads_the_input_directory_from_the_config_file(
 ) -> None:
     """paths.audiost_input in l16a.toml supplies the default input directory."""
     monkeypatch.chdir(tmp_path)
-    _manifest(tmp_path)
+    _workspace(tmp_path)
     input_dir = tmp_path / "from-config"
     toml_path = input_dir.as_posix()
     (tmp_path / "l16a.toml").write_text(
@@ -352,7 +360,7 @@ def test_acquire_command_requires_an_input_directory(
     """Without --input or the environment variable the command explains the fix."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("L16A_PATHS__AUDIOST_INPUT", raising=False)
-    _manifest(tmp_path)
+    _workspace(tmp_path)
     use_case = FakeAcquireUseCase()
     _install_acquire(monkeypatch, use_case)
 
@@ -368,7 +376,7 @@ def test_acquire_command_reports_use_case_errors(
 ) -> None:
     """A download failure exits with code 1 and prints the message."""
     monkeypatch.chdir(tmp_path)
-    _manifest(tmp_path)
+    _workspace(tmp_path)
     use_case = FakeAcquireUseCase(error="download failed")
     _install_acquire(monkeypatch, use_case)
 

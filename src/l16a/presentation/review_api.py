@@ -14,11 +14,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from l16a.application.ports.audio_subtractor import AudioSubtractor, SubtractionAudio
-from l16a.application.ports.manifest_loader import ManifestLoader
-from l16a.application.ports.manifest_writer import ManifestWriter
 from l16a.application.ports.profiles import ProfilesPort
 from l16a.application.ports.review_catalog import ReviewCatalogPort
 from l16a.application.ports.review_store import ReviewStorePort
+from l16a.application.ports.workspace_repository import WorkspaceRepository
 from l16a.application.use_cases.set_final_version import SetFinalVersion
 from l16a.domain.profile import ProfileEntry, ProfileRevision
 from l16a.domain.review import (
@@ -34,16 +33,13 @@ from l16a.domain.review import (
 )
 from l16a.domain.subtraction import SubtractionExpression, SubtractionTermError
 from l16a.domain.workspace import Track, TrackSource, TrackSources, Workspace
-from l16a.infra.settings import Settings
 
-MANIFEST_NAME: Final = "workspace.yaml"
 _WORKSPACE_SLUG_CLEAN = re.compile(r"[^a-z0-9]+")
 ROLE_PROVIDERS: Final[dict[str, frozenset[str]]] = {
     "studio": frozenset({"tidal", "qobuz", "deezer", "amazon"}),
     "atmos": frozenset({"tidal", "amazon"}),
     "360ra": frozenset({"amazon"}),
 }
-WORKSPACE_MANIFEST_NOT_FOUND: Final = "workspace manifest not found"
 AUDIO_MP4: Final = "audio/mp4"
 MEDIA_TYPES: Final[dict[str, str]] = {
     ".wav": "audio/wav",
@@ -55,8 +51,8 @@ MEDIA_TYPES: Final[dict[str, str]] = {
 }
 WORKSPACE_ERROR_RESPONSES: Final[dict[int | str, dict[str, object]]] = {
     400: {"description": "Invalid workspace slug."},
-    404: {"description": "Workspace manifest not found."},
-    422: {"description": "Invalid workspace manifest or review state."},
+    404: {"description": "Workspace not found."},
+    422: {"description": "Invalid workspace metadata or review state."},
 }
 CATALOG_ERROR_RESPONSES: Final[dict[int | str, dict[str, object]]] = {
     400: {"description": "Invalid audiost project or file id."},
@@ -129,7 +125,7 @@ class SubtractionResultSchema(BaseModel):
 
 
 class VersionSchema(BaseModel):
-    """One release version declared in the workspace manifest."""
+    """One release version stored for a workspace track."""
 
     label: str
     audio: str
@@ -370,8 +366,7 @@ class ReviewServices:
     """Ports and use cases required by the review API."""
 
     catalog: ReviewCatalogPort
-    manifest_loader: ManifestLoader
-    manifest_writer: ManifestWriter
+    workspaces: WorkspaceRepository
     review_store: ReviewStorePort
     set_final_version: SetFinalVersion
     subtractor: AudioSubtractor
@@ -379,13 +374,12 @@ class ReviewServices:
 
 
 def create_review_app(
-    settings: Settings,
     services: ReviewServices,
     static_dir: Path | None = None,
 ) -> FastAPI:
     """Build the review API and optionally serve the built web frontend."""
     app = FastAPI(title="l16a review", version="0.1.0")
-    _register_routes(app, settings, services)
+    _register_routes(app, services)
     if static_dir is not None and static_dir.is_dir():
         _register_frontend_routes(app, static_dir)
     return app
@@ -412,16 +406,16 @@ def _register_frontend_routes(app: FastAPI, static_dir: Path) -> None:
         return FileResponse(index)
 
 
-def _register_routes(app: FastAPI, settings: Settings, services: ReviewServices) -> None:
+def _register_routes(app: FastAPI, services: ReviewServices) -> None:
     """Attach the review API routes to `app`."""
     _register_health_route(app)
-    _register_list_workspaces_route(app, settings, services.manifest_loader)
-    _register_get_workspace_route(app, settings, services.manifest_loader)
-    _register_create_workspace_route(app, settings, services.manifest_writer)
-    _register_track_sources_route(app, settings, services.manifest_loader, services.manifest_writer)
-    _register_profiles_routes(app, settings, services.manifest_loader, services.profiles)
-    _register_final_version_route(app, settings, services.set_final_version)
-    _register_review_route(app, settings, services.review_store)
+    _register_list_workspaces_route(app, services.workspaces)
+    _register_get_workspace_route(app, services.workspaces)
+    _register_create_workspace_route(app, services.workspaces)
+    _register_track_sources_route(app, services.workspaces)
+    _register_profiles_routes(app, services.workspaces, services.profiles)
+    _register_final_version_route(app, services.workspaces, services.set_final_version)
+    _register_review_route(app, services.workspaces, services.review_store)
     _register_catalog_route(app, services.catalog)
     _register_audio_route(app, services.catalog)
     _register_subtraction_routes(app, services.subtractor)
@@ -435,73 +429,48 @@ def _register_health_route(app: FastAPI) -> None:
 
 def _register_list_workspaces_route(
     app: FastAPI,
-    settings: Settings,
-    manifest_loader: ManifestLoader,
+    workspaces: WorkspaceRepository,
 ) -> None:
     @app.get("/api/workspaces")
     def list_workspaces() -> list[WorkspaceSummarySchema]:
-        workspaces: list[WorkspaceSummarySchema] = []
-        in_root = settings.paths.workspaces_in
-        if not in_root.is_dir():
-            return workspaces
-        for workspace_dir in sorted(
-            (entry for entry in in_root.iterdir() if entry.is_dir()), key=lambda item: item.name
-        ):
-            manifest = workspace_dir / MANIFEST_NAME
-            if not manifest.is_file():
-                continue
-            try:
-                workspace = manifest_loader.load(manifest)
-            except ValueError:
-                continue
-            workspaces.append(_workspace_summary(workspace_dir.name, workspace))
-        return workspaces
+        return [
+            _workspace_summary(entry.slug, entry.workspace)
+            for entry in workspaces.list_workspaces()
+        ]
 
 
 def _register_get_workspace_route(
     app: FastAPI,
-    settings: Settings,
-    manifest_loader: ManifestLoader,
+    workspaces: WorkspaceRepository,
 ) -> None:
     @app.get("/api/workspaces/{workspace_slug}", responses=WORKSPACE_ERROR_RESPONSES)
     def get_workspace(workspace_slug: str) -> WorkspaceSchema:
         _validate_workspace_slug(workspace_slug)
-        manifest = settings.paths.workspaces_in / workspace_slug / MANIFEST_NAME
-        if not manifest.is_file():
-            raise HTTPException(status_code=404, detail=WORKSPACE_MANIFEST_NOT_FOUND)
-        try:
-            workspace = manifest_loader.load(manifest)
-        except ValueError as error:
-            raise HTTPException(status_code=422, detail=str(error)) from error
+        workspace = _load_workspace(workspaces, workspace_slug)
         return _workspace_schema(workspace_slug, workspace)
 
 
 def _register_create_workspace_route(
     app: FastAPI,
-    settings: Settings,
-    manifest_writer: ManifestWriter,
+    workspaces: WorkspaceRepository,
 ) -> None:
     @app.post("/api/workspaces", status_code=201, responses=WORKSPACE_CREATE_ERROR_RESPONSES)
     def create_workspace(payload: WorkspaceCreateSchema) -> WorkspaceSchema:
         slug = _workspace_slug_from_name(payload.name)
         if not slug:
             raise HTTPException(status_code=400, detail="invalid workspace name")
-        in_root = settings.paths.workspaces_in
-        workspace_dir = in_root / slug
-        manifest = workspace_dir / MANIFEST_NAME
-        if manifest.exists():
-            raise HTTPException(status_code=409, detail="workspace already exists")
-        workspace_dir.mkdir(parents=True, exist_ok=True)
-        workspace = Workspace(name=payload.name, tracks=())
-        manifest_writer.save(manifest, workspace)
+        try:
+            workspace = workspaces.create(slug, payload.name)
+        except FileExistsError as error:
+            raise HTTPException(status_code=409, detail="workspace already exists") from error
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
         return _workspace_schema(slug, workspace)
 
 
 def _register_track_sources_route(
     app: FastAPI,
-    settings: Settings,
-    manifest_loader: ManifestLoader,
-    manifest_writer: ManifestWriter,
+    workspaces: WorkspaceRepository,
 ) -> None:
     @app.put(
         "/api/workspaces/{workspace_slug}/tracks/{track_number}/sources",
@@ -512,8 +481,7 @@ def _register_track_sources_route(
         track_number: int,
         payload: TrackSourcesUpdateSchema,
     ) -> WorkspaceSchema:
-        manifest = _workspace_manifest(settings, workspace_slug)
-        workspace = _load_workspace(manifest_loader, manifest)
+        workspace = _load_workspace(workspaces, workspace_slug)
         track = _find_track(workspace, track_number)
         sources = TrackSources(
             studio=_source_from_update("studio", payload.studio),
@@ -527,29 +495,30 @@ def _register_track_sources_route(
                 updated_track if item.number == track_number else item for item in workspace.tracks
             ),
         )
-        manifest_writer.save(manifest, updated)
+        try:
+            workspaces.save(workspace_slug, updated)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
         return _workspace_schema(workspace_slug, updated)
 
 
 def _register_profiles_routes(
     app: FastAPI,
-    settings: Settings,
-    manifest_loader: ManifestLoader,
+    workspaces: WorkspaceRepository,
     profiles: ProfilesPort,
 ) -> None:
-    _register_profile_layout_route(app, settings, manifest_loader, profiles)
-    _register_profile_list_route(app, settings, manifest_loader, profiles)
-    _register_profile_create_route(app, settings, manifest_loader, profiles)
-    _register_profile_update_route(app, settings, manifest_loader, profiles)
-    _register_profile_delete_route(app, settings, manifest_loader, profiles)
-    _register_profile_restore_route(app, settings, manifest_loader, profiles)
-    _register_profile_history_route(app, settings, manifest_loader, profiles)
+    _register_profile_layout_route(app, workspaces, profiles)
+    _register_profile_list_route(app, workspaces, profiles)
+    _register_profile_create_route(app, workspaces, profiles)
+    _register_profile_update_route(app, workspaces, profiles)
+    _register_profile_delete_route(app, workspaces, profiles)
+    _register_profile_restore_route(app, workspaces, profiles)
+    _register_profile_history_route(app, workspaces, profiles)
 
 
 def _register_profile_layout_route(
     app: FastAPI,
-    settings: Settings,
-    manifest_loader: ManifestLoader,
+    workspaces: WorkspaceRepository,
     profiles: ProfilesPort,
 ) -> None:
     @app.get(
@@ -559,7 +528,7 @@ def _register_profile_layout_route(
     def get_profile_layout(
         workspace_slug: str, track_number: int, source: str
     ) -> ProfileLayoutSchema:
-        _track_audiost_project(settings, manifest_loader, workspace_slug, track_number)
+        _track_audiost_project(workspaces, workspace_slug, track_number)
         try:
             layout = profiles.layout(source)
         except (LookupError, ValueError) as error:
@@ -569,8 +538,7 @@ def _register_profile_layout_route(
 
 def _register_profile_list_route(
     app: FastAPI,
-    settings: Settings,
-    manifest_loader: ManifestLoader,
+    workspaces: WorkspaceRepository,
     profiles: ProfilesPort,
 ) -> None:
     @app.get(
@@ -582,7 +550,7 @@ def _register_profile_list_route(
         track_number: int,
         source: str,
     ) -> ProfilesSchema:
-        project = _track_audiost_project(settings, manifest_loader, workspace_slug, track_number)
+        project = _track_audiost_project(workspaces, workspace_slug, track_number)
         try:
             return _profiles_schema(profiles.list_active(project, source))
         except LookupError as error:
@@ -593,8 +561,7 @@ def _register_profile_list_route(
 
 def _register_profile_create_route(
     app: FastAPI,
-    settings: Settings,
-    manifest_loader: ManifestLoader,
+    workspaces: WorkspaceRepository,
     profiles: ProfilesPort,
 ) -> None:
     @app.post(
@@ -607,7 +574,7 @@ def _register_profile_create_route(
         source: str,
         payload: ProfileInputSchema,
     ) -> ProfileSchema:
-        project = _track_audiost_project(settings, manifest_loader, workspace_slug, track_number)
+        project = _track_audiost_project(workspaces, workspace_slug, track_number)
         try:
             entry = profiles.create(project, source, payload.name, payload.primary)
         except (FileNotFoundError, LookupError) as error:
@@ -619,8 +586,7 @@ def _register_profile_create_route(
 
 def _register_profile_update_route(
     app: FastAPI,
-    settings: Settings,
-    manifest_loader: ManifestLoader,
+    workspaces: WorkspaceRepository,
     profiles: ProfilesPort,
 ) -> None:
     @app.put(
@@ -634,7 +600,7 @@ def _register_profile_update_route(
         profile_id: int,
         payload: ProfileInputSchema,
     ) -> ProfileSchema:
-        project = _track_audiost_project(settings, manifest_loader, workspace_slug, track_number)
+        project = _track_audiost_project(workspaces, workspace_slug, track_number)
         try:
             entry = profiles.update(
                 project,
@@ -652,8 +618,7 @@ def _register_profile_update_route(
 
 def _register_profile_delete_route(
     app: FastAPI,
-    settings: Settings,
-    manifest_loader: ManifestLoader,
+    workspaces: WorkspaceRepository,
     profiles: ProfilesPort,
 ) -> None:
     @app.delete(
@@ -666,7 +631,7 @@ def _register_profile_delete_route(
         source: str,
         profile_id: int,
     ) -> ProfileSchema:
-        project = _track_audiost_project(settings, manifest_loader, workspace_slug, track_number)
+        project = _track_audiost_project(workspaces, workspace_slug, track_number)
         try:
             entry = profiles.delete(project, source, profile_id)
         except (FileNotFoundError, LookupError) as error:
@@ -678,8 +643,7 @@ def _register_profile_delete_route(
 
 def _register_profile_restore_route(
     app: FastAPI,
-    settings: Settings,
-    manifest_loader: ManifestLoader,
+    workspaces: WorkspaceRepository,
     profiles: ProfilesPort,
 ) -> None:
     @app.post(
@@ -692,7 +656,7 @@ def _register_profile_restore_route(
         source: str,
         profile_id: int,
     ) -> ProfileSchema:
-        project = _track_audiost_project(settings, manifest_loader, workspace_slug, track_number)
+        project = _track_audiost_project(workspaces, workspace_slug, track_number)
         try:
             entry = profiles.restore(project, source, profile_id)
         except (FileNotFoundError, LookupError) as error:
@@ -704,8 +668,7 @@ def _register_profile_restore_route(
 
 def _register_profile_history_route(
     app: FastAPI,
-    settings: Settings,
-    manifest_loader: ManifestLoader,
+    workspaces: WorkspaceRepository,
     profiles: ProfilesPort,
 ) -> None:
     @app.get(
@@ -717,7 +680,7 @@ def _register_profile_history_route(
         track_number: int,
         source: str,
     ) -> ProfilesHistorySchema:
-        project = _track_audiost_project(settings, manifest_loader, workspace_slug, track_number)
+        project = _track_audiost_project(workspaces, workspace_slug, track_number)
         try:
             entries = sorted(
                 (
@@ -742,25 +705,23 @@ def _register_profile_history_route(
 
 
 def _track_audiost_project(
-    settings: Settings,
-    manifest_loader: ManifestLoader,
+    workspaces: WorkspaceRepository,
     workspace_slug: str,
     track_number: int,
 ) -> str:
-    manifest = _workspace_manifest(settings, workspace_slug)
-    workspace = _load_workspace(manifest_loader, manifest)
+    workspace = _load_workspace(workspaces, workspace_slug)
     track = _find_track(workspace, track_number)
     return workspace.audiost_project_name(track)
 
 
 def _register_review_route(
     app: FastAPI,
-    settings: Settings,
+    workspaces: WorkspaceRepository,
     review_store: ReviewStorePort,
 ) -> None:
     @app.get("/api/workspaces/{workspace_slug}/review", responses=WORKSPACE_ERROR_RESPONSES)
     def get_review(workspace_slug: str) -> ReviewStateSchema:
-        _require_workspace_manifest(settings, workspace_slug)
+        _load_workspace(workspaces, workspace_slug)
         try:
             state = review_store.load(workspace_slug)
         except (TypeError, ValueError) as error:
@@ -769,7 +730,7 @@ def _register_review_route(
 
     @app.put("/api/workspaces/{workspace_slug}/review", responses=WORKSPACE_ERROR_RESPONSES)
     def put_review(workspace_slug: str, payload: ReviewStateSchema) -> ReviewStateSchema:
-        _require_workspace_manifest(settings, workspace_slug)
+        _load_workspace(workspaces, workspace_slug)
         state = _review_state(payload)
         review_store.save(workspace_slug, state)
         return _review_schema(state)
@@ -777,7 +738,7 @@ def _register_review_route(
 
 def _register_final_version_route(
     app: FastAPI,
-    settings: Settings,
+    workspaces: WorkspaceRepository,
     use_case: SetFinalVersion,
 ) -> None:
     @app.put(
@@ -788,11 +749,11 @@ def _register_final_version_route(
         workspace_slug: str, track_number: int, payload: FinalVersionSchema
     ) -> WorkspaceSchema:
         _validate_workspace_slug(workspace_slug)
-        manifest = settings.paths.workspaces_in / workspace_slug / MANIFEST_NAME
-        if not manifest.is_file():
-            raise HTTPException(status_code=404, detail=WORKSPACE_MANIFEST_NOT_FOUND)
+        _load_workspace(workspaces, workspace_slug)
         try:
-            workspace = use_case.execute(manifest, track_number, payload.variant, payload.file_id)
+            workspace = use_case.execute(
+                workspace_slug, track_number, payload.variant, payload.file_id
+            )
         except FileNotFoundError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
         except ValueError as error:
@@ -866,21 +827,12 @@ def _subtraction_schema(result: SubtractionAudio) -> SubtractionResultSchema:
     )
 
 
-def _require_workspace_manifest(settings: Settings, workspace_slug: str) -> None:
-    _workspace_manifest(settings, workspace_slug)
-
-
-def _workspace_manifest(settings: Settings, workspace_slug: str) -> Path:
+def _load_workspace(workspaces: WorkspaceRepository, workspace_slug: str) -> Workspace:
     _validate_workspace_slug(workspace_slug)
-    manifest = settings.paths.workspaces_in / workspace_slug / MANIFEST_NAME
-    if not manifest.is_file():
-        raise HTTPException(status_code=404, detail=WORKSPACE_MANIFEST_NOT_FOUND)
-    return manifest
-
-
-def _load_workspace(manifest_loader: ManifestLoader, manifest: Path) -> Workspace:
     try:
-        return manifest_loader.load(manifest)
+        return workspaces.load(workspace_slug)
+    except FileNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 

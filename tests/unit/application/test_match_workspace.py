@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from l16a.application.ports.workspace_repository import WorkspaceEntry
 from l16a.application.use_cases.match_workspace import MatchWorkspace
 from l16a.domain.match import (
     MatchReport,
@@ -32,13 +33,28 @@ class FakeMatcher:
 
 
 class FakeWriter:
-    """Record every manifest save."""
+    """Record every workspace save."""
 
     def __init__(self) -> None:
-        self.saves: list[tuple[Path, Workspace]] = []
+        self.saves: list[tuple[str, Workspace]] = []
 
-    def save(self, path: Path, workspace: Workspace) -> None:
-        self.saves.append((path, workspace))
+    def list_workspaces(self) -> tuple[WorkspaceEntry, ...]:
+        return ()
+
+    def exists(self, slug: str) -> bool:
+        _ = slug
+        return False
+
+    def create(self, slug: str, name: str) -> Workspace:
+        _ = slug, name
+        raise NotImplementedError
+
+    def load(self, slug: str) -> Workspace:
+        _ = slug
+        raise NotImplementedError
+
+    def save(self, slug: str, workspace: Workspace) -> None:
+        self.saves.append((slug, workspace))
 
 
 def _workspace(*tracks: Track) -> Workspace:
@@ -102,13 +118,13 @@ def test_match_stores_matched_sources_and_resolves_the_project_name() -> None:
         )
     )
 
-    report = pipeline.execute(workspace, Path("workspace.yaml"), ("tidal", "qobuz", "amazon"))
+    report = pipeline.execute(workspace, "workspace", ("tidal", "qobuz", "amazon"))
 
     assert matcher.calls == [(workspace, ("tidal", "qobuz", "amazon"))]
     assert report.tracks[0].studio.id == "584791181"
     assert len(writer.saves) == 1
     path, saved = writer.saves[0]
-    assert path == Path("workspace.yaml")
+    assert path == "workspace"
     assert saved.tracks[0].audiost_project == "01. LISA - Christmas Came Early"
     assert saved.tracks[0].sources == TrackSources(
         studio=TrackSource(provider="tidal", id="584791181"),
@@ -134,7 +150,7 @@ def test_match_keeps_an_explicit_project_name() -> None:
         (_track_match(1, _matched("tidal", "1"), MatchResolution(status=MatchStatus.MISSING)),)
     )
 
-    pipeline.execute(workspace, Path("workspace.yaml"), ("tidal",))
+    pipeline.execute(workspace, "workspace", ("tidal",))
 
     assert writer.saves[0][1].tracks[0].audiost_project == "lisa cce"
 
@@ -157,7 +173,7 @@ def test_match_preserves_existing_sources_without_force() -> None:
         (_track_match(1, _matched("tidal", "new"), MatchResolution(status=MatchStatus.MISSING)),)
     )
 
-    pipeline.execute(workspace, Path("workspace.yaml"), ("tidal",))
+    pipeline.execute(workspace, "workspace", ("tidal",))
 
     saved = writer.saves[0][1]
     assert saved.tracks[0].sources.studio == TrackSource("qobuz", "old")
@@ -183,7 +199,7 @@ def test_match_overwrites_existing_sources_with_force() -> None:
         (_track_match(1, _matched("tidal", "new"), MatchResolution(status=MatchStatus.MISSING)),)
     )
 
-    pipeline.execute(workspace, Path("workspace.yaml"), ("tidal",), force=True)
+    pipeline.execute(workspace, "workspace", ("tidal",), force=True)
 
     assert writer.saves[0][1].tracks[0].sources.studio == TrackSource("tidal", "new")
 
@@ -213,7 +229,7 @@ def test_match_force_does_not_erase_existing_sources_when_unresolved() -> None:
         )
     )
 
-    pipeline.execute(workspace, Path("workspace.yaml"), ("tidal",), force=True)
+    pipeline.execute(workspace, "workspace", ("tidal",), force=True)
 
     assert writer.saves == []
 
@@ -240,7 +256,7 @@ def test_match_stores_nothing_for_ambiguous_or_missing_roles() -> None:
         )
     )
 
-    pipeline.execute(workspace, Path("workspace.yaml"), ("tidal",))
+    pipeline.execute(workspace, "workspace", ("tidal",))
 
     saved = writer.saves[0][1]
     assert saved.tracks[0].sources.is_empty()
@@ -263,7 +279,7 @@ def test_match_stores_only_the_resolved_role() -> None:
         (_track_match(1, _matched("tidal", "1"), MatchResolution(status=MatchStatus.MISSING)),)
     )
 
-    pipeline.execute(workspace, Path("workspace.yaml"), ("tidal",))
+    pipeline.execute(workspace, "workspace", ("tidal",))
 
     sources = writer.saves[0][1].tracks[0].sources
     assert sources.studio == TrackSource("tidal", "1")
@@ -297,7 +313,7 @@ def test_match_preserves_existing_sony_360ra_source_without_force() -> None:
         )
     )
 
-    pipeline.execute(workspace, Path("workspace.yaml"), ("amazon",))
+    pipeline.execute(workspace, "workspace", ("amazon",))
 
     assert writer.saves == []
     assert workspace.tracks[0].sources.sony_360ra == TrackSource("amazon", "old")
@@ -329,7 +345,7 @@ def test_match_overwrites_existing_sony_360ra_source_with_force() -> None:
         )
     )
 
-    pipeline.execute(workspace, Path("workspace.yaml"), ("amazon",), force=True)
+    pipeline.execute(workspace, "workspace", ("amazon",), force=True)
 
     assert writer.saves[0][1].tracks[0].sources.sony_360ra == TrackSource("amazon", "new")
 
@@ -352,7 +368,7 @@ def test_match_does_not_save_when_nothing_changed() -> None:
         (_track_match(1, _matched("tidal", "1"), MatchResolution(status=MatchStatus.MISSING)),)
     )
 
-    pipeline.execute(workspace, Path("workspace.yaml"), ("tidal",))
+    pipeline.execute(workspace, "workspace", ("tidal",))
 
     assert writer.saves == []
 
@@ -386,7 +402,7 @@ def test_match_maps_results_by_track_number() -> None:
         )
     )
 
-    pipeline.execute(workspace, Path("workspace.yaml"), ("tidal",))
+    pipeline.execute(workspace, "workspace", ("tidal",))
 
     tracks = writer.saves[0][1].tracks
     assert tracks[0].sources.studio == TrackSource("tidal", "one")
@@ -418,6 +434,6 @@ def test_match_raises_when_a_track_is_missing_from_the_report() -> None:
     )
 
     with pytest.raises(RuntimeError, match="track 02"):
-        pipeline.execute(workspace, Path("workspace.yaml"), ("tidal",))
+        pipeline.execute(workspace, "workspace", ("tidal",))
 
     assert writer.saves == []

@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import os
 from dataclasses import replace
 from pathlib import Path
 
-from l16a.application.ports.manifest_loader import ManifestLoader
-from l16a.application.ports.manifest_writer import ManifestWriter
 from l16a.application.ports.review_catalog import ReviewCatalogPort
+from l16a.application.ports.workspace_repository import WorkspaceRepository
 from l16a.domain.review import ReviewFileArea
 from l16a.domain.thumbnail import ThumbnailLabel
 from l16a.domain.workspace import Track, TrackVersion, Workspace
@@ -27,27 +25,25 @@ class SetFinalVersion:
     def __init__(
         self,
         catalog: ReviewCatalogPort,
-        loader: ManifestLoader,
-        writer: ManifestWriter,
+        workspaces: WorkspaceRepository,
     ) -> None:
-        """Store the catalog and the workspace manifest collaborators."""
+        """Store the catalog and the workspace repository."""
         self._catalog = catalog
-        self._loader = loader
-        self._writer = writer
+        self._workspaces = workspaces
 
     def execute(
         self,
-        manifest: Path,
+        workspace_slug: str,
         track_number: int,
         variant: str,
         file_id: str | None,
     ) -> Workspace:
-        """Update `manifest` and return the saved workspace."""
+        """Update `workspace_slug` and return the saved workspace."""
         label = FINAL_VARIANT_LABELS.get(variant)
         if label is None:
             msg = f"invalid review variant: {variant!r}"
             raise ValueError(msg)
-        workspace = self._loader.load(manifest)
+        workspace = self._workspaces.load(workspace_slug)
         track = next((item for item in workspace.tracks if item.number == track_number), None)
         if track is None:
             msg = f"track not found: {track_number}"
@@ -55,8 +51,7 @@ class SetFinalVersion:
         versions = tuple(version for version in track.versions if version.label is not label)
         if file_id is not None:
             audio = self._selected_audio(workspace, track, file_id)
-            relative = Path(os.path.relpath(audio, manifest.parent))
-            versions = (*versions, TrackVersion(label=label, audio=relative))
+            versions = (*versions, TrackVersion(label=label, audio=audio))
         updated_track = replace(track, versions=versions)
         updated = replace(
             workspace,
@@ -64,7 +59,7 @@ class SetFinalVersion:
                 updated_track if item.number == track_number else item for item in workspace.tracks
             ),
         )
-        self._writer.save(manifest, updated)
+        self._workspaces.save(workspace_slug, updated)
         return updated
 
     def _selected_audio(self, workspace: Workspace, track: Track, file_id: str) -> Path:

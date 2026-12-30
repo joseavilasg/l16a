@@ -11,14 +11,16 @@ from pathlib import Path
 from typing import Protocol, cast
 
 import pytest
-import yaml
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from l16a.application.profiles import ProfilesService
 from l16a.application.use_cases.set_final_version import SetFinalVersion
 from l16a.domain.sony360ra import Sony360RAProfileLayout
+from l16a.domain.thumbnail import ThumbnailLabel
+from l16a.domain.workspace import Track, Workspace
 from l16a.infra.audiost_review import AudiostReviewCatalog
-from l16a.infra.database import create_session_factory
+from l16a.infra.database import TrackVersionRow, create_session_factory
 from l16a.infra.ffmpeg.subtraction import FfmpegAudioSubtractor
 from l16a.infra.profiles import SqlAlchemyProfilesRepository
 from l16a.infra.review_store import JsonReviewStore
@@ -27,7 +29,7 @@ from l16a.infra.sony360ra_profiles import (
     Sony360RAProfileImporter,
     Sony360RAProfileMaterializer,
 )
-from l16a.infra.yaml_manifest import YamlManifestLoader, YamlManifestWriter
+from l16a.infra.workspace_repository import SqlAlchemyWorkspaceRepository
 from l16a.presentation.review_api import (
     CatalogSchema,
     ReviewServices,
@@ -74,17 +76,24 @@ def _workspace_tree(tmp_path: Path) -> Settings:
     workspace_dir = settings.paths.workspaces_in / WORKSPACE_SLUG
     workspace_dir.mkdir(parents=True)
     (workspace_dir / "cover.png").write_bytes(COVER_PNG)
-    (workspace_dir / "workspace.yaml").write_text(
-        "name: Demo\n"
-        "tracks:\n"
-        "  - number: 1\n"
-        "    title: Demo\n"
-        "    artist: Artist\n"
-        "    album: Demo\n"
-        "    year: 2026\n"
-        "    cover: cover.png\n"
-        f"    audiost_project: {AUDIOST_PROJECT}\n",
-        encoding="utf-8",
+    repository = _repository(settings)
+    repository.create(WORKSPACE_SLUG, "Demo")
+    repository.save(
+        WORKSPACE_SLUG,
+        Workspace(
+            name="Demo",
+            tracks=(
+                Track(
+                    number=1,
+                    title="Demo",
+                    artist="Artist",
+                    album="Demo",
+                    year=2026,
+                    cover=workspace_dir / "cover.png",
+                    audiost_project=AUDIOST_PROJECT,
+                ),
+            ),
+        ),
     )
     input_dir = settings.paths.audiost_input
     output_dir = settings.paths.audiost_output
@@ -105,6 +114,13 @@ def _workspace_tree(tmp_path: Path) -> Settings:
     return settings
 
 
+def _repository(settings: Settings) -> SqlAlchemyWorkspaceRepository:
+    return SqlAlchemyWorkspaceRepository(
+        create_session_factory(settings.storage.database),
+        settings.paths.workspaces_in,
+    )
+
+
 def _profiles_service(settings: Settings) -> ProfilesService:
     input_dir = settings.paths.audiost_input or Path()
     store = SqlAlchemyProfilesRepository(
@@ -123,16 +139,14 @@ def _client(settings: Settings) -> TestClient:
     catalog = AudiostReviewCatalog(
         settings.paths.audiost_input or Path(), settings.paths.audiost_output or Path()
     )
-    loader = YamlManifestLoader()
+    repository = _repository(settings)
     return TestClient(
         create_review_app(
-            settings,
             ReviewServices(
                 catalog=catalog,
-                manifest_loader=loader,
-                manifest_writer=YamlManifestWriter(),
+                workspaces=repository,
                 review_store=JsonReviewStore(settings.paths.workspaces_in),
-                set_final_version=SetFinalVersion(catalog, loader, YamlManifestWriter()),
+                set_final_version=SetFinalVersion(catalog, repository),
                 subtractor=FfmpegAudioSubtractor(catalog),
                 profiles=_profiles_service(settings),
             ),
@@ -190,15 +204,13 @@ def test_review_api_serves_the_spa_for_deep_links(tmp_path: Path) -> None:
     catalog = AudiostReviewCatalog(
         settings.paths.audiost_input or Path(), settings.paths.audiost_output or Path()
     )
-    loader = YamlManifestLoader()
+    repository = _repository(settings)
     app = create_review_app(
-        settings,
         ReviewServices(
             catalog=catalog,
-            manifest_loader=loader,
-            manifest_writer=YamlManifestWriter(),
+            workspaces=repository,
             review_store=JsonReviewStore(settings.paths.workspaces_in),
-            set_final_version=SetFinalVersion(catalog, loader, YamlManifestWriter()),
+            set_final_version=SetFinalVersion(catalog, repository),
             subtractor=FfmpegAudioSubtractor(catalog),
             profiles=_profiles_service(settings),
         ),
@@ -696,10 +708,10 @@ def test_review_api_rejects_invalid_workspaces(tmp_path: Path) -> None:
             )
 
 
-def test_review_api_keeps_relative_paths_with_relative_workspace_settings(
+def test_review_api_stores_absolute_paths_with_relative_workspace_settings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Saving a final version with a relative manifest does not duplicate folders."""
+    """Saving a final version with relative settings stores absolute paths."""
     monkeypatch.chdir(tmp_path)
     settings = _workspace_tree(Path())
     with _client(settings) as client:
@@ -714,17 +726,16 @@ def test_review_api_keeps_relative_paths_with_relative_workspace_settings(
         )
         assert chosen.status_code == 200
 
-    manifest = tmp_path / "in" / WORKSPACE_SLUG / "workspace.yaml"
-    written = yaml.safe_load(manifest.read_text(encoding="utf-8"))
-    assert written["tracks"][0]["cover"] == "cover.png"
-    audio = written["tracks"][0]["versions"][0]["audio"]
-    assert not Path(audio).is_absolute()
-    assert not audio.startswith("in/")
-    assert (manifest.parent / audio).is_file()
+    with create_session_factory(settings.storage.database)() as session:
+        version = session.scalar(select(TrackVersionRow))
+        assert version is not None
+        audio_path = Path(version.audio_path)
+        assert audio_path.is_absolute()
+        assert audio_path.is_file()
 
 
 def test_review_api_sets_and_clears_final_version(tmp_path: Path) -> None:
-    """The final selection is written to workspace.yaml and can be cleared."""
+    """The final selection is stored in SQLite and can be cleared."""
     settings = _workspace_tree(tmp_path)
     with _client(settings) as client:
         catalog_response = client.get(f"/api/audiost-projects/{AUDIOST_PROJECT}/catalog")
@@ -739,21 +750,28 @@ def test_review_api_sets_and_clears_final_version(tmp_path: Path) -> None:
         assert chosen.status_code == 200
         album = WorkspaceSchema.model_validate(_json(chosen))
         assert album.tracks[0].versions[0].label == "INSTRUMENTAL"
-        manifest = settings.paths.workspaces_in / WORKSPACE_SLUG / "workspace.yaml"
-        manifest_text = manifest.read_text(encoding="utf-8")
-        assert "INSTRUMENTAL" in manifest_text
-        assert "studio_instrumental_mix.wav" in manifest_text
-        written = yaml.safe_load(manifest_text)
-        assert written["tracks"][0]["cover"] == "cover.png"
-        audio = written["tracks"][0]["versions"][0]["audio"]
-        assert not Path(audio).is_absolute()
-        assert (manifest.parent / audio).is_file()
-        assert (manifest.parent / album.tracks[0].versions[0].audio).is_file()
+        loaded_workspace = _repository(settings).load(WORKSPACE_SLUG)
+        version = loaded_workspace.tracks[0].versions[0]
+        assert version.label is ThumbnailLabel.INSTRUMENTAL
+        output_root = settings.paths.audiost_output
+        assert output_root is not None
+        assert (
+            version.audio.resolve()
+            == (
+                output_root
+                / AUDIOST_PROJECT
+                / "BS-Rofo-SW-Fixed"
+                / "studio"
+                / "postprocessed"
+                / "studio_instrumental_mix.wav"
+            ).resolve()
+        )
+        assert not (settings.paths.workspaces_in / WORKSPACE_SLUG / "workspace.yaml").exists()
 
         loaded = client.get(f"/api/workspaces/{WORKSPACE_SLUG}")
         assert loaded.status_code == 200
         loaded_album = WorkspaceSchema.model_validate(_json(loaded))
-        assert [version.label for version in loaded_album.tracks[0].versions] == ["INSTRUMENTAL"]
+        assert [item.label for item in loaded_album.tracks[0].versions] == ["INSTRUMENTAL"]
 
         cleared = client.put(
             f"/api/workspaces/{WORKSPACE_SLUG}/tracks/1/final",
@@ -775,8 +793,8 @@ def test_review_api_sets_and_clears_final_version(tmp_path: Path) -> None:
         assert bad_file.status_code == 422
 
 
-def test_workspace_create_writes_an_empty_manifest(tmp_path: Path) -> None:
-    """Creating a workspace initializes an empty manifest and rejects duplicates."""
+def test_workspace_create_stores_an_empty_workspace(tmp_path: Path) -> None:
+    """Creating a workspace stores it in SQLite and rejects duplicates."""
     settings = _workspace_tree(tmp_path)
     client = _client(settings)
 
@@ -786,8 +804,9 @@ def test_workspace_create_writes_an_empty_manifest(tmp_path: Path) -> None:
     assert created.slug == "road-trip-mix"
     assert created.name == "Road Trip Mix"
     assert created.tracks == []
-    manifest = settings.paths.workspaces_in / "road-trip-mix" / "workspace.yaml"
-    assert manifest.is_file()
+    assert _repository(settings).exists("road-trip-mix")
+    assert (settings.paths.workspaces_in / "road-trip-mix").is_dir()
+    assert not (settings.paths.workspaces_in / "road-trip-mix" / "workspace.yaml").exists()
     assert client.post("/api/workspaces", json={"name": "Road Trip Mix"}).status_code == 409
 
 

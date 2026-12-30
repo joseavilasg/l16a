@@ -5,7 +5,7 @@ from pathlib import Path
 
 from l16a.application.ports.acquire_observer import AcquireObserver
 from l16a.application.ports.audio_downloader import AudioDownloader, DownloadRequest
-from l16a.application.ports.manifest_writer import ManifestWriter
+from l16a.application.ports.workspace_repository import WorkspaceRepository
 from l16a.domain.workspace import SourceRole, TrackSource, Workspace
 
 
@@ -40,22 +40,22 @@ class AcquireResult:
 class AcquireWorkspace:
     """Download every resolved source into its audiost project folder."""
 
-    def __init__(self, downloader: AudioDownloader, writer: ManifestWriter) -> None:
-        """Store the downloader and the manifest writer."""
+    def __init__(self, downloader: AudioDownloader, workspaces: WorkspaceRepository) -> None:
+        """Store the downloader and the workspace repository."""
         self._downloader = downloader
-        self._writer = writer
+        self._workspaces = workspaces
 
     def execute(
         self,
         workspace: Workspace,
-        manifest: Path,
+        workspace_slug: str,
         input_dir: Path,
         observer: AcquireObserver | None = None,
     ) -> AcquireResult:
         """Download `workspace` into audiost projects under `input_dir`."""
         resolved = workspace.with_resolved_audiost_projects()
         if resolved != workspace:
-            self._writer.save(manifest, resolved)
+            self._workspaces.save(workspace_slug, resolved)
         files: list[AcquiredFile] = []
         skipped: list[int] = []
         for track in resolved.tracks:

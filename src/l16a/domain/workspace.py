@@ -1,4 +1,4 @@
-"""Workspace manifest vocabulary."""
+"""Workspace metadata vocabulary."""
 
 from __future__ import annotations
 

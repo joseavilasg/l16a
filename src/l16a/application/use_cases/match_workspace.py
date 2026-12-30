@@ -1,26 +1,25 @@
-"""Resolve provider ids for a workspace manifest."""
+"""Resolve provider ids for a workspace."""
 
 from dataclasses import replace
-from pathlib import Path
 
-from l16a.application.ports.manifest_writer import ManifestWriter
 from l16a.application.ports.track_matcher import TrackMatcher
+from l16a.application.ports.workspace_repository import WorkspaceRepository
 from l16a.domain.match import MatchReport, MatchResolution
 from l16a.domain.workspace import Track, TrackSource, TrackSources, Workspace
 
 
 class MatchWorkspace:
-    """Match every track, store the resolved ids and persist the manifest."""
+    """Match every track, store the resolved ids and persist the workspace."""
 
-    def __init__(self, matcher: TrackMatcher, writer: ManifestWriter) -> None:
-        """Store the matcher and the manifest writer."""
+    def __init__(self, matcher: TrackMatcher, workspaces: WorkspaceRepository) -> None:
+        """Store the matcher and the workspace repository."""
         self._matcher = matcher
-        self._writer = writer
+        self._workspaces = workspaces
 
     def execute(
         self,
         workspace: Workspace,
-        manifest: Path,
+        workspace_slug: str,
         providers: tuple[str, ...],
         *,
         force: bool = False,
@@ -49,7 +48,7 @@ class MatchWorkspace:
             )
         updated = replace(resolved, tracks=tuple(updated_tracks))
         if updated != workspace:
-            self._writer.save(manifest, updated)
+            self._workspaces.save(workspace_slug, updated)
         return report
 
 

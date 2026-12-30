@@ -11,7 +11,6 @@ from l16a import __version__
 from l16a.application.use_cases.acquire_workspace import AcquireResult
 from l16a.composition import (
     build_acquire_use_case,
-    build_manifest_loader,
     build_match_use_case,
     build_media_probe,
     build_prepare_use_case,
@@ -22,6 +21,7 @@ from l16a.composition import (
     build_separate_use_case,
     build_settings,
     build_thumbnail_use_case,
+    build_workspace_repository,
     build_workspace_use_case,
 )
 from l16a.domain.match import (
@@ -42,7 +42,6 @@ from l16a.presentation.progress import (
     render_summary,
 )
 
-MANIFEST_NAME: Final = "workspace.yaml"
 INVALID_WORKSPACE_CHARS: Final = '/\\:*?"<>|'
 WORKSPACE_ARG_HELP: Final = "Workspace folder name under the input directory."
 
@@ -151,14 +150,14 @@ def _validate_workspace_name(workspace: str) -> None:
         raise typer.Exit(code=1)
 
 
-def _resolve_workspace(settings: Settings, workspace: str) -> tuple[Workspace, Path]:
+def _resolve_workspace(settings: Settings, workspace: str) -> tuple[Workspace, str]:
     _validate_workspace_name(workspace)
-    manifest = (settings.paths.workspaces_in / workspace / MANIFEST_NAME).resolve()
-    if not manifest.is_file():
-        typer.echo(f"workspace manifest not found: {manifest}", err=True)
-        raise typer.Exit(code=1)
+    repository = build_workspace_repository(settings)
     try:
-        return build_manifest_loader().load(manifest), manifest
+        return repository.load(workspace), workspace
+    except FileNotFoundError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
     except ValueError as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(code=1) from error
@@ -174,7 +173,7 @@ def build(
         help="Thumbnail resolution; the video adopts its frame size.",
     ),
 ) -> None:
-    """Build every thumbnail and video listed in a workspace manifest."""
+    """Build every thumbnail and video listed in a workspace."""
     settings = build_settings()
     workspace_data, _ = _resolve_workspace(settings, workspace)
     out = settings.paths.workspaces_out / workspace
@@ -201,9 +200,7 @@ def match(
         help="Comma-separated providers in priority order.",
     ),
     force: bool = typer.Option(
-        False,
-        "--force",
-        help="Replace provider ids already stored in the manifest.",
+        False, "--force", help="Replace provider ids already stored in the workspace."
     ),
 ) -> None:
     """Resolve studio, Atmos and 360RA ids for every track of a workspace."""
@@ -212,12 +209,12 @@ def match(
         typer.echo("no providers given", err=True)
         raise typer.Exit(code=1)
     settings = build_settings()
-    workspace_data, manifest = _resolve_workspace(settings, workspace)
+    workspace_data, workspace_slug = _resolve_workspace(settings, workspace)
     typer.echo(f"Matching {workspace_data.name} with {', '.join(provider_list)}...")
     try:
         report = build_match_use_case(settings).execute(
             workspace_data,
-            manifest,
+            workspace_slug,
             provider_list,
             force=force,
         )
@@ -225,7 +222,7 @@ def match(
         typer.echo(str(error), err=True)
         raise typer.Exit(code=1) from error
     echo_match_report(report)
-    typer.echo(f"Manifest updated: {manifest}")
+    typer.echo(f"Workspace updated: {workspace_slug}")
 
 
 def echo_match_report(report: MatchReport) -> None:
@@ -271,7 +268,7 @@ def acquire(
 ) -> None:
     """Download resolved sources into audiost project folders."""
     settings = build_settings()
-    workspace_data, manifest = _resolve_workspace(settings, workspace)
+    workspace_data, workspace_slug = _resolve_workspace(settings, workspace)
     root = input_dir if input_dir is not None else settings.paths.audiost_input
     if root is None:
         typer.echo("pass --input or set paths.audiost_input in l16a.toml", err=True)
@@ -281,7 +278,7 @@ def acquire(
     try:
         result = build_acquire_use_case(settings).execute(
             workspace_data,
-            manifest,
+            workspace_slug,
             root,
             AcquireProgress(),
         )
@@ -430,9 +427,7 @@ def run(
         help="Comma-separated providers in priority order.",
     ),
     rematch: bool = typer.Option(
-        False,
-        "--rematch",
-        help="Replace provider ids already stored in the manifest.",
+        False, "--rematch", help="Replace provider ids already stored in the workspace."
     ),
     force_prepare: bool = typer.Option(
         False,
@@ -442,7 +437,7 @@ def run(
 ) -> None:
     """Run match, acquire, prepare, push, separate and pull in order."""
     settings = build_settings()
-    workspace_data, manifest = _resolve_workspace(settings, workspace)
+    workspace_data, workspace_slug = _resolve_workspace(settings, workspace)
     provider_list = tuple(item.strip().lower() for item in providers.split(",") if item.strip())
     if not provider_list:
         typer.echo("no providers given", err=True)
@@ -455,18 +450,18 @@ def run(
         if rematch or any(track_item.sources.is_empty() for track_item in workspace_data.tracks):
             typer.echo(f"Matching {workspace_data.name} with {', '.join(provider_list)}...")
             report = build_match_use_case(settings).execute(
-                workspace_data, manifest, provider_list, force=rematch
+                workspace_data, workspace_slug, provider_list, force=rematch
             )
             echo_match_report(report)
-            workspace_data = build_manifest_loader().load(manifest)
+            workspace_data = build_workspace_repository(settings).load(workspace_slug)
         typer.echo(f"Acquiring {workspace_data.name} into {input_dir}")
         acquired = build_acquire_use_case(settings).execute(
-            workspace_data, manifest, input_dir, AcquireProgress()
+            workspace_data, workspace_slug, input_dir, AcquireProgress()
         )
         for number in acquired.skipped:
             typer.echo(f"Track {number:02d}: no resolved sources; skipped")
         _echo_acquire_summary(acquired)
-        workspace_data = build_manifest_loader().load(manifest)
+        workspace_data = build_workspace_repository(settings).load(workspace_slug)
         typer.echo(f"Preparing {workspace_data.name} locally")
         prepared = build_prepare_use_case(settings).execute(
             workspace_data, track, force=force_prepare, on_output=_echo_prep_line
