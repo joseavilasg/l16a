@@ -145,6 +145,88 @@ export interface TrackSource {
 
 export type TrackSources = Partial<Record<TrackSourceRole, TrackSource>>;
 
+export interface SourceProviderRole {
+  available: boolean;
+  reason: string;
+}
+
+export interface SourceProvider {
+  id: string;
+  name: string;
+  status: "ready" | "unavailable";
+  reason: string;
+  subscription: string;
+  variants: string[];
+  quality: string[];
+  roles: Record<TrackSourceRole, SourceProviderRole>;
+}
+
+export interface SourceProvidersResponse {
+  providers: SourceProvider[];
+}
+
+export interface SourceQuality {
+  format: string;
+  bitrate: number;
+  sample_rate: number;
+  bit_depth: number;
+  codec: string;
+}
+
+export interface SourceSearchCandidate {
+  provider: string;
+  kind: string;
+  id: string;
+  title: string;
+  artists: string[];
+  album: string;
+  album_id: string;
+  upc: string;
+  isrc: string;
+  track_count: number;
+  track_number: number;
+  duration_ms: number;
+  variant: string;
+  role: TrackSourceRole | null;
+  quality: SourceQuality | null;
+  url: string;
+}
+
+export interface SourceSearchResponse {
+  providers: SourceProvider[];
+  results: SourceSearchCandidate[];
+}
+
+export interface SourceAlbumTrack {
+  number: number;
+  disc: number;
+  id: string;
+  title: string;
+  artists: string[];
+  duration_ms: number;
+  isrc: string;
+  explicit: boolean;
+  variant: string;
+  role: TrackSourceRole | null;
+  quality: SourceQuality | null;
+  url: string;
+}
+
+export interface SourceAlbum {
+  provider: string;
+  id: string;
+  title: string;
+  artist: string;
+  upc: string;
+  year: number;
+  cover_url: string;
+  variant: string;
+  role: TrackSourceRole | null;
+  quality: SourceQuality | null;
+  url: string;
+  tracks: SourceAlbumTrack[];
+}
+
 export interface Profile {
   id: number;
   name: string;
@@ -236,6 +318,52 @@ export async function createWorkspace(name: string): Promise<ReviewWorkspace> {
     throw new Error(await errorDetail(response, "Could not create workspace"));
   }
   return (await response.json()) as ReviewWorkspace;
+}
+
+export function fetchSourceProviders(): Promise<SourceProvidersResponse> {
+  return getJson<SourceProvidersResponse>("/api/source-catalog/providers");
+}
+
+export function searchSourceCatalog(
+  query: string,
+  options: {
+    kind?: string;
+    providers?: string[];
+    page?: number;
+    limit?: number;
+    refresh?: boolean;
+  } = {},
+): Promise<SourceSearchResponse> {
+  const params = new URLSearchParams({ query });
+  params.set("kind", options.kind ?? "album");
+  if (options.providers && options.providers.length > 0) {
+    params.set("providers", options.providers.join(","));
+  }
+  if (options.page !== undefined) {
+    params.set("page", options.page.toString());
+  }
+  if (options.limit !== undefined) {
+    params.set("limit", options.limit.toString());
+  }
+  if (options.refresh) {
+    params.set("refresh", "true");
+  }
+  return getJson<SourceSearchResponse>(`/api/source-catalog/search?${params.toString()}`);
+}
+
+export async function fetchSourceAlbum(
+  provider: string,
+  albumId: string,
+  variant: string,
+): Promise<SourceAlbum> {
+  const params = new URLSearchParams({ variant });
+  const response = await fetch(
+    `/api/source-catalog/albums/${encodeURIComponent(provider)}/${encodeURIComponent(albumId)}?${params.toString()}`,
+  );
+  if (!response.ok) {
+    throw new Error(await errorDetail(response, "Could not load release details"));
+  }
+  return (await response.json()) as SourceAlbum;
 }
 
 export async function saveTrackSources(

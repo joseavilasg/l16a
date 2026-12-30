@@ -1,0 +1,391 @@
+import { describe, expect, it } from "vitest";
+import type { SourceAlbum, SourceAlbumTrack, SourceSearchCandidate } from "../api/review";
+import {
+  albumDetailKey,
+  buildReleaseTrackGroups,
+  collectProviderAlbums,
+  groupAlbumReleases,
+  groupingDetailRequests,
+  preferredVariant,
+  recommendedSources,
+  releaseDetailRequests,
+  sortCandidatesForRole,
+} from "./sourceSearch";
+
+function albumCandidate(overrides: Partial<SourceSearchCandidate> = {}): SourceSearchCandidate {
+  return {
+    album: "",
+    album_id: "",
+    artists: ["Artist"],
+    duration_ms: 0,
+    id: "a1",
+    isrc: "",
+    kind: "album",
+    provider: "tidal",
+    quality: { bit_depth: 24, bitrate: 0, codec: "", format: "flac", sample_rate: 48 },
+    role: "studio",
+    title: "Demo",
+    track_count: 2,
+    track_number: 0,
+    upc: "123456789012",
+    url: "https://tidal.com/album/a1",
+    variant: "STANDARD",
+    ...overrides,
+  };
+}
+
+function track(
+  number: number,
+  title: string,
+  isrc: string,
+  variant = "STANDARD",
+): SourceAlbumTrack {
+  return {
+    artists: ["Artist"],
+    disc: 1,
+    duration_ms: 175000,
+    explicit: false,
+    id: `t-${number.toString()}-${variant}`,
+    isrc,
+    number,
+    quality: null,
+    role: null,
+    title,
+    url: "",
+    variant,
+  };
+}
+
+function detail(
+  provider: string,
+  id: string,
+  variant: string,
+  tracks: SourceAlbumTrack[],
+  overrides: Partial<SourceAlbum> = {},
+): SourceAlbum {
+  return {
+    artist: "Artist",
+    cover_url: "",
+    id,
+    provider,
+    quality: null,
+    role: null,
+    title: "Demo",
+    tracks,
+    upc: "123456789012",
+    url: "",
+    variant,
+    year: 2026,
+    ...overrides,
+  };
+}
+
+describe("sourceSearch helpers", () => {
+  it("collects album candidates per provider and merges variants", () => {
+    const albums = collectProviderAlbums([
+      albumCandidate(),
+      albumCandidate({ provider: "amazon", role: "360ra", upc: "", variant: "SONY_360RA" }),
+      albumCandidate({ provider: "amazon", role: "360ra", upc: "", variant: "SONY_360RA" }),
+      albumCandidate({ album: "Ignored", kind: "track", title: "Track" }),
+    ]);
+
+    expect(albums).toHaveLength(2);
+    expect(albums[0]?.variants).toHaveLength(1);
+    expect(albums[1]?.variants).toHaveLength(1);
+    expect(albums[1]?.upc).toBe("");
+    expect(preferredVariant(albums[0] as never)).toBe("STANDARD");
+    expect(preferredVariant(albums[1] as never)).toBe("SONY_360RA");
+
+    const filled = collectProviderAlbums([
+      albumCandidate({ artists: [], provider: "deezer", upc: "" }),
+      albumCandidate({
+        artists: ["Later"],
+        provider: "deezer",
+        role: "atmos",
+        upc: "555",
+        variant: "DOLBY_ATMOS",
+      }),
+    ]);
+    expect(filled[0]?.artist).toBe("Later");
+    expect(filled[0]?.upc).toBe("555");
+    expect(filled[0]?.variants).toHaveLength(2);
+  });
+
+  it("requests details only for clusters that might merge", () => {
+    const single = collectProviderAlbums([albumCandidate()]);
+    expect(groupingDetailRequests(single)).toEqual([]);
+    const clustered = collectProviderAlbums([
+      albumCandidate(),
+      albumCandidate({ id: "B0ALBUM", provider: "amazon" }),
+    ]);
+    expect(groupingDetailRequests(clustered)).toEqual([
+      { id: "a1", provider: "tidal", variant: "STANDARD" },
+      { id: "B0ALBUM", provider: "amazon", variant: "STANDARD" },
+    ]);
+  });
+
+  it("groups releases by UPC, track count and ISRC set and splits mismatches", () => {
+    const albums = collectProviderAlbums([
+      albumCandidate(),
+      albumCandidate({ id: "B0ALBUM", provider: "amazon" }),
+      albumCandidate({ artists: ["Other"], id: "d1", provider: "deezer", title: "Other" }),
+    ]);
+    const details = {
+      [albumDetailKey({ id: "a1", provider: "tidal", variant: "STANDARD" })]: detail(
+        "tidal",
+        "a1",
+        "STANDARD",
+        [track(1, "One", "ISRC1"), track(2, "Two", "ISRC2")],
+      ),
+      [albumDetailKey({ id: "B0ALBUM", provider: "amazon", variant: "STANDARD" })]: detail(
+        "amazon",
+        "B0ALBUM",
+        "STANDARD",
+        [track(1, "One", "ISRC1"), track(2, "Two", "ISRC2")],
+        { upc: "" },
+      ),
+      [albumDetailKey({ id: "d1", provider: "deezer", variant: "STANDARD" })]: detail(
+        "deezer",
+        "d1",
+        "STANDARD",
+        [track(1, "One", "ISRC1")],
+        { title: "Other", upc: "999" },
+      ),
+    };
+
+    const groups = groupAlbumReleases(albums, details);
+    expect(groups).toHaveLength(2);
+    expect(groups[0]?.providers).toEqual(["tidal", "amazon"]);
+    expect(groups[0]?.trackCount).toBe(2);
+    expect(groups[0]?.upc).toBe("123456789012");
+    expect(groups[1]?.providers).toEqual(["deezer"]);
+
+    const noDetails = groupAlbumReleases(albums, {});
+    expect(noDetails).toHaveLength(3);
+    expect(noDetails.every((group) => group.upc === "")).toBe(true);
+
+    const emptyUPC = { ...details };
+    for (const key of Object.keys(emptyUPC)) {
+      emptyUPC[key as keyof typeof emptyUPC] = detail(
+        key.split(":")[0] ?? "tidal",
+        key.split(":")[1] ?? "a1",
+        "STANDARD",
+        [track(1, "One", "ISRC1"), track(2, "Two", "ISRC2")],
+        { upc: "" },
+      );
+    }
+    expect(groupAlbumReleases(albums.slice(0, 2), emptyUPC)).toHaveLength(1);
+
+    const emptyTracks = {
+      [albumDetailKey({ id: "a1", provider: "tidal", variant: "STANDARD" })]: detail(
+        "tidal",
+        "a1",
+        "STANDARD",
+        [],
+      ),
+    };
+    expect(groupAlbumReleases(albums.slice(0, 1), emptyTracks)[0]?.trackCount).toBe(2);
+
+    const conflictingUPC = {
+      ...details,
+      [albumDetailKey({ id: "B0ALBUM", provider: "amazon", variant: "STANDARD" })]: detail(
+        "amazon",
+        "B0ALBUM",
+        "STANDARD",
+        [track(1, "One", "ISRC1"), track(2, "Two", "ISRC2")],
+        { upc: "999999999999" },
+      ),
+    };
+    expect(groupAlbumReleases(albums, conflictingUPC)).toHaveLength(3);
+
+    const differentISRC = {
+      ...details,
+      [albumDetailKey({ id: "B0ALBUM", provider: "amazon", variant: "STANDARD" })]: detail(
+        "amazon",
+        "B0ALBUM",
+        "STANDARD",
+        [track(1, "One", "ISRC1"), track(2, "Two", "ISRC9")],
+      ),
+    };
+    expect(groupAlbumReleases(albums, differentISRC)).toHaveLength(3);
+  });
+
+  it("builds deduplicated track rows for a release and lists detail requests", () => {
+    const albums = collectProviderAlbums([
+      albumCandidate(),
+      albumCandidate({ provider: "tidal", role: "atmos", variant: "DOLBY_ATMOS" }),
+      albumCandidate({ id: "B0ALBUM", provider: "amazon" }),
+    ]);
+    const details = {
+      [albumDetailKey({ id: "a1", provider: "tidal", variant: "STANDARD" })]: detail(
+        "tidal",
+        "a1",
+        "STANDARD",
+        [track(2, "Two", ""), track(1, "One", "ISRC1")],
+      ),
+      [albumDetailKey({ id: "a1", provider: "tidal", variant: "DOLBY_ATMOS" })]: detail(
+        "tidal",
+        "a1",
+        "DOLBY_ATMOS",
+        [track(1, "One", "ISRC1", "DOLBY_ATMOS")],
+      ),
+      [albumDetailKey({ id: "B0ALBUM", provider: "amazon", variant: "STANDARD" })]: detail(
+        "amazon",
+        "B0ALBUM",
+        "STANDARD",
+        [track(1, "One", "ISRC1"), track(2, "Two", "")],
+      ),
+    };
+    const [group] = groupAlbumReleases(albums, details);
+    expect(group).toBeDefined();
+    if (!group) {
+      return;
+    }
+    expect(releaseDetailRequests(group)).toHaveLength(3);
+
+    const rows = buildReleaseTrackGroups(group, details);
+    expect(rows.map((row) => row.title)).toEqual(["One", "Two"]);
+    const one = rows[0];
+    expect(one?.roles.has("studio")).toBe(true);
+    expect(one?.roles.has("atmos")).toBe(true);
+    expect(one?.candidates).toHaveLength(3);
+    expect(rows[1]?.key).toContain("fallback:2:");
+  });
+
+  it("handles missing details, unknown variants and empty artists", () => {
+    const providerAlbum = {
+      artist: "",
+      id: "a1",
+      key: "unknown:a1",
+      provider: "unknown",
+      title: "Demo",
+      trackCount: 1,
+      upc: "",
+      variants: [
+        albumCandidate({
+          kind: "album",
+          provider: "unknown",
+          quality: null,
+          role: null,
+          variant: "OTHER",
+        }),
+      ],
+    };
+    const group = {
+      album: "Demo",
+      albums: [
+        providerAlbum,
+        {
+          ...providerAlbum,
+          id: "missing",
+          key: "unknown:missing",
+          variants: [albumCandidate({ id: "missing", kind: "album", provider: "unknown" })],
+        },
+      ],
+      artist: "",
+      key: "group:unknown",
+      providers: ["unknown"],
+      trackCount: 1,
+      upc: "",
+    };
+    const details = {
+      [albumDetailKey({ id: "a1", provider: "unknown", variant: "OTHER" })]: detail(
+        "unknown",
+        "a1",
+        "OTHER",
+        [
+          {
+            ...track(0, "Empty", "ISRC1", "OTHER"),
+            artists: [],
+            quality: null,
+            role: null,
+          },
+          { ...track(2, "Empty", "ISRC1", "OTHER"), artists: ["Later"], quality: null, role: null },
+        ],
+        { upc: "" },
+      ),
+    };
+
+    const rows = buildReleaseTrackGroups(group, details);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.trackNumber).toBe(2);
+    expect(rows[0]?.artists).toEqual(["Later"]);
+    expect(rows[0]?.roles.size).toBe(0);
+    expect(
+      sortCandidatesForRole(
+        [{ ...albumCandidate(), kind: "track", provider: "unknown" }],
+        "studio",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("resolves roles from variants and skips duplicate candidates", () => {
+    const album = collectProviderAlbums([albumCandidate()])[0];
+    expect(album).toBeDefined();
+    if (!album) {
+      return;
+    }
+    const group = {
+      album: "Demo",
+      albums: [album, album],
+      artist: "Artist",
+      key: "group:duplicate",
+      providers: ["tidal"],
+      trackCount: 1,
+      upc: "123456789012",
+    };
+    const details = {
+      [albumDetailKey({ id: "a1", provider: "tidal", variant: "STANDARD" })]: detail(
+        "tidal",
+        "a1",
+        "STANDARD",
+        [{ ...track(1, "One", "ISRC1", "SONY_360RA"), role: null }],
+      ),
+    };
+
+    const rows = buildReleaseTrackGroups(group, details);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.roles.has("360ra")).toBe(true);
+    expect(rows[0]?.candidates).toHaveLength(1);
+  });
+
+  it("sorts candidates by provider priority and recommends one source per role", () => {
+    const candidates = [
+      albumCandidate({
+        album_id: "a1",
+        id: "amazon-stream",
+        kind: "track",
+        provider: "amazon",
+        role: "studio",
+        variant: "STANDARD",
+      }),
+      albumCandidate({
+        album_id: "a1",
+        id: "tidal-stream",
+        kind: "track",
+        provider: "tidal",
+        role: "studio",
+        url: "https://tidal.com/track/tidal-stream",
+        variant: "STANDARD",
+      }),
+      albumCandidate({
+        album_id: "a1",
+        id: "amazon-360",
+        kind: "track",
+        provider: "amazon",
+        role: "360ra",
+        url: "https://amazon/track/amazon-360",
+        variant: "SONY_360RA",
+      }),
+    ];
+
+    expect(sortCandidatesForRole(candidates, "studio").map((item) => item.id)).toEqual([
+      "tidal-stream",
+      "amazon-stream",
+    ]);
+    expect(recommendedSources(candidates)).toEqual({
+      "360ra": { id: "amazon-360", provider: "amazon" },
+      studio: { id: "tidal-stream", provider: "tidal" },
+    });
+  });
+});

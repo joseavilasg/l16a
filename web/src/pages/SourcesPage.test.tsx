@@ -1,0 +1,635 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type {
+  ReviewTrack,
+  ReviewWorkspace,
+  SourceAlbum,
+  SourceAlbumTrack,
+  SourceSearchCandidate,
+  TrackSourceRole,
+} from "../api/review";
+import type { AlbumDetailRequest } from "../lib/sourceSearch";
+import { SourcesPage } from "./SourcesPage";
+import { WorkspaceContext, type WorkspacePageState } from "./useWorkspacePage";
+
+function track(): ReviewTrack {
+  return {
+    album: "Demo",
+    artist: "Artist",
+    audiost_project: "01. Artist - Demo",
+    cover: "cover.png",
+    number: 1,
+    sources: {},
+    title: "Demo",
+    versions: [],
+    year: 2026,
+  };
+}
+
+function workspaceState(): WorkspacePageState {
+  const item = track();
+  const workspace: ReviewWorkspace = { name: "Demo", slug: "demo", tracks: [item] };
+  return {
+    error: null,
+    loading: false,
+    selectedTrack: item,
+    selectTrack: vi.fn(),
+    updateWorkspace: vi.fn(),
+    workspace,
+    workspaceSlug: "demo",
+  };
+}
+
+const providers = [
+  {
+    id: "tidal",
+    name: "Tidal",
+    quality: ["CD"],
+    reason: "",
+    roles: {},
+    status: "ready",
+    subscription: "TIDAL",
+    variants: ["STANDARD", "DOLBY_ATMOS"],
+  },
+  {
+    id: "amazon",
+    name: "Amazon",
+    quality: ["CD"],
+    reason: "",
+    roles: {},
+    status: "ready",
+    subscription: "UNLIMITED",
+    variants: ["STANDARD", "DOLBY_ATMOS", "SONY_360RA"],
+  },
+  {
+    id: "deezer",
+    name: "Deezer",
+    quality: ["MP3_128"],
+    reason: "Free account: MP3_128 only",
+    roles: {},
+    status: "unavailable",
+    subscription: "Free",
+    variants: ["STANDARD"],
+  },
+];
+
+function roleForVariant(variant: string): TrackSourceRole | null {
+  if (variant === "STANDARD") {
+    return "studio";
+  }
+  if (variant === "DOLBY_ATMOS") {
+    return "atmos";
+  }
+  if (variant === "SONY_360RA") {
+    return "360ra";
+  }
+  return null;
+}
+
+function albumResult(overrides: Partial<SourceSearchCandidate> = {}): SourceSearchCandidate {
+  return {
+    album: "",
+    album_id: "",
+    artists: ["Artist"],
+    duration_ms: 0,
+    id: "a1",
+    isrc: "",
+    kind: "album",
+    provider: "tidal",
+    quality: { bit_depth: 24, bitrate: 0, codec: "", format: "flac", sample_rate: 48 },
+    role: "studio",
+    title: "Demo",
+    track_count: 1,
+    track_number: 0,
+    upc: "123456789012",
+    url: "https://tidal.com/album/a1",
+    variant: "STANDARD",
+    ...overrides,
+  };
+}
+
+function albumTrack(
+  number: number,
+  title: string,
+  isrc: string,
+  variant = "STANDARD",
+  quality = { bit_depth: 24, bitrate: 0, codec: "", format: "flac", sample_rate: 48 },
+): SourceAlbumTrack {
+  return {
+    artists: ["Artist"],
+    disc: 1,
+    duration_ms: 175000,
+    explicit: false,
+    id: `track-${number.toString()}-${variant}`,
+    isrc,
+    number,
+    quality,
+    role: roleForVariant(variant),
+    title,
+    url: `https://tidal.com/track/${number.toString()}`,
+    variant,
+  };
+}
+
+function albumDetail(
+  provider: string,
+  id: string,
+  variant: string,
+  tracks: SourceAlbumTrack[],
+  overrides: Partial<SourceAlbum> = {},
+): SourceAlbum {
+  return {
+    artist: "Artist",
+    cover_url: "https://cover/demo.jpg",
+    id,
+    provider,
+    quality: { bit_depth: 24, bitrate: 0, codec: "", format: "flac", sample_rate: 48 },
+    role: roleForVariant(variant),
+    title: "Demo",
+    tracks,
+    upc: "123456789012",
+    url: `https://tidal.com/album/${id}`,
+    variant,
+    year: 2026,
+    ...overrides,
+  };
+}
+
+function detailKey(provider: string, id: string, variant: string): string {
+  return `${provider}:${id}:${variant}`;
+}
+
+function albumRequestFromUrl(url: string): AlbumDetailRequest {
+  const parsed = new URL(url, "http://localhost");
+  const parts = parsed.pathname.split("/");
+  return {
+    id: decodeURIComponent(parts[5] ?? ""),
+    provider: decodeURIComponent(parts[4] ?? ""),
+    variant: parsed.searchParams.get("variant") ?? "",
+  };
+}
+
+function albumDetailResponse(url: string, details: Record<string, SourceAlbum>): Response {
+  const request = albumRequestFromUrl(url);
+  const album = details[detailKey(request.provider, request.id, request.variant)];
+  if (album) {
+    return jsonResponse(album);
+  }
+  return new Response(JSON.stringify({ detail: "album not found" }), {
+    headers: { "Content-Type": "application/json" },
+    status: 502,
+  });
+}
+
+function jsonResponse(data: unknown): Response {
+  return new Response(JSON.stringify(data), {
+    headers: { "Content-Type": "application/json" },
+    status: 200,
+  });
+}
+
+function catalogFetchMock(
+  searchResponse: () => Response | Promise<Response>,
+  details: Record<string, SourceAlbum>,
+) {
+  return vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.startsWith("/api/source-catalog/search")) {
+      return Promise.resolve(searchResponse());
+    }
+    if (url.startsWith("/api/source-catalog/albums/")) {
+      return Promise.resolve(albumDetailResponse(url, details));
+    }
+    return Promise.reject(new Error(`Unexpected request: ${url}`));
+  });
+}
+
+describe("SourcesPage", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("hides the page content while searching and shows the provider results after", async () => {
+    const user = userEvent.setup();
+    let resolveSearch: ((response: Response) => void) | undefined;
+    const details = {
+      [detailKey("tidal", "a1", "STANDARD")]: albumDetail("tidal", "a1", "STANDARD", [
+        albumTrack(1, "Demo", "USRC12345678"),
+      ]),
+    };
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/source-catalog/search")) {
+        return new Promise<Response>((resolve) => {
+          resolveSearch = resolve;
+        });
+      }
+      if (url.startsWith("/api/source-catalog/albums/")) {
+        return Promise.resolve(albumDetailResponse(url, details));
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <WorkspaceContext.Provider value={workspaceState()}>
+        <SourcesPage />
+      </WorkspaceContext.Provider>,
+    );
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Tidal ✓" })).not.toBeInTheDocument();
+    expect(screen.getByText("In this workspace · 1")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Search"), "Demo");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+
+    expect(screen.getByRole("button", { name: "Searching…" })).toBeInTheDocument();
+    expect(screen.queryByText("Results")).not.toBeInTheDocument();
+    expect(screen.queryByText(/In this workspace/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Open a track to see its candidates.")).not.toBeInTheDocument();
+
+    expect(resolveSearch).toBeDefined();
+    resolveSearch?.(jsonResponse({ providers, results: [albumResult()] }));
+    expect(await screen.findByRole("heading", { name: "Results" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Tidal ✓" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Amazon ✓" })).toBeInTheDocument();
+    expect(screen.getByTitle("Free account: MP3_128 only")).toHaveTextContent("Deezer ✕");
+    expect(screen.getByText("In this workspace · 1")).toBeInTheDocument();
+  });
+
+  it("shows search errors, retries and renders a release table", async () => {
+    const user = userEvent.setup();
+    const details = {
+      [detailKey("tidal", "a1", "STANDARD")]: albumDetail("tidal", "a1", "STANDARD", [
+        albumTrack(1, "Demo", "USRC12345678"),
+        albumTrack(0, "No number", "USRC00000002"),
+      ]),
+    };
+    let searchCalls = 0;
+    const fetchMock = catalogFetchMock(() => {
+      searchCalls += 1;
+      if (searchCalls === 1) {
+        return new Response("failed", { status: 500 });
+      }
+      return jsonResponse({ providers, results: [albumResult()] });
+    }, details);
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <WorkspaceContext.Provider value={workspaceState()}>
+        <SourcesPage />
+      </WorkspaceContext.Provider>,
+    );
+
+    await user.type(screen.getByLabelText("Search"), "Demo");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByText(/Request failed/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("heading", { name: "Results" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Tidal · 2 tracks/ }));
+    expect(await screen.findByRole("columnheader", { name: "#" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Track" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Studio" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Dolby Atmos" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "360RA" })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Quality" })).not.toBeInTheDocument();
+    expect(screen.queryByText("FLAC 24/48")).not.toBeInTheDocument();
+    expect(screen.getAllByLabelText("Studio available")).toHaveLength(2);
+    expect(screen.getAllByLabelText("Dolby Atmos missing")).toHaveLength(2);
+    expect(screen.getAllByLabelText("360RA missing")).toHaveLength(2);
+    expect(screen.getByText("in workspace")).toBeInTheDocument();
+    expect(screen.getByLabelText("Include Demo")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add 1 track" })).toBeEnabled();
+    expect(screen.getByText(/– means that format was not found/)).toBeInTheDocument();
+    const selectAll = screen.getByLabelText("Select all");
+    expect(selectAll).toBeChecked();
+    await user.click(selectAll);
+    expect(selectAll).not.toBeChecked();
+    expect(screen.getByLabelText("Include No number")).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Add 0 tracks" })).toBeDisabled();
+    await user.click(selectAll);
+    expect(selectAll).toBeChecked();
+    expect(screen.getByLabelText("Include No number")).toBeChecked();
+    expect(screen.getByRole("button", { name: "Add 1 track" })).toBeEnabled();
+  });
+
+  it("groups releases by UPC and tracks by ISRC across providers", async () => {
+    const user = userEvent.setup();
+    const details = {
+      [detailKey("tidal", "a1", "STANDARD")]: albumDetail("tidal", "a1", "STANDARD", [
+        albumTrack(1, "Demo", "USRC12345678"),
+      ]),
+      [detailKey("tidal", "a1", "DOLBY_ATMOS")]: albumDetail("tidal", "a1", "DOLBY_ATMOS", [
+        albumTrack(1, "Demo", "USRC12345678", "DOLBY_ATMOS"),
+      ]),
+      [detailKey("amazon", "B0ALBUM", "STANDARD")]: albumDetail("amazon", "B0ALBUM", "STANDARD", [
+        albumTrack(1, "Demo", "USRC12345678"),
+      ]),
+      [detailKey("amazon", "B0ALBUM", "SONY_360RA")]: albumDetail(
+        "amazon",
+        "B0ALBUM",
+        "SONY_360RA",
+        [albumTrack(1, "Demo", "USRC12345678", "SONY_360RA")],
+      ),
+    };
+    const fetchMock = catalogFetchMock(
+      () =>
+        jsonResponse({
+          providers,
+          results: [
+            albumResult(),
+            albumResult({ provider: "tidal", role: "atmos", variant: "DOLBY_ATMOS" }),
+            albumResult({ id: "B0ALBUM", provider: "amazon", role: "studio" }),
+            albumResult({
+              id: "B0ALBUM",
+              provider: "amazon",
+              role: "360ra",
+              variant: "SONY_360RA",
+            }),
+          ],
+        }),
+      details,
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <WorkspaceContext.Provider value={workspaceState()}>
+        <SourcesPage />
+      </WorkspaceContext.Provider>,
+    );
+
+    await user.type(screen.getByLabelText("Search"), "Demo");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByRole("button", { name: /Tidal · Amazon/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Tidal · Amazon/ }));
+    expect(await screen.findByRole("columnheader", { name: "#" })).toBeInTheDocument();
+    expect(screen.getAllByRole("row")).toHaveLength(2);
+    expect(screen.getByLabelText("Studio available")).toBeInTheDocument();
+    expect(screen.getByLabelText("Dolby Atmos available")).toBeInTheDocument();
+    expect(screen.getByLabelText("360RA available")).toBeInTheDocument();
+  });
+
+  it("separates releases whose UPC or ISRC sets do not match", async () => {
+    const user = userEvent.setup();
+    const details = {
+      [detailKey("tidal", "a1", "STANDARD")]: albumDetail("tidal", "a1", "STANDARD", [
+        albumTrack(1, "Demo", "USRC12345678"),
+      ]),
+      [detailKey("amazon", "B0ALBUM", "STANDARD")]: albumDetail("amazon", "B0ALBUM", "STANDARD", [
+        albumTrack(1, "Demo", "USRC99999999"),
+      ]),
+    };
+    const fetchMock = catalogFetchMock(
+      () =>
+        jsonResponse({
+          providers,
+          results: [
+            albumResult(),
+            albumResult({
+              id: "B0ALBUM",
+              provider: "amazon",
+              url: "https://music.amazon.com/albums/B0ALBUM",
+            }),
+          ],
+        }),
+      details,
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <WorkspaceContext.Provider value={workspaceState()}>
+        <SourcesPage />
+      </WorkspaceContext.Provider>,
+    );
+
+    await user.type(screen.getByLabelText("Search"), "Demo");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByRole("heading", { name: "Results" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /1 track · 1 candidate/ })).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /Tidal · Amazon/ })).not.toBeInTheDocument();
+  });
+
+  it("prefetches every visible release detail in parallel without blocking the list", async () => {
+    const user = userEvent.setup();
+    const details = {
+      [detailKey("tidal", "a1", "STANDARD")]: albumDetail(
+        "tidal",
+        "a1",
+        "STANDARD",
+        [albumTrack(1, "New track", "USRC12345678")],
+        { title: "New Release" },
+      ),
+      [detailKey("tidal", "a1", "DOLBY_ATMOS")]: albumDetail(
+        "tidal",
+        "a1",
+        "DOLBY_ATMOS",
+        [albumTrack(1, "New track", "USRC12345678", "DOLBY_ATMOS")],
+        { title: "New Release" },
+      ),
+      [detailKey("tidal", "a2", "STANDARD")]: albumDetail(
+        "tidal",
+        "a2",
+        "STANDARD",
+        [albumTrack(1, "Other track", "USRC00000002")],
+        { title: "Second Release", upc: "999999999999" },
+      ),
+    };
+    const albumRequests: string[] = [];
+    const pendingResolvers = new Map<string, (response: Response) => void>();
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/source-catalog/search")) {
+        return Promise.resolve(
+          jsonResponse({
+            providers,
+            results: [
+              albumResult({ title: "New Release" }),
+              albumResult({
+                role: "atmos",
+                title: "New Release",
+                variant: "DOLBY_ATMOS",
+              }),
+              albumResult({
+                id: "a2",
+                title: "Second Release",
+                upc: "999999999999",
+              }),
+            ],
+          }),
+        );
+      }
+      if (url.startsWith("/api/source-catalog/albums/")) {
+        const request = albumRequestFromUrl(url);
+        const key = detailKey(request.provider, request.id, request.variant);
+        albumRequests.push(key);
+        return new Promise<Response>((resolve) => {
+          pendingResolvers.set(key, resolve);
+        });
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <WorkspaceContext.Provider value={workspaceState()}>
+        <SourcesPage />
+      </WorkspaceContext.Provider>,
+    );
+
+    await user.type(screen.getByLabelText("Search"), "New Release");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByRole("heading", { name: "Results" })).toBeInTheDocument();
+    await waitFor(() =>
+      expect([...albumRequests].sort()).toEqual([
+        "tidal:a1:DOLBY_ATMOS",
+        "tidal:a1:STANDARD",
+        "tidal:a2:STANDARD",
+      ]),
+    );
+
+    await user.click(screen.getByRole("button", { name: /New Release/ }));
+    expect(screen.getByText("Loading release…")).toBeInTheDocument();
+    pendingResolvers.get(detailKey("tidal", "a1", "STANDARD"))?.(
+      jsonResponse(details[detailKey("tidal", "a1", "STANDARD")]),
+    );
+    pendingResolvers.get(detailKey("tidal", "a1", "DOLBY_ATMOS"))?.(
+      jsonResponse(details[detailKey("tidal", "a1", "DOLBY_ATMOS")]),
+    );
+    expect(await screen.findByRole("columnheader", { name: "#" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Dolby Atmos available")).toBeInTheDocument();
+    expect(albumRequests).toHaveLength(3);
+  });
+
+  it("shows release detail errors when an album lookup fails", async () => {
+    const user = userEvent.setup();
+    const fetchMock = catalogFetchMock(
+      () =>
+        jsonResponse({
+          providers,
+          results: [albumResult({ title: "New Release" })],
+        }),
+      {},
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <WorkspaceContext.Provider value={workspaceState()}>
+        <SourcesPage />
+      </WorkspaceContext.Provider>,
+    );
+
+    await user.type(screen.getByLabelText("Search"), "New Release");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await user.click(await screen.findByRole("button", { name: /1 track/ }));
+    expect(await screen.findByText("album not found")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add 0 tracks" })).toBeDisabled();
+  });
+
+  it("adds selected tracks to the workspace visually and shows provider quality details", async () => {
+    const user = userEvent.setup();
+    const details = {
+      [detailKey("tidal", "a1", "STANDARD")]: albumDetail(
+        "tidal",
+        "a1",
+        "STANDARD",
+        [albumTrack(1, "New track", "USRC12345678")],
+        { title: "New Release" },
+      ),
+      [detailKey("amazon", "B0ALBUM", "STANDARD")]: albumDetail(
+        "amazon",
+        "B0ALBUM",
+        "STANDARD",
+        [albumTrack(1, "New track", "USRC12345678")],
+        { title: "New Release", url: "https://music.amazon.com/albums/B0ALBUM" },
+      ),
+      [detailKey("amazon", "B0ALBUM", "SONY_360RA")]: albumDetail(
+        "amazon",
+        "B0ALBUM",
+        "SONY_360RA",
+        [albumTrack(1, "New track", "USRC12345678", "SONY_360RA")],
+        { title: "New Release", url: "https://music.amazon.com/albums/B0ALBUM" },
+      ),
+    };
+    const fetchMock = catalogFetchMock(
+      () =>
+        jsonResponse({
+          providers,
+          results: [
+            albumResult({ title: "New Release" }),
+            albumResult({
+              id: "B0ALBUM",
+              provider: "amazon",
+              title: "New Release",
+              url: "https://music.amazon.com/albums/B0ALBUM",
+            }),
+            albumResult({
+              id: "B0ALBUM",
+              provider: "amazon",
+              role: "360ra",
+              title: "New Release",
+              url: "https://music.amazon.com/albums/B0ALBUM",
+              variant: "SONY_360RA",
+            }),
+          ],
+        }),
+      details,
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <WorkspaceContext.Provider value={workspaceState()}>
+        <SourcesPage />
+      </WorkspaceContext.Provider>,
+    );
+
+    await user.type(screen.getByLabelText("Search"), "New Release");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await user.click(await screen.findByRole("button", { name: /Tidal · Amazon/ }));
+    expect(await screen.findByRole("button", { name: "Add 1 track" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Add 1 track" }));
+
+    expect(screen.getByRole("heading", { name: "New track" })).toBeInTheDocument();
+    expect(screen.getByText("In this workspace · 2")).toBeInTheDocument();
+    const studioSection = screen.getByRole("heading", { name: "Studio" }).closest("section");
+    expect(studioSection).not.toBeNull();
+    expect(within(studioSection as HTMLElement).getByText("Suggested")).toBeInTheDocument();
+    expect(within(studioSection as HTMLElement).getAllByText("FLAC 24/48").length).toBeGreaterThan(
+      0,
+    );
+    const amazon = within(studioSection as HTMLElement).getByRole("radio", { name: /Amazon/ });
+    await user.click(amazon);
+    expect(await screen.findByText("Current: Amazon · track-1-STANDARD")).toBeInTheDocument();
+  });
+
+  it("filters results when a provider is toggled and reports empty searches", async () => {
+    const user = userEvent.setup();
+    const details = {
+      [detailKey("tidal", "a1", "STANDARD")]: albumDetail("tidal", "a1", "STANDARD", [
+        albumTrack(1, "Demo", "USRC12345678"),
+      ]),
+    };
+    let searchCalls = 0;
+    const fetchMock = catalogFetchMock(() => {
+      searchCalls += 1;
+      return jsonResponse({
+        providers,
+        results: searchCalls === 1 ? [albumResult()] : [],
+      });
+    }, details);
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <WorkspaceContext.Provider value={workspaceState()}>
+        <SourcesPage />
+      </WorkspaceContext.Provider>,
+    );
+
+    await user.type(screen.getByLabelText("Search"), "Demo");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByRole("heading", { name: "Results" })).toBeInTheDocument();
+    expect(screen.getByText(/1 candidate/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Tidal ✓" }));
+    expect(screen.queryByText(/1 candidate/)).not.toBeInTheDocument();
+    expect(screen.getByText("No results for this search.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Tidal off" }));
+    expect(screen.getByText(/1 candidate/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByText("No results for this search.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(screen.queryByRole("button", { name: "Tidal ✓" })).not.toBeInTheDocument();
+  });
+});

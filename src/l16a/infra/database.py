@@ -105,6 +105,7 @@ class SourceRoleRow(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     key: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)
     label: Mapped[str] = mapped_column(String, nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
 class SourceUnitRow(Base):

@@ -8,6 +8,7 @@ from l16a.application.ports.media_probe import MediaProbe
 from l16a.application.ports.review_catalog import ReviewCatalogPort
 from l16a.application.ports.track_matcher import TrackMatcher
 from l16a.application.profiles import ProfilesService
+from l16a.application.source_search import SourceSearchService
 from l16a.application.use_cases.acquire_workspace import AcquireWorkspace
 from l16a.application.use_cases.build_workspace import BuildWorkspace
 from l16a.application.use_cases.match_workspace import MatchWorkspace
@@ -28,6 +29,7 @@ from l16a.infra.ffmpeg.probe import FfprobeMediaProbe
 from l16a.infra.ffmpeg.subtraction import FfmpegAudioSubtractor
 from l16a.infra.ffmpeg.video import FfmpegVideoRenderer
 from l16a.infra.gomusic import GomusicConfig, GomusicDownloader, GomusicMatcher
+from l16a.infra.gomusic_catalog import GomusicSourceCatalog
 from l16a.infra.media_catalog import SqlAlchemyMediaCatalog
 from l16a.infra.process import SubprocessRunner
 from l16a.infra.profiles import SqlAlchemyProfilesRepository
@@ -39,6 +41,7 @@ from l16a.infra.sony360ra_profiles import (
     Sony360RAProfileImporter,
     Sony360RAProfileMaterializer,
 )
+from l16a.infra.source_roles import SqlAlchemySourceRoleOrder
 from l16a.infra.thumbnails.pillow_renderer import PillowThumbnailRenderer
 from l16a.infra.workspace_repository import (
     SqlAlchemyWorkspaceRepository,
@@ -81,6 +84,14 @@ def _gomusic_config(settings: Settings) -> GomusicConfig:
 def build_matcher(settings: Settings) -> TrackMatcher:
     """Build the catalog matcher configured for the local gomusic executable."""
     return GomusicMatcher(_gomusic_config(settings))
+
+
+def build_source_search(settings: Settings) -> SourceSearchService:
+    """Build the cached source search service for the local gomusic executable."""
+    return SourceSearchService(
+        GomusicSourceCatalog(_gomusic_config(settings)),
+        SqlAlchemySourceRoleOrder(create_session_factory(settings.storage.database)),
+    )
 
 
 def build_workspace_repository(settings: Settings) -> SqlAlchemyWorkspaceRepository:
@@ -216,6 +227,7 @@ def build_review_app(settings: Settings) -> FastAPI:
             set_final_version=SetFinalVersion(catalog, workspaces),
             subtractor=FfmpegAudioSubtractor(catalog),
             profiles=build_profiles_service(settings),
+            source_search=build_source_search(settings),
         ),
         static_dir,
     )

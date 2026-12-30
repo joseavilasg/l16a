@@ -39,6 +39,10 @@ class CommandRunner(Protocol):
 class SubprocessRunner:
     """Run external processes with the standard library."""
 
+    def __init__(self, timeout: float | None = None) -> None:
+        """Store the optional timeout applied to captured commands."""
+        self._timeout = timeout
+
     def run(
         self,
         arguments: Sequence[str],
@@ -49,16 +53,22 @@ class SubprocessRunner:
         """Run `arguments` in `cwd` and capture stdout and stderr as text."""
         if on_output is not None:
             return self._run_streaming(arguments, stdin, cwd, on_output)
-        completed = subprocess.run(  # noqa: S603
-            list(arguments),
-            input=stdin,
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
+        try:
+            completed = subprocess.run(  # noqa: S603
+                list(arguments),
+                input=stdin,
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+                timeout=self._timeout,
+            )
+        except subprocess.TimeoutExpired:
+            timeout = self._timeout if self._timeout is not None else 0
+            message = f"command timed out after {timeout:g}s"
+            return CommandOutput(stdout="", stderr=message, returncode=124)
         return CommandOutput(
             stdout=completed.stdout,
             stderr=completed.stderr,

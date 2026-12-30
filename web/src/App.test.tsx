@@ -231,6 +231,261 @@ let failingUrls: Set<string> = new Set();
 let subtractionRequests: { add: string[]; subtract: string[] }[] = [];
 let subtractionFailure: string | null = null;
 
+const sourceProviders = {
+  providers: [
+    {
+      id: "tidal",
+      name: "Tidal",
+      quality: ["CD", "HI_RES_96"],
+      reason: "",
+      roles: {
+        "360ra": { available: false, reason: "Tidal does not offer 360ra" },
+        atmos: { available: true, reason: "" },
+        studio: { available: true, reason: "" },
+      },
+      status: "ready",
+      subscription: "TIDAL",
+      variants: ["STANDARD", "DOLBY_ATMOS"],
+    },
+    {
+      id: "amazon",
+      name: "Amazon",
+      quality: ["CD", "HI_RES_96", "HI_RES_192"],
+      reason: "",
+      roles: {
+        "360ra": { available: true, reason: "" },
+        atmos: { available: true, reason: "" },
+        studio: { available: true, reason: "" },
+      },
+      status: "ready",
+      subscription: "UNLIMITED",
+      variants: ["STANDARD", "DOLBY_ATMOS", "SONY_360RA"],
+    },
+    {
+      id: "qobuz",
+      name: "Qobuz",
+      quality: [],
+      reason: "login failed",
+      roles: {
+        "360ra": { available: false, reason: "login failed" },
+        atmos: { available: false, reason: "login failed" },
+        studio: { available: false, reason: "login failed" },
+      },
+      status: "unavailable",
+      subscription: "",
+      variants: ["STANDARD"],
+    },
+    {
+      id: "deezer",
+      name: "Deezer",
+      quality: ["MP3_128"],
+      reason: "Free account: MP3_128 only",
+      roles: {
+        "360ra": { available: false, reason: "Free account: MP3_128 only" },
+        atmos: { available: false, reason: "Free account: MP3_128 only" },
+        studio: { available: false, reason: "Free account: MP3_128 only" },
+      },
+      status: "unavailable",
+      subscription: "Free",
+      variants: ["STANDARD"],
+    },
+  ],
+};
+
+const sourceSearchResults = [
+  {
+    album: "",
+    album_id: "",
+    artists: ["Artist"],
+    duration_ms: 0,
+    id: "584791180",
+    isrc: "",
+    kind: "album",
+    provider: "tidal",
+    quality: { bit_depth: 24, bitrate: 0, codec: "", format: "flac", sample_rate: 48 },
+    role: "studio",
+    title: "Demo",
+    track_count: 1,
+    track_number: 0,
+    upc: "123456789012",
+    url: "https://tidal.com/album/584791180",
+    variant: "STANDARD",
+  },
+  {
+    album: "",
+    album_id: "",
+    artists: ["Artist"],
+    duration_ms: 0,
+    id: "584792223",
+    isrc: "",
+    kind: "album",
+    provider: "tidal",
+    quality: { bit_depth: 16, bitrate: 768, codec: "EAC3", format: "aac", sample_rate: 48 },
+    role: "atmos",
+    title: "Demo",
+    track_count: 1,
+    track_number: 0,
+    upc: "123456789012",
+    url: "https://tidal.com/album/584792223",
+    variant: "DOLBY_ATMOS",
+  },
+  {
+    album: "",
+    album_id: "",
+    artists: ["Artist"],
+    duration_ms: 0,
+    id: "B0ALBUM",
+    isrc: "",
+    kind: "album",
+    provider: "amazon",
+    quality: { bit_depth: 24, bitrate: 0, codec: "", format: "flac", sample_rate: 48 },
+    role: "studio",
+    title: "Demo",
+    track_count: 1,
+    track_number: 0,
+    upc: "123456789012",
+    url: "https://music.amazon.com/albums/B0ALBUM",
+    variant: "STANDARD",
+  },
+  {
+    album: "",
+    album_id: "",
+    artists: ["Artist"],
+    duration_ms: 0,
+    id: "B0360ALBUM",
+    isrc: "",
+    kind: "album",
+    provider: "amazon",
+    quality: { bit_depth: 24, bitrate: 0, codec: "", format: "mpegh", sample_rate: 48 },
+    role: "360ra",
+    title: "Demo",
+    track_count: 1,
+    track_number: 0,
+    upc: "123456789012",
+    url: "https://music.amazon.com/albums/B0360ALBUM",
+    variant: "SONY_360RA",
+  },
+];
+
+const sourceAlbumDetails: Record<string, unknown> = {
+  "amazon:B0ALBUM:STANDARD": {
+    artist: "Artist",
+    cover_url: "",
+    id: "B0ALBUM",
+    provider: "amazon",
+    quality: { bit_depth: 24, bitrate: 0, codec: "", format: "flac", sample_rate: 48 },
+    role: "studio",
+    title: "Demo",
+    tracks: [
+      {
+        artists: ["Artist"],
+        disc: 1,
+        duration_ms: 175000,
+        explicit: false,
+        id: "B0STUDIO",
+        isrc: "USRC00000001",
+        number: 1,
+        quality: { bit_depth: 24, bitrate: 0, codec: "", format: "flac", sample_rate: 48 },
+        role: "studio",
+        title: "Demo",
+        url: "https://music.amazon.com/tracks/B0STUDIO",
+        variant: "STANDARD",
+      },
+    ],
+    upc: "123456789012",
+    url: "https://music.amazon.com/albums/B0ALBUM",
+    variant: "STANDARD",
+    year: 2026,
+  },
+  "amazon:B0360ALBUM:SONY_360RA": {
+    artist: "Artist",
+    cover_url: "",
+    id: "B0360ALBUM",
+    provider: "amazon",
+    quality: { bit_depth: 24, bitrate: 0, codec: "", format: "mpegh", sample_rate: 48 },
+    role: "360ra",
+    title: "Demo",
+    tracks: [
+      {
+        artists: ["Artist"],
+        disc: 1,
+        duration_ms: 175000,
+        explicit: false,
+        id: "B0360",
+        isrc: "USRC00000001",
+        number: 1,
+        quality: { bit_depth: 24, bitrate: 0, codec: "", format: "mpegh", sample_rate: 48 },
+        role: "360ra",
+        title: "Demo",
+        url: "https://music.amazon.com/tracks/B0360",
+        variant: "SONY_360RA",
+      },
+    ],
+    upc: "123456789012",
+    url: "https://music.amazon.com/albums/B0360ALBUM",
+    variant: "SONY_360RA",
+    year: 2026,
+  },
+  "tidal:584791180:STANDARD": {
+    artist: "Artist",
+    cover_url: "",
+    id: "584791180",
+    provider: "tidal",
+    quality: { bit_depth: 24, bitrate: 0, codec: "", format: "flac", sample_rate: 48 },
+    role: "studio",
+    title: "Demo",
+    tracks: [
+      {
+        artists: ["Artist"],
+        disc: 1,
+        duration_ms: 175000,
+        explicit: false,
+        id: "584791181",
+        isrc: "USRC00000001",
+        number: 1,
+        quality: { bit_depth: 24, bitrate: 0, codec: "", format: "flac", sample_rate: 48 },
+        role: "studio",
+        title: "Demo",
+        url: "https://tidal.com/track/584791181",
+        variant: "STANDARD",
+      },
+    ],
+    upc: "123456789012",
+    url: "https://tidal.com/album/584791180",
+    variant: "STANDARD",
+    year: 2026,
+  },
+  "tidal:584792223:DOLBY_ATMOS": {
+    artist: "Artist",
+    cover_url: "",
+    id: "584792223",
+    provider: "tidal",
+    quality: { bit_depth: 16, bitrate: 768, codec: "EAC3", format: "aac", sample_rate: 48 },
+    role: "atmos",
+    title: "Demo",
+    tracks: [
+      {
+        artists: ["Artist"],
+        disc: 1,
+        duration_ms: 175000,
+        explicit: false,
+        id: "584792237",
+        isrc: "USRC00000001",
+        number: 1,
+        quality: { bit_depth: 16, bitrate: 768, codec: "EAC3", format: "aac", sample_rate: 48 },
+        role: "atmos",
+        title: "Demo",
+        url: "https://tidal.com/track/584792237",
+        variant: "DOLBY_ATMOS",
+      },
+    ],
+    upc: "123456789012",
+    url: "https://tidal.com/album/584792223",
+    variant: "DOLBY_ATMOS",
+    year: 2026,
+  },
+};
+
 function mockFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input);
   if (failingUrls.has(url)) {
@@ -238,6 +493,34 @@ function mockFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
   }
   if (url === "/api/workspaces" && init?.method !== "POST") {
     return Promise.resolve(jsonResponse(workspaces));
+  }
+  if (url === "/api/source-catalog/providers") {
+    return Promise.resolve(jsonResponse(sourceProviders));
+  }
+  if (url.startsWith("/api/source-catalog/search")) {
+    return Promise.resolve(
+      jsonResponse({
+        providers: sourceProviders.providers,
+        results: sourceSearchResults,
+      }),
+    );
+  }
+  if (url.startsWith("/api/source-catalog/albums/")) {
+    const parsed = new URL(url, "http://localhost");
+    const parts = parsed.pathname.split("/");
+    const provider = decodeURIComponent(parts[4] ?? "");
+    const id = decodeURIComponent(parts[5] ?? "");
+    const variant = parsed.searchParams.get("variant") ?? "";
+    const album = sourceAlbumDetails[`${provider}:${id}:${variant}`];
+    if (!album) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ detail: "album not found" }), {
+          headers: { "Content-Type": "application/json" },
+          status: 502,
+        }),
+      );
+    }
+    return Promise.resolve(jsonResponse(album));
   }
   if (url === "/api/workspaces" && init?.method === "POST") {
     const payload = JSON.parse(String(init.body)) as { name: string };
@@ -1298,7 +1581,7 @@ describe("App", () => {
     expect(window.location.pathname).toBe("/workspaces/demo/sources");
   });
 
-  it("shows the sources search, provider toggles, candidate radios and add flow", async () => {
+  it("shows all providers with failures, searches gomusic candidates and saves a source", async () => {
     const user = userEvent.setup();
     window.history.replaceState(null, "", "/workspaces/demo");
     render(<App />);
@@ -1306,65 +1589,50 @@ describe("App", () => {
 
     await user.click(screen.getByRole("button", { name: "Sources" }));
     const search = await screen.findByLabelText("Search");
-    expect(search).toHaveValue("sawadika lisa");
     expect(window.location.pathname).toBe("/workspaces/demo/sources");
+    expect(screen.queryByRole("button", { name: "Tidal ✓" })).not.toBeInTheDocument();
 
-    const tidal = screen.getByRole("button", { name: "Tidal ✓" });
+    await user.type(search, "Demo");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByRole("heading", { name: "Results" })).toBeInTheDocument();
+    const tidal = await screen.findByRole("button", { name: "Tidal ✓" });
+    expect(screen.getByRole("button", { name: "Amazon ✓" })).toBeInTheDocument();
+    expect(screen.getByTitle("login failed")).toHaveTextContent("Qobuz ✕");
+    expect(screen.getByTitle("Free account: MP3_128 only")).toHaveTextContent("Deezer ✕");
     await user.click(tidal);
     expect(tidal).toHaveAttribute("aria-pressed", "false");
     expect(tidal).toHaveTextContent("Tidal off");
     await user.click(tidal);
-
-    await user.click(screen.getByRole("button", { name: "Open Tarantino" }));
-    expect(await screen.findByRole("heading", { name: "Studio" })).toBeInTheDocument();
-    const qobuz = screen.getByRole("radio", { name: /Qobuz/ });
-    await user.click(qobuz);
-    expect(qobuz).toBeChecked();
-
-    await user.click(screen.getByRole("button", { name: /5\/6 added/ }));
-    await user.click(screen.getByRole("button", { name: "Add 1 track" }));
-    expect(screen.getByText("In this workspace · 6")).toBeInTheDocument();
+    const studioSection = screen.getByRole("heading", { name: "Studio" }).closest("section");
+    expect(studioSection).not.toBeNull();
+    const amazon = within(studioSection as HTMLElement).getByRole("radio", {
+      name: /Amazon/,
+    });
+    await user.click(amazon);
+    await waitFor(() => expect(amazon).toBeChecked());
+    expect(screen.getByText("Current: Amazon · B0STUDIO")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Clear search" }));
-    expect(screen.getByLabelText("Search")).toHaveValue("");
+    expect(search).toHaveValue("");
     expect(screen.queryByText("Results")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Open Tarantino" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Open Demo" })).toHaveAttribute(
       "aria-current",
       "true",
     );
-    expect(screen.getByRole("button", { name: "Open Cobra" })).not.toHaveAttribute("aria-current");
   });
 
-  it("highlights the shown track after clearing the search", async () => {
+  it("retries failed providers from the source bar", async () => {
     const user = userEvent.setup();
     window.history.replaceState(null, "", "/workspaces/demo/sources");
     render(<App />);
-    await screen.findByLabelText("Search");
-    await user.click(screen.getByRole("button", { name: "Remove SaWaDiKa from workspace" }));
-    await user.click(screen.getByRole("button", { name: "Remove SaWaDiKa from workspace" }));
-    expect(screen.getByText("In this workspace · 4")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Clear search" }));
-    expect(screen.getByRole("button", { name: "Open V12" })).toHaveAttribute(
-      "aria-current",
-      "true",
-    );
-    expect(screen.getByRole("button", { name: "Open Cobra" })).not.toHaveAttribute("aria-current");
-  });
+    await user.type(await screen.findByLabelText("Search"), "Demo");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await screen.findByTitle("Free account: MP3_128 only");
 
-  it("removes a workspace track from Sources with the two-step button", async () => {
-    const user = userEvent.setup();
-    window.history.replaceState(null, "", "/workspaces/demo/sources");
-    render(<App />);
-    await screen.findByLabelText("Search");
-
-    await user.click(screen.getByRole("button", { name: "Remove Cobra from workspace" }));
-    expect(screen.getByRole("button", { name: "Remove Cobra from workspace" })).toHaveTextContent(
-      "Remove?",
-    );
-    await user.click(screen.getByRole("button", { name: "Remove Cobra from workspace" }));
-    expect(screen.getByText("In this workspace · 4")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Open SaWaDiKa" }));
-    expect(await screen.findByRole("heading", { name: "360RA" })).toBeInTheDocument();
+    const callsBefore = vi.mocked(fetch).mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(callsBefore));
+    expect(screen.getByTitle("Free account: MP3_128 only")).toBeInTheDocument();
   });
 
   it("edits and saves 360RA profiles with listening controls and stale warning", async () => {

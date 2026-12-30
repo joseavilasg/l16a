@@ -18,6 +18,7 @@ from l16a.application.ports.profiles import ProfilesPort
 from l16a.application.ports.review_catalog import ReviewCatalogPort
 from l16a.application.ports.review_store import ReviewStorePort
 from l16a.application.ports.workspace_repository import WorkspaceRepository
+from l16a.application.source_search import SourceSearchService
 from l16a.application.use_cases.set_final_version import SetFinalVersion
 from l16a.domain.profile import ProfileEntry, ProfileRevision
 from l16a.domain.review import (
@@ -33,8 +34,19 @@ from l16a.domain.review import (
     WorkspaceSummary,
     formula_expression_key,
 )
+from l16a.domain.source_catalog import (
+    ProviderCapability,
+    SearchKind,
+    SearchQuality,
+    SourceAlbum,
+    SourceAlbumTrack,
+    SourceCatalogError,
+    SourceSearchReport,
+    SourceSearchRequest,
+    role_for_variant,
+)
 from l16a.domain.subtraction import SubtractionExpression, SubtractionTermError
-from l16a.domain.workspace import Track, TrackSource, TrackSources, Workspace
+from l16a.domain.workspace import SourceRole, Track, TrackSource, TrackSources, Workspace
 
 _WORKSPACE_SLUG_CLEAN = re.compile(r"[^a-z0-9]+")
 ROLE_PROVIDERS: Final[dict[str, frozenset[str]]] = {
@@ -73,6 +85,11 @@ PROFILES_ERROR_RESPONSES: Final[dict[int | str, dict[str, object]]] = {
     404: {"description": "Workspace, track or audiost project not found."},
     422: {"description": "Invalid 360RA profiles."},
 }
+SOURCE_CATALOG_ERROR_RESPONSES: Final[dict[int | str, dict[str, object]]] = {
+    400: {"description": "Invalid search parameters."},
+    502: {"description": "The source catalog could not answer the request."},
+}
+SOURCE_SEARCH_LIMIT: Final = 100
 
 
 class ReviewArtifactSchema(BaseModel):
@@ -150,6 +167,104 @@ class TrackSourcesUpdateSchema(BaseModel):
     studio: TrackSourceSchema | None = None
     atmos: TrackSourceSchema | None = None
     sony_360ra: TrackSourceSchema | None = Field(default=None, alias="360ra")
+
+
+class ProviderRoleSchema(BaseModel):
+    """Whether one provider can fill a source role."""
+
+    available: bool
+    reason: str
+
+
+class SourceProviderSchema(BaseModel):
+    """One provider account and the source roles it can fill."""
+
+    id: str
+    name: str
+    status: str
+    reason: str
+    subscription: str
+    variants: list[str]
+    quality: list[str]
+    roles: dict[str, ProviderRoleSchema]
+
+
+class SourceProvidersResponseSchema(BaseModel):
+    """All providers available to the source search."""
+
+    providers: list[SourceProviderSchema]
+
+
+class SourceQualitySchema(BaseModel):
+    """Resolved stream quality of one candidate."""
+
+    format: str
+    bitrate: int
+    sample_rate: float
+    bit_depth: int
+    codec: str
+
+
+class SourceSearchCandidateSchema(BaseModel):
+    """One normalized search candidate."""
+
+    provider: str
+    kind: str
+    id: str
+    title: str
+    artists: list[str]
+    album: str
+    album_id: str
+    upc: str
+    isrc: str
+    track_count: int
+    track_number: int
+    duration_ms: int
+    variant: str
+    role: str | None
+    quality: SourceQualitySchema | None
+    url: str
+
+
+class SourceSearchResponseSchema(BaseModel):
+    """Provider statuses and normalized search candidates."""
+
+    providers: list[SourceProviderSchema]
+    results: list[SourceSearchCandidateSchema]
+
+
+class SourceAlbumTrackSchema(BaseModel):
+    """One normalized track of an album tracklist."""
+
+    number: int
+    disc: int
+    id: str
+    title: str
+    artists: list[str]
+    duration_ms: int
+    isrc: str
+    explicit: bool
+    variant: str
+    role: str | None
+    quality: SourceQualitySchema | None
+    url: str
+
+
+class SourceAlbumSchema(BaseModel):
+    """Normalized album metadata and tracklist."""
+
+    provider: str
+    id: str
+    title: str
+    artist: str
+    upc: str
+    year: int
+    cover_url: str
+    variant: str
+    role: str | None
+    quality: SourceQualitySchema | None
+    url: str
+    tracks: list[SourceAlbumTrackSchema]
 
 
 class TrackSchema(BaseModel):
@@ -385,6 +500,7 @@ class ReviewServices:
     set_final_version: SetFinalVersion
     subtractor: AudioSubtractor
     profiles: ProfilesPort
+    source_search: SourceSearchService | None = None
 
 
 def create_review_app(
@@ -433,6 +549,8 @@ def _register_routes(app: FastAPI, services: ReviewServices) -> None:
     _register_catalog_route(app, services.catalog)
     _register_audio_route(app, services.catalog)
     _register_subtraction_routes(app, services.subtractor)
+    if services.source_search is not None:
+        _register_source_catalog_routes(app, services.source_search)
 
 
 def _register_health_route(app: FastAPI) -> None:
@@ -1116,6 +1234,219 @@ def _workspace_schema(slug: str, workspace: Workspace) -> WorkspaceSchema:
         for track in workspace.tracks
     ]
     return WorkspaceSchema(slug=slug, name=workspace.name, tracks=tracks)
+
+
+def _register_source_catalog_routes(
+    app: FastAPI,
+    source_search: SourceSearchService,
+) -> None:
+    """Attach the source provider, search and album routes to `app`."""
+    _register_source_provider_routes(app, source_search)
+    _register_source_search_routes(app, source_search)
+    _register_source_album_routes(app, source_search)
+
+
+def _register_source_provider_routes(
+    app: FastAPI,
+    source_search: SourceSearchService,
+) -> None:
+    @app.get(
+        "/api/source-catalog/providers",
+        responses=SOURCE_CATALOG_ERROR_RESPONSES,
+    )
+    def list_source_providers(refresh: bool = False) -> SourceProvidersResponseSchema:
+        try:
+            return _source_providers_response(source_search.providers(refresh=refresh))
+        except SourceCatalogError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+
+
+def _register_source_search_routes(
+    app: FastAPI,
+    source_search: SourceSearchService,
+) -> None:
+    @app.get(
+        "/api/source-catalog/search",
+        responses=SOURCE_CATALOG_ERROR_RESPONSES,
+    )
+    def search_source_catalog(  # noqa: PLR0913, PLR0917
+        query: str,
+        kind: str = "album",
+        providers: str | None = None,
+        page: int = 0,
+        limit: int = 20,
+        refresh: bool = False,
+    ) -> SourceSearchResponseSchema:
+        if not query.strip():
+            raise HTTPException(status_code=400, detail="query is required")
+        try:
+            search_kind = SearchKind(kind)
+        except ValueError as error:
+            msg = "kind must be track, album or artist"
+            raise HTTPException(status_code=400, detail=msg) from error
+        if page < 0 or limit < 1 or limit > SOURCE_SEARCH_LIMIT:
+            raise HTTPException(status_code=400, detail="invalid page or limit")
+        provider_ids = tuple(item.strip() for item in (providers or "").split(",") if item.strip())
+        request = SourceSearchRequest(
+            query=query,
+            kind=search_kind.value,
+            providers=provider_ids,
+            page=page,
+            limit=limit,
+            refresh=refresh,
+        )
+        try:
+            provider_capabilities, report = source_search.search_with_providers(request)
+        except SourceCatalogError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+        return _source_search_response(provider_capabilities, report)
+
+
+def _register_source_album_routes(
+    app: FastAPI,
+    source_search: SourceSearchService,
+) -> None:
+    @app.get(
+        "/api/source-catalog/albums/{provider}/{album_id}",
+        responses=SOURCE_CATALOG_ERROR_RESPONSES,
+    )
+    def get_source_album(
+        provider: str,
+        album_id: str,
+        variant: str,
+    ) -> SourceAlbumSchema:
+        try:
+            album = source_search.album(provider=provider, album_id=album_id, variant=variant)
+        except SourceCatalogError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+        return _source_album_schema(album)
+
+
+def _source_providers_response(
+    providers: tuple[ProviderCapability, ...],
+) -> SourceProvidersResponseSchema:
+    return SourceProvidersResponseSchema(
+        providers=[_source_provider_schema(provider) for provider in providers]
+    )
+
+
+def _source_provider_schema(
+    provider: ProviderCapability,
+    search_reason: str | None = None,
+) -> SourceProviderSchema:
+    reason = provider.unavailable_reason()
+    status = provider.state.value
+    if not reason and search_reason:
+        reason = search_reason
+        status = "unavailable"
+    return SourceProviderSchema(
+        id=provider.id,
+        name=provider.name,
+        status=status,
+        reason=reason,
+        subscription=provider.subscription,
+        variants=list(provider.variants),
+        quality=list(provider.qualities),
+        roles={
+            role.value: ProviderRoleSchema(
+                available=provider.role_available(role),
+                reason=provider.role_reason(role),
+            )
+            for role in SourceRole
+        },
+    )
+
+
+def _source_search_response(
+    providers: tuple[ProviderCapability, ...],
+    report: SourceSearchReport,
+) -> SourceSearchResponseSchema:
+    search_reasons = {
+        status.id: status.reason
+        for status in report.providers
+        if status.status.value == "unavailable"
+    }
+    return SourceSearchResponseSchema(
+        providers=[
+            _source_provider_schema(
+                provider,
+                search_reason=search_reasons.get(provider.id),
+            )
+            for provider in providers
+        ],
+        results=[
+            SourceSearchCandidateSchema(
+                provider=item.provider,
+                kind=item.kind,
+                id=item.id,
+                title=item.title,
+                artists=list(item.artists),
+                album=item.album,
+                album_id=item.album_id,
+                upc=item.upc,
+                isrc=item.isrc,
+                track_count=item.track_count,
+                track_number=item.track_number,
+                duration_ms=item.duration_ms,
+                variant=item.variant,
+                role=item.role.value if item.role is not None else None,
+                quality=_source_quality_schema(item.quality),
+                url=item.url,
+            )
+            for item in report.results
+        ],
+    )
+
+
+def _source_album_schema(album: SourceAlbum) -> SourceAlbumSchema:
+    return SourceAlbumSchema(
+        provider=album.provider,
+        id=album.id,
+        title=album.title,
+        artist=album.artist,
+        upc=album.upc,
+        year=album.year,
+        cover_url=album.cover_url,
+        variant=album.variant,
+        role=_source_role_value(album.variant),
+        quality=_source_quality_schema(album.quality),
+        url=album.url,
+        tracks=[_source_album_track_schema(track) for track in album.tracks],
+    )
+
+
+def _source_album_track_schema(track: SourceAlbumTrack) -> SourceAlbumTrackSchema:
+    return SourceAlbumTrackSchema(
+        number=track.number,
+        disc=track.disc,
+        id=track.id,
+        title=track.title,
+        artists=list(track.artists),
+        duration_ms=track.duration_ms,
+        isrc=track.isrc,
+        explicit=track.explicit,
+        variant=track.variant,
+        role=_source_role_value(track.variant),
+        quality=_source_quality_schema(track.quality),
+        url=track.url,
+    )
+
+
+def _source_role_value(variant: str) -> str | None:
+    role = role_for_variant(variant)
+    return role.value if role is not None else None
+
+
+def _source_quality_schema(quality: SearchQuality | None) -> SourceQualitySchema | None:
+    if quality is None:
+        return None
+    return SourceQualitySchema(
+        format=quality.format,
+        bitrate=quality.bitrate,
+        sample_rate=quality.sample_rate,
+        bit_depth=quality.bit_depth,
+        codec=quality.codec,
+    )
 
 
 def _catalog_schema(found: ReviewCatalog) -> CatalogSchema:

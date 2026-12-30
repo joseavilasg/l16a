@@ -19,3 +19,14 @@ def test_subprocess_runner_streams_lines_and_keeps_output() -> None:
     assert lines == ["first", "second"]
     assert "first" in result.stdout
     assert "second" in result.stdout
+
+
+def test_subprocess_runner_times_out_captured_commands() -> None:
+    """A captured command that exceeds the timeout fails with a timeout status."""
+    result = SubprocessRunner(timeout=0.05).run(
+        [sys.executable, "-c", "import time; time.sleep(2)"],
+    )
+
+    assert result.returncode == 124
+    assert "timed out" in result.stderr
+    assert result.stdout == ""

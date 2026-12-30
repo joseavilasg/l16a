@@ -153,6 +153,36 @@
   border-bottom: var(--border-width) solid var(--color-border);
 }
 
+.coverTable th:first-child,
+.coverTable td:first-child {
+  width: 48px;
+  white-space: nowrap;
+}
+
+.coverTable th:nth-child(2),
+.coverTable td:nth-child(2) {
+  width: 36px;
+  white-space: nowrap;
+}
+
+.inWorkspace {
+  margin-left: 6px;
+  font-size: var(--text-sm);
+  color: var(--color-success);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  white-space: nowrap;
+  border: 0;
+  clip: rect(0, 0, 0, 0);
+}
+
 .roles {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));

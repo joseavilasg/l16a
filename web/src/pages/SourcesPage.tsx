@@ -1,257 +1,675 @@
-import { useState } from "react";
-import { providerTrackUrl } from "../lib/workspace";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type {
+  ReviewTrack,
+  SourceAlbum,
+  SourceProvider,
+  SourceQuality,
+  SourceSearchCandidate,
+  TrackSourceRole,
+  TrackSources,
+} from "../api/review";
+import { fetchSourceAlbum, saveTrackSources, searchSourceCatalog } from "../api/review";
+import {
+  type AlbumDetailRequest,
+  albumDetailKey,
+  buildReleaseTrackGroups,
+  collectProviderAlbums,
+  groupAlbumReleases,
+  groupingDetailRequests,
+  preferredVariant,
+  recommendedSources,
+  releaseDetailRequests,
+  sortCandidatesForRole,
+} from "../lib/sourceSearch";
 import styles from "./SourcesPage.module.css";
 import { useWorkspacePage } from "./useWorkspacePage";
 
-interface Candidate {
-  blocked?: string;
-  duration: string;
-  edition: string;
-  provider: string;
-  quality: string;
-}
-
-type Picks = [number | null, number | null, number | null];
-
-interface MockTrack {
-  candidates: [Candidate[], Candidate[], Candidate[]];
-  name: string;
-  picks: Picks;
-}
-
-interface Release {
-  meta: string;
-  name: string;
-  tracks: MockTrack[];
-}
-
-const STUDIO: Candidate[] = [
-  { duration: "2:55", edition: "Explicit", provider: "Tidal", quality: "FLAC 24/48" },
-  { duration: "2:55", edition: "Clean edit", provider: "Qobuz", quality: "FLAC 24/96" },
-  {
-    blocked: "Not available in your region",
-    duration: "2:55",
-    edition: "Explicit",
-    provider: "Amazon",
-    quality: "FLAC 24/48",
-  },
+const ROLES: { label: string; role: TrackSourceRole }[] = [
+  { label: "Studio", role: "studio" },
+  { label: "Dolby Atmos", role: "atmos" },
+  { label: "360RA", role: "360ra" },
 ];
 
-const ATMOS: Candidate[] = [
-  { duration: "2:55", edition: "Explicit", provider: "Tidal", quality: "E-AC-3 768 kbps" },
-  { duration: "3:02", edition: "Extended", provider: "Amazon", quality: "E-AC-3 768 kbps" },
-];
-
-const SONY360RA: Candidate[] = [
-  { duration: "2:55", edition: "Explicit", provider: "Amazon", quality: "360RA 768 kbps" },
-];
-
-const FULL: Picks = [0, 0, 0];
-
-function track(name: string, picks: Picks, atmos = true, ra = true): MockTrack {
-  return {
-    candidates: [STUDIO, atmos ? ATMOS : [], ra ? SONY360RA : []],
-    name,
-    picks,
-  };
+interface DraftTrack extends ReviewTrack {
+  candidates: SourceSearchCandidate[];
+  id: string;
+  sources: TrackSources;
 }
 
-const RELEASES: Release[] = [
-  {
-    meta: "Single · 2026",
-    name: "SaWaDiKa",
-    tracks: [track("SaWaDiKa", FULL)],
-  },
-  {
-    meta: "EP · 2026",
-    name: "PRESS PLAY",
-    tracks: [
-      track("SaWaDiKa", FULL),
-      track("V12", [0, 0, null], true, false),
-      track("Cobra", [0, null, 0]),
-      track("Tarantino", FULL),
-      track("Cut U Off", FULL),
-      track("Sweat", FULL),
-    ],
-  },
-  {
-    meta: "EP · 2026",
-    name: "PRESS PLAY · Deluxe (made-up example)",
-    tracks: [
-      ...["SaWaDiKa", "V12", "Cobra", "Tarantino", "Cut U Off", "Sweat"].map((name) =>
-        track(name, FULL),
-      ),
-      track("Bonus track A", [0, null, null], false, false),
-      track("Bonus track B", [0, 0, null], true, false),
-    ],
-  },
-];
-
-const PROVIDERS = ["Tidal", "Qobuz", "Amazon"] as const;
-const ROLES = ["Studio", "Dolby Atmos", "360RA"] as const;
-
-function roleState(trackItem: MockTrack, roleIndex: 0 | 1 | 2): "ok" | "amb" | "miss" {
-  const candidates = trackItem.candidates[roleIndex];
-  if (candidates.length === 0) {
-    return "miss";
-  }
-  return trackItem.picks[roleIndex] === null ? "amb" : "ok";
+function normalizeText(value: string): string {
+  return value.trim().toLowerCase();
 }
 
-function trackState(trackItem: MockTrack): "ok" | "amb" | "miss" {
-  const states = ([0, 1, 2] as const).map((index) => roleState(trackItem, index));
-  if (states.includes("amb")) {
-    return "amb";
+function formatDuration(durationMs: number): string {
+  if (durationMs <= 0) {
+    return "—";
   }
-  if (states.includes("miss")) {
-    return "miss";
-  }
-  return "ok";
+  const totalSeconds = Math.floor(durationMs / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes.toString()}:${seconds.toString().padStart(2, "0")}`;
 }
 
-function statusLabel(trackItem: MockTrack): { className: string; label: string } {
-  const state = trackState(trackItem);
-  if (state === "ok") {
-    return { className: styles.ok ?? "", label: "✓ Done" };
+function formatQuality(quality: SourceQuality | null): string {
+  if (!quality) {
+    return "";
   }
-  if (state === "amb") {
-    return { className: styles.warn ?? "", label: "Ambiguous" };
+  const format = quality.format.toUpperCase();
+  if (format === "FLAC") {
+    return `FLAC ${quality.bit_depth.toString()}/${quality.sample_rate.toString()}`;
+  }
+  if (quality.codec) {
+    return `${quality.codec} ${quality.bitrate.toString()} kbps`;
+  }
+  return format;
+}
+
+function providerDisplayName(providers: SourceProvider[], providerId: string): string {
+  const provider = providers.find((item) => item.id === providerId);
+  if (provider?.name) {
+    return provider.name;
+  }
+  return providerId.charAt(0).toUpperCase() + providerId.slice(1);
+}
+
+function currentSources(track: ReviewTrack): TrackSources {
+  const current: TrackSources = {};
+  for (const [key, source] of Object.entries(track.sources ?? {})) {
+    if (source) {
+      current[key as TrackSourceRole] = source;
+    }
+  }
+  return current;
+}
+
+interface AlbumDetailsResult {
+  loaded: Record<string, SourceAlbum>;
+  error: string | null;
+}
+
+async function fetchAlbumDetails(requests: AlbumDetailRequest[]): Promise<AlbumDetailsResult> {
+  const results = await Promise.all(
+    requests.map(async (request) => {
+      try {
+        const album = await fetchSourceAlbum(request.provider, request.id, request.variant);
+        return { album, error: null as string | null, request };
+      } catch (error) {
+        return {
+          album: null,
+          error: error instanceof Error ? error.message : "Could not load release details",
+          request,
+        };
+      }
+    }),
+  );
+  const loaded: Record<string, SourceAlbum> = {};
+  let firstError: string | null = null;
+  for (const result of results) {
+    if (result.album) {
+      loaded[albumDetailKey(result.request)] = result.album;
+    } else if (firstError === null) {
+      firstError = result.error;
+    }
+  }
+  return { error: firstError, loaded };
+}
+
+function roleState(
+  sources: TrackSources,
+  role: TrackSourceRole,
+  candidates: SourceSearchCandidate[],
+): { className: string; label: string } {
+  const source = sources[role];
+  if (source) {
+    return { className: styles.ok ?? "", label: "Matched" };
+  }
+  if (candidates.length > 0) {
+    return { className: styles.warn ?? "", label: "Ambiguous: choose one" };
   }
   return { className: styles.warn ?? "", label: "Missing" };
 }
 
-function initialWorkspaceTracks(): MockTrack[] {
-  const release = RELEASES[1];
-  if (!release) {
-    return [];
-  }
-  return release.tracks.slice(0, 5).map((item) => ({
-    ...item,
-    candidates: item.candidates.map((list) => [...list]) as [Candidate[], Candidate[], Candidate[]],
-    picks: [...item.picks] as Picks,
-  }));
-}
-
 export function SourcesPage() {
-  const { workspace } = useWorkspacePage();
-  const [query, setQuery] = useState("sawadika lisa");
-  const [found, setFound] = useState(true);
-  const [view, setView] = useState<"rel" | "track">("rel");
-  const [releaseIndex, setReleaseIndex] = useState(1);
-  const [workspaceTracks, setWorkspaceTracks] = useState<MockTrack[]>(initialWorkspaceTracks);
-  const [selectedTrackIndex, setSelectedTrackIndex] = useState(0);
-  const [offProviders, setOffProviders] = useState<Set<string>>(new Set());
-  const [skipped, setSkipped] = useState<Set<string>>(new Set());
-  const [removeArmed, setRemoveArmed] = useState<number | null>(null);
+  const { workspace, workspaceSlug, selectedTrack, selectTrack, updateWorkspace } =
+    useWorkspacePage();
+  const [providers, setProviders] = useState<SourceProvider[]>([]);
+  const [disabledProviders, setDisabledProviders] = useState<Set<string>>(new Set());
+  const [query, setQuery] = useState("");
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [albumCandidates, setAlbumCandidates] = useState<SourceSearchCandidate[]>([]);
+  const [groupingDetails, setGroupingDetails] = useState<Record<string, SourceAlbum>>({});
+  const [albumDetails, setAlbumDetails] = useState<Record<string, SourceAlbum>>({});
+  const [searchDone, setSearchDone] = useState(false);
+  const [selectedReleaseKey, setSelectedReleaseKey] = useState<string | null>(null);
+  const [skippedRows, setSkippedRows] = useState<Set<string>>(new Set());
+  const [savingRole, setSavingRole] = useState<TrackSourceRole | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [releaseLoading, setReleaseLoading] = useState(false);
+  const [draftTracks, setDraftTracks] = useState<DraftTrack[]>([]);
+  const [selectedDraftId, setSelectedDraftId] = useState<string | null>(null);
+  const albumDetailsRef = useRef<Record<string, SourceAlbum>>({});
+  const pendingDetailsRef = useRef(new Map<string, Promise<string | null>>());
+  const searchGenerationRef = useRef(0);
+
+  const applyAlbumDetails = useCallback(
+    (loaded: Record<string, SourceAlbum>, generation: number) => {
+      if (generation !== searchGenerationRef.current) {
+        return;
+      }
+      if (Object.keys(loaded).length === 0) {
+        return;
+      }
+      albumDetailsRef.current = { ...albumDetailsRef.current, ...loaded };
+      setAlbumDetails((current) => {
+        const hasNew = Object.keys(loaded).some((key) => !current[key]);
+        return hasNew ? { ...current, ...loaded } : current;
+      });
+    },
+    [],
+  );
+
+  const requestAlbumDetails = useCallback(
+    async (requests: AlbumDetailRequest[], generation: number): Promise<string | null> => {
+      const fresh: AlbumDetailRequest[] = [];
+      const waiters: Promise<string | null>[] = [];
+      for (const request of requests) {
+        const key = albumDetailKey(request);
+        if (albumDetailsRef.current[key]) {
+          continue;
+        }
+        const pendingKey = `${generation.toString()}:${key}`;
+        const pending = pendingDetailsRef.current.get(pendingKey);
+        if (pending) {
+          waiters.push(pending);
+          continue;
+        }
+        fresh.push(request);
+      }
+      if (fresh.length > 0) {
+        const batchPromise = (async (): Promise<string | null> => {
+          try {
+            const result = await fetchAlbumDetails(fresh);
+            if (generation !== searchGenerationRef.current) {
+              return null;
+            }
+            applyAlbumDetails(result.loaded, generation);
+            return result.error;
+          } catch (error) {
+            return error instanceof Error ? error.message : "Could not load release details";
+          } finally {
+            for (const request of fresh) {
+              pendingDetailsRef.current.delete(
+                `${generation.toString()}:${albumDetailKey(request)}`,
+              );
+            }
+          }
+        })();
+        for (const request of fresh) {
+          pendingDetailsRef.current.set(
+            `${generation.toString()}:${albumDetailKey(request)}`,
+            batchPromise,
+          );
+        }
+        waiters.push(batchPromise);
+      }
+      const errors = await Promise.all(waiters);
+      return errors.find((error) => error !== null) ?? null;
+    },
+    [applyAlbumDetails],
+  );
+
+  const runSearch = useCallback(
+    async (searchQuery: string, refresh = false) => {
+      const trimmed = searchQuery.trim();
+      if (!trimmed) {
+        return;
+      }
+      setSearching(true);
+      setSearchError(null);
+      setSearchDone(true);
+      setDetailError(null);
+      setSelectedReleaseKey(null);
+      setSelectedDraftId(null);
+      setSkippedRows(new Set());
+      searchGenerationRef.current += 1;
+      const generation = searchGenerationRef.current;
+      pendingDetailsRef.current.clear();
+      try {
+        const response = await searchSourceCatalog(trimmed, { kind: "album", refresh });
+        setProviders(response.providers);
+        const albums = collectProviderAlbums(response.results);
+        const groupingRefs = groupingDetailRequests(albums);
+        const matchingRefs = albums
+          .filter((album) =>
+            (workspace?.tracks ?? []).some((track) => {
+              const albumTitle = normalizeText(album.title);
+              return (
+                albumTitle === normalizeText(track.album) ||
+                albumTitle === normalizeText(track.title)
+              );
+            }),
+          )
+          .flatMap((album) =>
+            album.variants.map((variant) => ({
+              id: album.id,
+              provider: album.provider,
+              variant: variant.variant || "STANDARD",
+            })),
+          );
+        const requestMap = new Map<string, AlbumDetailRequest>();
+        for (const request of [...groupingRefs, ...matchingRefs]) {
+          requestMap.set(albumDetailKey(request), request);
+        }
+        let loadedDetails: Record<string, SourceAlbum> = {};
+        if (requestMap.size > 0) {
+          const result = await fetchAlbumDetails([...requestMap.values()]);
+          loadedDetails = result.loaded;
+          if (result.error) {
+            setDetailError(result.error);
+          }
+        }
+        albumDetailsRef.current = loadedDetails;
+        const groupedReleases = groupAlbumReleases(albums, loadedDetails);
+        setGroupingDetails(loadedDetails);
+        setAlbumDetails(loadedDetails);
+        setAlbumCandidates(response.results);
+        const prefetched = new Set<string>();
+        for (const release of groupedReleases) {
+          const missing = releaseDetailRequests(release).filter((request) => {
+            const key = albumDetailKey(request);
+            if (loadedDetails[key] || prefetched.has(key)) {
+              return false;
+            }
+            prefetched.add(key);
+            return true;
+          });
+          if (missing.length > 0) {
+            void requestAlbumDetails(missing, generation);
+          }
+        }
+      } catch (error) {
+        albumDetailsRef.current = {};
+        setProviders([]);
+        setAlbumCandidates([]);
+        setGroupingDetails({});
+        setAlbumDetails({});
+        setSearchError(error instanceof Error ? error.message : "Search failed");
+      } finally {
+        setSearching(false);
+      }
+    },
+    [requestAlbumDetails, workspace],
+  );
+
+  const submitSearch = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (searching) {
+      return;
+    }
+    void runSearch(query);
+  };
+
+  const retry = () => {
+    if (query.trim()) {
+      void runSearch(query, true);
+    }
+  };
+
+  const clearSearch = () => {
+    searchGenerationRef.current += 1;
+    pendingDetailsRef.current.clear();
+    albumDetailsRef.current = {};
+    setQuery("");
+    setProviders([]);
+    setAlbumCandidates([]);
+    setGroupingDetails({});
+    setAlbumDetails({});
+    setSearchError(null);
+    setDetailError(null);
+    setSearchDone(false);
+    setSelectedReleaseKey(null);
+    setSelectedDraftId(null);
+    setSkippedRows(new Set());
+  };
+
+  const releases = useMemo(() => {
+    const visible = albumCandidates.filter((item) => !disabledProviders.has(item.provider));
+    return groupAlbumReleases(collectProviderAlbums(visible), groupingDetails);
+  }, [albumCandidates, disabledProviders, groupingDetails]);
+
+  const selectedRelease = releases.find((release) => release.key === selectedReleaseKey) ?? null;
+
+  useEffect(() => {
+    if (!selectedRelease) {
+      setReleaseLoading(false);
+      return;
+    }
+    const missing = releaseDetailRequests(selectedRelease).filter(
+      (request) => !albumDetails[albumDetailKey(request)],
+    );
+    if (missing.length === 0) {
+      setReleaseLoading(false);
+      return;
+    }
+    let cancelled = false;
+    const generation = searchGenerationRef.current;
+    setReleaseLoading(true);
+    setDetailError(null);
+    void requestAlbumDetails(missing, generation)
+      .then((error) => {
+        if (!cancelled && generation === searchGenerationRef.current && error) {
+          setDetailError(error);
+        }
+      })
+      .finally(() => {
+        if (!cancelled && generation === searchGenerationRef.current) {
+          setReleaseLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [albumDetails, requestAlbumDetails, selectedRelease]);
+
+  const selectedReleaseRows = useMemo(() => {
+    if (!selectedRelease) {
+      return [];
+    }
+    const existingTitles = new Set(
+      [...(workspace?.tracks ?? []), ...draftTracks].map((track) => normalizeText(track.title)),
+    );
+    return buildReleaseTrackGroups(selectedRelease, albumDetails).map((row) => ({
+      ...row,
+      alreadyInWorkspace: existingTitles.has(normalizeText(row.title)),
+      selectionKey: `${selectedRelease.key}:${row.key}`,
+    }));
+  }, [albumDetails, draftTracks, selectedRelease, workspace]);
+
+  const loadedTrackCandidates = useMemo(() => {
+    const byTitle = new Map<string, SourceSearchCandidate[]>();
+    for (const release of releases) {
+      for (const row of buildReleaseTrackGroups(release, albumDetails)) {
+        const titleKey = normalizeText(row.title);
+        const list = byTitle.get(titleKey) ?? [];
+        for (const candidate of row.candidates) {
+          const candidateKey = [
+            candidate.provider,
+            candidate.id,
+            candidate.role ?? "",
+            normalizeText(candidate.variant),
+          ].join("|");
+          if (
+            !list.some(
+              (existing) =>
+                [
+                  existing.provider,
+                  existing.id,
+                  existing.role ?? "",
+                  normalizeText(existing.variant),
+                ].join("|") === candidateKey,
+            )
+          ) {
+            list.push(candidate);
+          }
+        }
+        byTitle.set(titleKey, list);
+      }
+    }
+    return byTitle;
+  }, [albumDetails, releases]);
+
+  const selectedDraft = draftTracks.find((draft) => draft.id === selectedDraftId) ?? null;
+
+  const saveCandidate = async (
+    track: ReviewTrack,
+    role: TrackSourceRole,
+    candidate: SourceSearchCandidate,
+  ) => {
+    setSavingRole(role);
+    setSaveError(null);
+    try {
+      const next = currentSources(track);
+      next[role] = { id: candidate.id, provider: candidate.provider };
+      const updated = await saveTrackSources(workspaceSlug, track.number, next);
+      updateWorkspace(updated);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "Could not save source");
+    } finally {
+      setSavingRole(null);
+    }
+  };
+
+  const selectDraftCandidate = (
+    draftId: string,
+    role: TrackSourceRole,
+    candidate: SourceSearchCandidate,
+  ) => {
+    setDraftTracks((current) =>
+      current.map((draft) =>
+        draft.id === draftId
+          ? {
+              ...draft,
+              sources: {
+                ...draft.sources,
+                [role]: { id: candidate.id, provider: candidate.provider },
+              },
+            }
+          : draft,
+      ),
+    );
+  };
+
+  const addSelectedTracks = () => {
+    if (!selectedRelease) {
+      return;
+    }
+    const additions = selectedReleaseRows.filter(
+      (row) => !row.alreadyInWorkspace && !skippedRows.has(row.selectionKey),
+    );
+    if (additions.length === 0) {
+      return;
+    }
+    const firstAlbum = selectedRelease.albums[0];
+    const firstDetail = firstAlbum
+      ? albumDetails[
+          albumDetailKey({
+            id: firstAlbum.id,
+            provider: firstAlbum.provider,
+            variant: preferredVariant(firstAlbum),
+          })
+        ]
+      : undefined;
+    const artist = selectedRelease.artist || additions[0]?.artists[0] || "Unknown artist";
+    const year = firstDetail?.year ?? new Date().getFullYear();
+    const cover = firstDetail?.cover_url ?? "";
+    const firstNumber =
+      Math.max(
+        0,
+        ...(workspace?.tracks ?? []).map((track) => track.number),
+        ...draftTracks.map((track) => track.number),
+      ) + 1;
+    const created: DraftTrack[] = additions.map((row, index) => {
+      const number = firstNumber + index;
+      return {
+        album: selectedRelease.album,
+        artist: row.artists.join(", ") || artist,
+        audiost_project: `${number.toString().padStart(2, "0")}. ${artist} - ${row.title}`,
+        candidates: row.candidates,
+        cover,
+        id: `draft-${number.toString()}-${normalizeText(row.title)}`,
+        number,
+        sources: recommendedSources(row.candidates),
+        title: row.title,
+        versions: [],
+        year,
+      };
+    });
+    setDraftTracks((current) => [...current, ...created]);
+    setSelectedDraftId(created[0]?.id ?? null);
+    setSelectedReleaseKey(null);
+  };
 
   if (!workspace) {
     return null;
   }
 
-  const release = RELEASES[releaseIndex] ?? RELEASES[1];
-  const showingTrack = !found || view === "track";
-  const selectedTrack = workspaceTracks[selectedTrackIndex] ?? workspaceTracks[0] ?? null;
-  const hasTrack = (name: string) => workspaceTracks.some((item) => item.name === name);
-  const addable = release
-    ? release.tracks.filter((item) => !hasTrack(item.name) && !skipped.has(item.name))
-    : [];
-
-  const addTracks = (items: MockTrack[]) => {
-    setWorkspaceTracks((current) => {
-      const next = [...current];
-      for (const item of items) {
-        if (!next.some((entry) => entry.name === item.name)) {
-          next.push(item);
-        }
-      }
-      return next;
-    });
-  };
-
-  const selectCandidate = (roleIndex: 0 | 1 | 2, candidateIndex: number) => {
-    if (!selectedTrack) {
-      return;
-    }
-    setWorkspaceTracks((current) =>
-      current.map((item, index) => {
-        if (index !== selectedTrackIndex) {
-          return item;
-        }
-        const picks: Picks = [...item.picks] as Picks;
-        picks[roleIndex] = candidateIndex;
-        return { ...item, picks };
-      }),
+  const renderProviderBar = () => {
+    return (
+      <div className={styles.batchBar}>
+        {providers.map((provider) => {
+          if (provider.status === "unavailable") {
+            return (
+              <span className={styles.warn} key={provider.id} title={provider.reason}>
+                {provider.name} ✕
+              </span>
+            );
+          }
+          const enabled = !disabledProviders.has(provider.id);
+          return (
+            <button
+              aria-pressed={enabled}
+              className={`${styles.providerButton} ${enabled ? styles.providerOn : ""}`}
+              key={provider.id}
+              onClick={() =>
+                setDisabledProviders((current) => {
+                  const next = new Set(current);
+                  if (next.has(provider.id)) {
+                    next.delete(provider.id);
+                  } else {
+                    next.add(provider.id);
+                  }
+                  return next;
+                })
+              }
+              title={`${provider.name} · ${provider.subscription || "account"}`}
+              type="button"
+            >
+              {provider.name} {enabled ? "✓" : "off"}
+            </button>
+          );
+        })}
+        {providers.some((provider) => provider.status === "unavailable") || searchError ? (
+          <>
+            {searchError ? <span className={styles.warn}>{searchError}</span> : null}
+            <button onClick={retry} type="button">
+              Retry
+            </button>
+          </>
+        ) : null}
+        {searchDone ? (
+          <button onClick={clearSearch} type="button">
+            Clear search
+          </button>
+        ) : null}
+      </div>
     );
   };
 
-  const removeTrack = (index: number) => {
-    if (removeArmed === index) {
-      setWorkspaceTracks((current) => current.filter((_, itemIndex) => itemIndex !== index));
-      setSelectedTrackIndex((current) => Math.max(0, current > index ? current - 1 : current));
-      setRemoveArmed(null);
-      return;
-    }
-    setRemoveArmed(index);
-  };
-
   const renderRelease = () => {
-    if (!release) {
-      return null;
+    if (!selectedRelease) {
+      return <div className={styles.emptyState}>Open a release to see its tracks.</div>;
     }
+    if (releaseLoading) {
+      return <div className={styles.emptyState}>Loading release…</div>;
+    }
+    const rows = selectedReleaseRows;
+    const selectableRows = rows.filter((row) => !row.alreadyInWorkspace);
+    const allSelected =
+      selectableRows.length > 0 &&
+      selectableRows.every((row) => !skippedRows.has(row.selectionKey));
+    const addableCount = selectableRows.filter((row) => !skippedRows.has(row.selectionKey)).length;
+    const toggleRow = (selectionKey: string) => {
+      setSkippedRows((current) => {
+        const next = new Set(current);
+        if (next.has(selectionKey)) {
+          next.delete(selectionKey);
+        } else {
+          next.add(selectionKey);
+        }
+        return next;
+      });
+    };
+    const toggleAll = () => {
+      setSkippedRows((current) => {
+        const next = new Set(current);
+        for (const row of selectableRows) {
+          if (allSelected) {
+            next.add(row.selectionKey);
+          } else {
+            next.delete(row.selectionKey);
+          }
+        }
+        return next;
+      });
+    };
     return (
       <>
-        <h4>{release.name}</h4>
+        <h4>{selectedRelease.album}</h4>
+        {detailError ? <p className={styles.warn}>{detailError}</p> : null}
         <p className={styles.muted}>
-          {release.meta} · {release.tracks.length} tracks · Tidal, Qobuz, Amazon
+          {selectedRelease.providers
+            .map((provider) => providerDisplayName(providers, provider))
+            .join(" · ")}
+          {" · "}
+          {rows.length} {rows.length === 1 ? "track" : "tracks"}
         </p>
         <div className={styles.scroll}>
           <table className={styles.coverTable}>
             <thead>
               <tr>
-                <th />
+                <th>#</th>
+                <th>
+                  <input
+                    aria-label="Select all"
+                    checked={allSelected}
+                    disabled={selectableRows.length === 0}
+                    onChange={toggleAll}
+                    type="checkbox"
+                  />
+                </th>
                 <th>Track</th>
-                {ROLES.map((role) => (
-                  <th key={role}>{role}</th>
+                {ROLES.map(({ label, role }) => (
+                  <th key={role}>{label}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {release.tracks.map((item) => {
-                const inWorkspace = hasTrack(item.name);
+              {rows.map((row) => {
+                const included = row.alreadyInWorkspace || !skippedRows.has(row.selectionKey);
                 return (
-                  <tr key={item.name}>
+                  <tr key={row.key}>
+                    <td>{row.trackNumber > 0 ? row.trackNumber : "—"}</td>
                     <td>
                       <input
-                        aria-label={`Include ${item.name}`}
-                        checked={inWorkspace || !skipped.has(item.name)}
-                        disabled={inWorkspace}
-                        onChange={(event) => {
-                          setSkipped((current) => {
-                            const next = new Set(current);
-                            if (event.target.checked) {
-                              next.delete(item.name);
-                            } else {
-                              next.add(item.name);
-                            }
-                            return next;
-                          });
-                        }}
+                        aria-label={`Include ${row.title}`}
+                        checked={included}
+                        disabled={row.alreadyInWorkspace}
+                        onChange={() => toggleRow(row.selectionKey)}
                         type="checkbox"
                       />
                     </td>
                     <td>
-                      <b>{item.name}</b>
-                      {inWorkspace ? <small className={styles.ok}> in workspace</small> : null}
+                      <b>{row.title}</b>
+                      {row.alreadyInWorkspace ? (
+                        <small className={styles.inWorkspace}>in workspace</small>
+                      ) : null}
+                      {row.artists.length > 0 ? (
+                        <small className={styles.sub}>{row.artists.join(", ")}</small>
+                      ) : null}
                     </td>
-                    {item.candidates.map((list, roleIndex) => (
-                      <td key={ROLES[roleIndex]}>
-                        {list.length > 0 ? (
-                          <b className={styles.ok}>✓</b>
-                        ) : (
-                          <span className={styles.no}>–</span>
-                        )}
-                      </td>
-                    ))}
+                    {ROLES.map(({ label, role }) => {
+                      const available = row.roles.has(role);
+                      return (
+                        <td
+                          aria-label={available ? `${label} available` : `${label} missing`}
+                          key={role}
+                        >
+                          {available ? "✓" : "—"}
+                        </td>
+                      );
+                    })}
                   </tr>
                 );
               })}
@@ -261,11 +679,11 @@ export function SourcesPage() {
         <div className={styles.batchBar}>
           <button
             className={styles.redButton}
-            disabled={addable.length === 0}
-            onClick={() => addTracks(addable)}
+            disabled={addableCount === 0}
+            onClick={addSelectedTracks}
             type="button"
           >
-            Add {addable.length} track{addable.length === 1 ? "" : "s"}
+            Add {addableCount} track{addableCount === 1 ? "" : "s"}
           </button>
           <span className={styles.no}>– means that format was not found for this edition.</span>
         </div>
@@ -273,79 +691,94 @@ export function SourcesPage() {
     );
   };
 
-  const renderDetail = () => {
-    if (!selectedTrack) {
-      return <div className={styles.emptyState}>Open a release to see its tracks.</div>;
-    }
-    const studioPick = selectedTrack.candidates[0][selectedTrack.picks[0] ?? -1];
-    const baseDuration = studioPick?.duration ?? "2:55";
+  const renderTrackDetail = (
+    detailId: string,
+    title: string,
+    candidates: SourceSearchCandidate[],
+    sources: TrackSources,
+    saving: TrackSourceRole | null,
+    error: string | null,
+    onSelect: (role: TrackSourceRole, candidate: SourceSearchCandidate) => void,
+  ) => {
+    const studioCandidates = sortCandidatesForRole(candidates, "studio");
+    const studioSaved = sources.studio;
+    const selectedStudio = studioCandidates.find(
+      (candidate) =>
+        studioSaved !== undefined &&
+        candidate.provider === studioSaved.provider &&
+        candidate.id === studioSaved.id,
+    );
+    const baseDuration = selectedStudio?.duration_ms ?? studioCandidates[0]?.duration_ms ?? 0;
     return (
       <>
-        <h4>{selectedTrack.name}</h4>
+        <h4>{title}</h4>
+        {error ? <p className={styles.warn}>{error}</p> : null}
         <div className={styles.roles}>
-          {ROLES.map((role, roleIndex) => {
-            const roleIdx = roleIndex as 0 | 1 | 2;
-            const list = selectedTrack.candidates[roleIdx]
-              .map((candidate, index) => ({ candidate, index }))
-              .filter(({ candidate }) => !offProviders.has(candidate.provider));
-            const pickIndex = selectedTrack.picks[roleIdx];
-            const pick =
-              pickIndex === null ? undefined : selectedTrack.candidates[roleIdx][pickIndex];
-            const state = roleState(selectedTrack, roleIdx);
-            const stateClass =
-              state === "miss" ? styles.warn : state === "amb" ? styles.warn : styles.ok;
-            const stateText =
-              selectedTrack.candidates[roleIdx].length === 0
-                ? "Missing"
-                : pickIndex === null
-                  ? "Ambiguous: choose one"
-                  : "Matched";
+          {ROLES.map(({ label, role }) => {
+            const roleCandidates = sortCandidatesForRole(candidates, role);
+            const selected = sources[role];
+            const state = roleState(sources, role, roleCandidates);
             return (
               <section key={role}>
-                <h2 className={styles.roleHeader}>{role}</h2>
-                <p className={`${styles.state} ${stateClass}`}>{stateText}</p>
-                {pick && roleIndex > 0 && pick.duration !== baseDuration ? (
-                  <p className={styles.alert}>
-                    ⚠ {pick.duration} vs Studio {baseDuration}. Subtractions may not line up.
+                <h2 className={styles.roleHeader}>{label}</h2>
+                <p className={`${styles.state} ${state.className}`}>{state.label}</p>
+                {selected ? (
+                  <p className={styles.muted}>
+                    Current: {providerDisplayName(providers, selected.provider)} · {selected.id}
                   </p>
                 ) : null}
-                {list.length === 0 ? (
+                {roleCandidates.length === 0 ? (
                   <p className={styles.no}>Nothing from the selected providers</p>
                 ) : (
-                  list.map(({ candidate, index }) => {
-                    const selected = pickIndex === index;
-                    const url = providerTrackUrl(candidate.provider.toLowerCase(), "track");
+                  roleCandidates.map((candidate, index) => {
+                    const isSelected =
+                      selected?.provider === candidate.provider && selected?.id === candidate.id;
+                    const mismatch =
+                      role !== "studio" &&
+                      baseDuration > 0 &&
+                      candidate.duration_ms > 0 &&
+                      Math.abs(candidate.duration_ms - baseDuration) > 500;
                     return (
-                      <label
-                        className={`${styles.card} ${selected ? styles.cardSelected : ""} ${candidate.blocked ? styles.blocked : ""}`}
-                        key={`${candidate.provider}-${index.toString()}`}
+                      <div
+                        key={`${role}-${candidate.provider}-${candidate.id}-${candidate.variant}`}
                       >
-                        <input
-                          checked={selected}
-                          disabled={Boolean(candidate.blocked)}
-                          name={`role-${roleIdx}-${selectedTrack.name}`}
-                          onChange={() => selectCandidate(roleIdx, index)}
-                          type="radio"
-                        />
-                        <span>
-                          <b>{candidate.provider}</b>
-                          {index === 0 && !candidate.blocked ? <em>Suggested</em> : null}
-                          <small>{candidate.quality}</small>
-                          <small>
-                            {candidate.edition} · {candidate.duration}
-                          </small>
-                          {candidate.blocked ? (
-                            <small className={styles.warn}>{candidate.blocked}</small>
-                          ) : null}
-                        </span>
-                        <a
-                          aria-label={`Open ${candidate.provider} page`}
-                          href={url ?? "#"}
-                          onClick={(event) => event.preventDefault()}
+                        <label
+                          className={`${styles.card} ${isSelected ? styles.cardSelected : ""}`}
                         >
-                          ↗
-                        </a>
-                      </label>
+                          <input
+                            checked={isSelected}
+                            disabled={saving !== null}
+                            name={`role-${role}-${detailId}`}
+                            onChange={() => onSelect(role, candidate)}
+                            type="radio"
+                          />
+                          <span>
+                            <b>{providerDisplayName(providers, candidate.provider)}</b>
+                            {index === 0 ? <em>Suggested</em> : null}
+                            <small>{candidate.title}</small>
+                            <small>{formatQuality(candidate.quality) || candidate.variant}</small>
+                            <small>
+                              {candidate.variant} · {formatDuration(candidate.duration_ms)}
+                            </small>
+                          </span>
+                          {candidate.url ? (
+                            <a
+                              aria-label={`Open ${candidate.provider} page`}
+                              href={candidate.url}
+                              rel="noreferrer"
+                              target="_blank"
+                            >
+                              ↗
+                            </a>
+                          ) : null}
+                        </label>
+                        {mismatch ? (
+                          <p className={styles.alert}>
+                            ⚠ {formatDuration(candidate.duration_ms)} vs Studio{" "}
+                            {formatDuration(baseDuration)}. Subtractions may not line up.
+                          </p>
+                        ) : null}
+                      </div>
                     );
                   })
                 )}
@@ -357,135 +790,168 @@ export function SourcesPage() {
     );
   };
 
+  const renderDetail = () => {
+    if (selectedRelease) {
+      return renderRelease();
+    }
+    if (selectedDraft) {
+      return renderTrackDetail(
+        `draft-${selectedDraft.id}`,
+        selectedDraft.title,
+        selectedDraft.candidates,
+        selectedDraft.sources,
+        null,
+        null,
+        (role, candidate) => selectDraftCandidate(selectedDraft.id, role, candidate),
+      );
+    }
+    if (selectedTrack) {
+      return renderTrackDetail(
+        `track-${selectedTrack.number.toString()}`,
+        selectedTrack.title,
+        loadedTrackCandidates.get(normalizeText(selectedTrack.title)) ?? [],
+        currentSources(selectedTrack),
+        savingRole,
+        saveError,
+        (role, candidate) => {
+          void saveCandidate(selectedTrack, role, candidate);
+        },
+      );
+    }
+    return <div className={styles.emptyState}>Open a track to see its candidates.</div>;
+  };
+
+  const workspaceTrackCount = workspace.tracks.length + draftTracks.length;
+
   return (
     <>
-      <div className={styles.find}>
+      <form className={styles.find} onSubmit={submitSearch}>
         <input
           aria-label="Search"
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search a song, album or playlist. Try: sawadika lisa"
+          placeholder="Search a song or album"
           value={query}
         />
-        <button className={styles.redButton} onClick={() => setFound(true)} type="button">
-          Search
+        <button className={styles.redButton} disabled={searching} type="submit">
+          {searching ? "Searching…" : "Search"}
         </button>
-      </div>
-      {found ? (
-        <div className={styles.batchBar}>
-          {PROVIDERS.map((provider) => {
-            const enabled = !offProviders.has(provider);
-            return (
-              <button
-                aria-pressed={enabled}
-                className={`${styles.providerButton} ${enabled ? styles.providerOn : ""}`}
-                key={provider}
-                onClick={() =>
-                  setOffProviders((current) => {
-                    const next = new Set(current);
-                    if (next.has(provider)) {
-                      next.delete(provider);
-                    } else {
-                      next.add(provider);
-                    }
-                    return next;
-                  })
-                }
-                type="button"
-              >
-                {provider} {enabled ? "✓" : "off"}
-              </button>
-            );
-          })}
-          <span className={styles.warn}>Deezer ✕ timed out</span>
-          <button type="button">Retry</button>
-          <button
-            onClick={() => {
-              setFound(false);
-              setQuery("");
-            }}
-            type="button"
-          >
-            Clear search
-          </button>
-        </div>
-      ) : null}
-      {found || workspaceTracks.length > 0 ? (
-        <div className={styles.two}>
-          <section>
-            {found ? (
-              <>
-                <h2 className={styles.roleHeader}>Results</h2>
-                {RELEASES.map((item, index) => {
-                  const added = item.tracks.filter((entry) => hasTrack(entry.name)).length;
-                  return (
-                    <button
-                      className={`${styles.act} ${view === "rel" && releaseIndex === index ? styles.actCurrent : ""}`}
-                      key={item.name}
-                      onClick={() => {
-                        setView("rel");
-                        setReleaseIndex(index);
-                      }}
-                      type="button"
-                    >
-                      <span>
-                        {item.name}
-                        <small className={styles.sub}>{item.meta} · Tidal, Qobuz, Amazon</small>
-                      </span>
-                      <small>
-                        {added}/{item.tracks.length} added ›
-                      </small>
-                    </button>
-                  );
-                })}
-              </>
-            ) : null}
-            <h2 className={styles.workspaceListTitle}>
-              In this workspace · {workspaceTracks.length}
-            </h2>
-            {workspaceTracks.length === 0 ? (
-              <p className={styles.no}>Nothing added yet</p>
-            ) : (
-              workspaceTracks.map((item, index) => {
-                const status = statusLabel(item);
-                return (
-                  <div
-                    className={`${styles.mine} ${showingTrack && selectedTrackIndex === index ? styles.mineCurrent : ""}`}
-                    key={`${item.name}-${index.toString()}`}
-                  >
-                    <button
-                      aria-current={
-                        showingTrack && selectedTrackIndex === index ? "true" : undefined
-                      }
-                      aria-label={`Open ${item.name}`}
-                      className={styles.act}
-                      onClick={() => {
-                        setView("track");
-                        setSelectedTrackIndex(index);
-                        setRemoveArmed(null);
-                      }}
-                      type="button"
-                    >
-                      {item.name}
-                      <small className={status.className}>{status.label}</small>
-                    </button>
-                    <button
-                      aria-label={`Remove ${item.name} from workspace`}
-                      onClick={() => removeTrack(index)}
-                      type="button"
-                    >
-                      {removeArmed === index ? "Remove?" : "×"}
-                    </button>
-                  </div>
-                );
-              })
-            )}
-          </section>
-          <section className={styles.detail}>
-            {showingTrack ? renderDetail() : renderRelease()}
-          </section>
-        </div>
-      ) : (
-        <div className={styles.emptyState}>Search results from all providers appear here.</div>
+      </form>
+      {searching ? null : (
+        <>
+          {searchDone ? renderProviderBar() : null}
+          {searchDone || workspace.tracks.length > 0 || draftTracks.length > 0 ? (
+            <div className={styles.two}>
+              <section>
+                {searchDone ? (
+                  <>
+                    <h2 className={styles.roleHeader}>Results</h2>
+                    {releases.length === 0 && !searching ? (
+                      <p className={styles.no}>No results for this search.</p>
+                    ) : null}
+                    {releases.map((release) => {
+                      const releaseTrackCount = Math.max(
+                        release.trackCount,
+                        buildReleaseTrackGroups(release, albumDetails).length,
+                      );
+                      const candidateCount = release.albums.reduce(
+                        (total, album) => total + album.variants.length,
+                        0,
+                      );
+                      const providerNames = release.providers
+                        .map((provider) => providerDisplayName(providers, provider))
+                        .join(" · ");
+                      return (
+                        <button
+                          className={`${styles.act} ${selectedReleaseKey === release.key ? styles.actCurrent : ""}`}
+                          key={release.key}
+                          onClick={() => {
+                            setSelectedReleaseKey(release.key);
+                            setSelectedDraftId(null);
+                          }}
+                          type="button"
+                        >
+                          <span>
+                            {release.album}
+                            <small className={styles.sub}>
+                              {providerNames}
+                              {providerNames ? " · " : ""}
+                              {releaseTrackCount} {releaseTrackCount === 1 ? "track" : "tracks"}
+                              {" · "}
+                              {candidateCount} {candidateCount === 1 ? "candidate" : "candidates"}
+                            </small>
+                          </span>
+                          <small>›</small>
+                        </button>
+                      );
+                    })}
+                  </>
+                ) : null}
+                <h2 className={styles.workspaceListTitle}>
+                  In this workspace · {workspaceTrackCount}
+                </h2>
+                {workspaceTrackCount === 0 ? (
+                  <p className={styles.no}>Nothing added yet</p>
+                ) : (
+                  <>
+                    {workspace.tracks.map((track) => {
+                      const active =
+                        selectedTrack?.number === track.number &&
+                        !selectedRelease &&
+                        selectedDraftId === null;
+                      return (
+                        <div
+                          className={`${styles.mine} ${active ? styles.mineCurrent : ""}`}
+                          key={`track-${track.number.toString()}`}
+                        >
+                          <button
+                            aria-current={active ? "true" : undefined}
+                            aria-label={`Open ${track.title}`}
+                            className={styles.act}
+                            onClick={() => {
+                              setSelectedReleaseKey(null);
+                              setSelectedDraftId(null);
+                              selectTrack(track.number);
+                            }}
+                            type="button"
+                          >
+                            {track.title}
+                            <small>{Object.keys(track.sources ?? {}).length}/3 sources</small>
+                          </button>
+                        </div>
+                      );
+                    })}
+                    {draftTracks.map((draft) => {
+                      const active = selectedDraftId === draft.id && !selectedRelease;
+                      return (
+                        <div
+                          className={`${styles.mine} ${active ? styles.mineCurrent : ""}`}
+                          key={draft.id}
+                        >
+                          <button
+                            aria-current={active ? "true" : undefined}
+                            aria-label={`Open ${draft.title}`}
+                            className={styles.act}
+                            onClick={() => {
+                              setSelectedReleaseKey(null);
+                              setSelectedDraftId(draft.id);
+                            }}
+                            type="button"
+                          >
+                            {draft.title}
+                            <small>{Object.keys(draft.sources).length}/3 sources</small>
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </>
+                )}
+              </section>
+              <section className={styles.detail}>{renderDetail()}</section>
+            </div>
+          ) : (
+            <div className={styles.emptyState}>Search results from all providers appear here.</div>
+          )}
+        </>
       )}
     </>
   );

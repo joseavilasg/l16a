@@ -1,0 +1,387 @@
+import type {
+  SourceAlbum,
+  SourceAlbumTrack,
+  SourceSearchCandidate,
+  TrackSourceRole,
+  TrackSources,
+} from "../api/review";
+
+export interface ProviderAlbum {
+  key: string;
+  provider: string;
+  id: string;
+  title: string;
+  artist: string;
+  upc: string;
+  trackCount: number;
+  variants: SourceSearchCandidate[];
+}
+
+export interface SourceReleaseGroup {
+  key: string;
+  album: string;
+  artist: string;
+  upc: string;
+  trackCount: number;
+  providers: string[];
+  albums: ProviderAlbum[];
+}
+
+export interface SourceTrackGroup {
+  key: string;
+  title: string;
+  artists: string[];
+  trackNumber: number;
+  roles: Set<TrackSourceRole>;
+  candidates: SourceSearchCandidate[];
+  isrc: string;
+}
+
+export interface AlbumDetailRequest {
+  provider: string;
+  id: string;
+  variant: string;
+}
+
+const PROVIDER_PRIORITY = ["tidal", "qobuz", "amazon", "deezer"];
+
+function normalizeCode(value: string | undefined): string {
+  return (value ?? "").trim().toUpperCase();
+}
+
+function normalizeText(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+function roleFromVariant(variant: string): TrackSourceRole | null {
+  switch (normalizeCode(variant)) {
+    case "STANDARD":
+      return "studio";
+    case "DOLBY_ATMOS":
+      return "atmos";
+    case "SONY_360RA":
+      return "360ra";
+    default:
+      return null;
+  }
+}
+
+export function providerAlbumKey(provider: string, id: string): string {
+  return `${provider}:${id}`;
+}
+
+export function albumDetailKey(request: AlbumDetailRequest): string {
+  return `${request.provider}:${request.id}:${normalizeCode(request.variant)}`;
+}
+
+export function preferredVariant(album: ProviderAlbum): string {
+  const standard = album.variants.find((item) => normalizeCode(item.variant) === "STANDARD");
+  return (standard ?? album.variants[0])?.variant ?? "STANDARD";
+}
+
+export function collectProviderAlbums(candidates: SourceSearchCandidate[]): ProviderAlbum[] {
+  const grouped = new Map<string, ProviderAlbum>();
+  for (const item of candidates) {
+    if (item.kind !== "album") {
+      continue;
+    }
+    const key = providerAlbumKey(item.provider, item.id);
+    let album = grouped.get(key);
+    if (!album) {
+      album = {
+        artist: item.artists[0] ?? "",
+        id: item.id,
+        key,
+        provider: item.provider,
+        title: item.title || "Unknown release",
+        trackCount: item.track_count,
+        upc: normalizeCode(item.upc),
+        variants: [],
+      };
+      grouped.set(key, album);
+    }
+    if (!album.upc && item.upc.trim()) {
+      album.upc = normalizeCode(item.upc);
+    }
+    album.trackCount = Math.max(album.trackCount, item.track_count);
+    if (!album.artist && item.artists[0]) {
+      album.artist = item.artists[0];
+    }
+    const variantKey = normalizeCode(item.variant);
+    if (!album.variants.some((variant) => normalizeCode(variant.variant) === variantKey)) {
+      album.variants.push(item);
+    }
+  }
+  return [...grouped.values()];
+}
+
+function clusteringKey(album: ProviderAlbum): string {
+  return `${normalizeText(album.title)}|${normalizeText(album.artist)}|${album.trackCount.toString()}`;
+}
+
+export function groupingDetailRequests(albums: ProviderAlbum[]): AlbumDetailRequest[] {
+  const clusters = new Map<string, ProviderAlbum[]>();
+  for (const album of albums) {
+    const key = clusteringKey(album);
+    const list = clusters.get(key);
+    if (list) {
+      list.push(album);
+    } else {
+      clusters.set(key, [album]);
+    }
+  }
+  const requests = new Map<string, AlbumDetailRequest>();
+  for (const cluster of clusters.values()) {
+    if (cluster.length < 2) {
+      continue;
+    }
+    for (const album of cluster) {
+      const request = {
+        id: album.id,
+        provider: album.provider,
+        variant: preferredVariant(album),
+      };
+      requests.set(albumDetailKey(request), request);
+    }
+  }
+  return [...requests.values()];
+}
+
+function releaseSignature(album: ProviderAlbum, details: Record<string, SourceAlbum>) {
+  const detail =
+    details[
+      albumDetailKey({
+        id: album.id,
+        provider: album.provider,
+        variant: preferredVariant(album),
+      })
+    ];
+  if (!detail) {
+    return null;
+  }
+  const tracks = detail.tracks;
+  const isrcList = tracks.map((track) => normalizeCode(track.isrc)).sort();
+  return {
+    isrcList,
+    trackCount: tracks.length > 0 ? tracks.length : album.trackCount,
+    upc: normalizeCode(detail.upc || album.upc),
+  };
+}
+
+export function groupAlbumReleases(
+  albums: ProviderAlbum[],
+  details: Record<string, SourceAlbum>,
+): SourceReleaseGroup[] {
+  const groups: Array<{
+    albums: ProviderAlbum[];
+    isrcList: string[];
+    key: string;
+    trackCount: number;
+    upcValues: Set<string>;
+  }> = [];
+  for (const album of albums) {
+    const signature = releaseSignature(album, details);
+    let target = groups.find((group) => {
+      if (!signature) {
+        return false;
+      }
+      if (group.trackCount !== signature.trackCount) {
+        return false;
+      }
+      if (group.isrcList.some((value, index) => value !== signature.isrcList[index])) {
+        return false;
+      }
+      if (
+        signature.upc &&
+        group.upcValues.size > 0 &&
+        ![...group.upcValues].includes(signature.upc)
+      ) {
+        return false;
+      }
+      return true;
+    });
+    if (!target) {
+      target = {
+        albums: [],
+        isrcList: signature?.isrcList ?? [],
+        key: `release:${album.key}`,
+        trackCount: signature?.trackCount ?? album.trackCount,
+        upcValues: new Set<string>(),
+      };
+      groups.push(target);
+    }
+    target.albums.push(album);
+    if (!signature) {
+      target.key = `release:${album.key}`;
+      continue;
+    }
+    if (signature.upc) {
+      target.upcValues.add(signature.upc);
+    }
+  }
+  return groups.map((group) => {
+    const first = group.albums[0];
+    const providers: string[] = [];
+    for (const album of group.albums) {
+      if (!providers.includes(album.provider)) {
+        providers.push(album.provider);
+      }
+    }
+    const sortedKeys = group.albums
+      .map((album) => album.key)
+      .sort()
+      .join("+");
+    return {
+      album: first?.title ?? "Unknown release",
+      albums: group.albums,
+      artist: first?.artist ?? "",
+      key: `group:${sortedKeys}`,
+      providers,
+      trackCount: group.trackCount,
+      upc: [...group.upcValues][0] ?? "",
+    };
+  });
+}
+
+export function releaseDetailRequests(group: SourceReleaseGroup): AlbumDetailRequest[] {
+  const requests = new Map<string, AlbumDetailRequest>();
+  for (const album of group.albums) {
+    for (const variant of album.variants) {
+      const request = {
+        id: album.id,
+        provider: album.provider,
+        variant: variant.variant || "STANDARD",
+      };
+      requests.set(albumDetailKey(request), request);
+    }
+  }
+  return [...requests.values()];
+}
+
+function candidateFromTrack(
+  provider: string,
+  album: ProviderAlbum,
+  detail: SourceAlbum,
+  searchVariant: SourceSearchCandidate,
+  track: SourceAlbumTrack,
+): SourceSearchCandidate {
+  const role =
+    track.role ??
+    roleFromVariant(track.variant || detail.variant || searchVariant.variant) ??
+    searchVariant.role;
+  return {
+    album: detail.title,
+    album_id: detail.id,
+    artists: track.artists,
+    duration_ms: track.duration_ms,
+    id: track.id,
+    isrc: track.isrc,
+    kind: "track",
+    provider,
+    quality: track.quality ?? searchVariant.quality,
+    role,
+    title: track.title,
+    track_count: detail.tracks.length,
+    track_number: track.number,
+    upc: detail.upc || album.upc,
+    url: track.url,
+    variant: track.variant || detail.variant || searchVariant.variant,
+  };
+}
+
+export function buildReleaseTrackGroups(
+  group: SourceReleaseGroup,
+  details: Record<string, SourceAlbum>,
+): SourceTrackGroup[] {
+  const rows = new Map<string, SourceTrackGroup>();
+  const seenCandidates = new Set<string>();
+  for (const album of group.albums) {
+    for (const searchVariant of album.variants) {
+      const detail =
+        details[
+          albumDetailKey({
+            id: album.id,
+            provider: album.provider,
+            variant: searchVariant.variant || "STANDARD",
+          })
+        ];
+      if (!detail) {
+        continue;
+      }
+      for (const track of detail.tracks) {
+        const candidate = candidateFromTrack(album.provider, album, detail, searchVariant, track);
+        const candidateKey = [
+          candidate.provider,
+          candidate.id,
+          candidate.role ?? "",
+          normalizeCode(candidate.variant),
+        ].join("|");
+        if (seenCandidates.has(candidateKey)) {
+          continue;
+        }
+        seenCandidates.add(candidateKey);
+        const isrc = normalizeCode(track.isrc);
+        const key = isrc
+          ? `isrc:${isrc}`
+          : `fallback:${track.number.toString()}:${normalizeText(track.title)}`;
+        let row = rows.get(key);
+        if (!row) {
+          row = {
+            artists: track.artists,
+            candidates: [],
+            isrc,
+            key,
+            roles: new Set<TrackSourceRole>(),
+            title: track.title,
+            trackNumber: track.number,
+          };
+          rows.set(key, row);
+        }
+        row.candidates.push(candidate);
+        if (candidate.role) {
+          row.roles.add(candidate.role);
+        }
+        if (row.trackNumber <= 0 && track.number > 0) {
+          row.trackNumber = track.number;
+        }
+        if (row.artists.length === 0 && track.artists.length > 0) {
+          row.artists = track.artists;
+        }
+      }
+    }
+  }
+  return [...rows.values()].sort((left, right) => {
+    const leftNumber = left.trackNumber > 0 ? left.trackNumber : Number.MAX_SAFE_INTEGER;
+    const rightNumber = right.trackNumber > 0 ? right.trackNumber : Number.MAX_SAFE_INTEGER;
+    return leftNumber - rightNumber || left.title.localeCompare(right.title);
+  });
+}
+
+function providerRank(provider: string): number {
+  const index = PROVIDER_PRIORITY.indexOf(provider);
+  return index === -1 ? PROVIDER_PRIORITY.length : index;
+}
+
+export function sortCandidatesForRole(
+  candidates: SourceSearchCandidate[],
+  role: TrackSourceRole,
+): SourceSearchCandidate[] {
+  return candidates
+    .filter((candidate) => candidate.role === role)
+    .sort(
+      (left, right) =>
+        providerRank(left.provider) - providerRank(right.provider) ||
+        right.duration_ms - left.duration_ms,
+    );
+}
+
+export function recommendedSources(candidates: SourceSearchCandidate[]): TrackSources {
+  const sources: TrackSources = {};
+  for (const role of ["studio", "atmos", "360ra"] as const) {
+    const recommended = sortCandidatesForRole(candidates, role)[0];
+    if (recommended) {
+      sources[role] = { id: recommended.id, provider: recommended.provider };
+    }
+  }
+  return sources;
+}

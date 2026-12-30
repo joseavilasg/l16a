@@ -14,9 +14,22 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from l16a.application.ports.source_catalog import SourceCatalogPort
 from l16a.application.profiles import ProfilesService
+from l16a.application.source_search import SourceSearchService
 from l16a.application.use_cases.set_final_version import SetFinalVersion
 from l16a.domain.sony360ra import Sony360RAProfileLayout
+from l16a.domain.source_catalog import (
+    ProviderCapability,
+    ProviderSearchState,
+    ProviderSearchStatus,
+    SearchQuality,
+    SourceAlbum,
+    SourceAlbumTrack,
+    SourceCatalogError,
+    SourceSearchCandidate,
+    SourceSearchReport,
+)
 from l16a.domain.thumbnail import ThumbnailLabel
 from l16a.domain.workspace import Track, Workspace
 from l16a.infra.audiost_review import AudiostReviewCatalog
@@ -136,7 +149,10 @@ def _profiles_service(settings: Settings) -> ProfilesService:
     )
 
 
-def _client(settings: Settings) -> TestClient:
+def _client(
+    settings: Settings,
+    source_catalog: SourceCatalogPort | None = None,
+) -> TestClient:
     scanner = AudiostReviewCatalog(
         settings.paths.audiost_input or Path(), settings.paths.audiost_output or Path()
     )
@@ -152,6 +168,11 @@ def _client(settings: Settings) -> TestClient:
                 set_final_version=SetFinalVersion(catalog, repository),
                 subtractor=FfmpegAudioSubtractor(catalog),
                 profiles=_profiles_service(settings),
+                source_search=(
+                    SourceSearchService(source_catalog, _FakeSourceRoleOrder())
+                    if source_catalog is not None
+                    else None
+                ),
             ),
         ),
         raise_server_exceptions=True,
@@ -943,3 +964,273 @@ def test_sony360ra_profiles_soft_delete_history_and_restore(tmp_path: Path) -> N
     )["profiles"]
     restored_entry = next(item for item in restored_history if item["id"] == second_id)
     assert restored_entry["deleted_at"] is None
+
+
+class _FakeSourceRoleOrder:
+    def sort_order(self) -> dict[str, int]:
+        return {"studio": 1, "atmos": 2, "360ra": 3}
+
+
+class _FakeSourceCatalog:
+    def providers(self) -> tuple[ProviderCapability, ...]:
+        return (
+            ProviderCapability(
+                id="tidal",
+                name="Tidal",
+                available=True,
+                subscription="PREMIUM",
+                variants=("STANDARD", "DOLBY_ATMOS"),
+                qualities=("CD", "HI_RES_96"),
+            ),
+            ProviderCapability(
+                id="deezer",
+                name="Deezer",
+                available=True,
+                subscription="Free",
+                variants=("STANDARD",),
+                qualities=("MP3_128",),
+            ),
+            ProviderCapability(
+                id="qobuz",
+                name="Qobuz",
+                available=False,
+                reason="login failed",
+                variants=("STANDARD",),
+                qualities=(),
+            ),
+            ProviderCapability(
+                id="amazon",
+                name="Amazon",
+                available=True,
+                subscription="UNLIMITED",
+                variants=("STANDARD", "DOLBY_ATMOS", "SONY_360RA"),
+                qualities=("CD", "HI_RES_96"),
+            ),
+        )
+
+    def search(
+        self,
+        query: str,
+        kind: str = "track",
+        providers: tuple[str, ...] = (),
+        page: int = 0,
+        limit: int = 20,
+    ) -> SourceSearchReport:
+        del query, kind, providers, page, limit
+        return SourceSearchReport(
+            providers=(
+                ProviderSearchStatus(
+                    id="tidal",
+                    status=ProviderSearchState.READY,
+                    name="Tidal",
+                    subscription="PREMIUM",
+                    variants=("STANDARD", "DOLBY_ATMOS"),
+                    qualities=("CD", "HI_RES_96"),
+                ),
+                ProviderSearchStatus(
+                    id="deezer",
+                    status=ProviderSearchState.READY,
+                    name="Deezer",
+                    subscription="Free",
+                    variants=("STANDARD",),
+                    qualities=("MP3_128",),
+                ),
+                ProviderSearchStatus(
+                    id="qobuz",
+                    status=ProviderSearchState.UNAVAILABLE,
+                    reason="login failed",
+                    name="Qobuz",
+                    variants=("STANDARD",),
+                ),
+                ProviderSearchStatus(
+                    id="amazon",
+                    status=ProviderSearchState.UNAVAILABLE,
+                    reason="timed out",
+                    name="Amazon",
+                    subscription="UNLIMITED",
+                    variants=("STANDARD", "DOLBY_ATMOS", "SONY_360RA"),
+                    qualities=("CD", "HI_RES_96"),
+                ),
+            ),
+            results=(
+                SourceSearchCandidate(
+                    provider="tidal",
+                    kind="track",
+                    id="584791181",
+                    title="Demo",
+                    artists=("Artist",),
+                    album="Demo",
+                    album_id="584791180",
+                    upc="123456789012",
+                    isrc="USRC12345678",
+                    track_count=1,
+                    track_number=1,
+                    duration_ms=175000,
+                    variant="STANDARD",
+                    quality=SearchQuality(
+                        format="flac",
+                        sample_rate=48,
+                        bit_depth=24,
+                    ),
+                    url="https://tidal.com/track/584791181",
+                ),
+                SourceSearchCandidate(
+                    provider="amazon",
+                    kind="track",
+                    id="B0360",
+                    title="Demo",
+                    artists=("Artist",),
+                    album="Demo",
+                    album_id="B0360ALBUM",
+                    track_count=1,
+                    track_number=1,
+                    duration_ms=175000,
+                    variant="SONY_360RA",
+                    url="https://music.amazon.com/tracks/B0360",
+                ),
+                SourceSearchCandidate(
+                    provider="tidal",
+                    kind="track",
+                    id="584791182",
+                    title="Second",
+                    artists=("Artist",),
+                    album="Demo",
+                    album_id="584791180",
+                    track_count=1,
+                    track_number=2,
+                    duration_ms=175000,
+                    variant="STANDARD",
+                    url="https://tidal.com/track/584791182",
+                ),
+                SourceSearchCandidate(
+                    provider="deezer",
+                    kind="track",
+                    id="deezer-free",
+                    title="Demo",
+                    variant="STANDARD",
+                    url="https://www.deezer.com/track/deezer-free",
+                ),
+            ),
+        )
+
+    def album(self, provider: str, album_id: str, variant: str) -> SourceAlbum:
+        if album_id == "missing":
+            msg = "album not found"
+            raise SourceCatalogError(msg)
+        return SourceAlbum(
+            provider=provider,
+            id=album_id,
+            title="Demo",
+            artist="Artist",
+            upc="123456789012",
+            year=2026,
+            cover_url="https://cover/demo.jpg",
+            variant=variant,
+            tracks=(
+                SourceAlbumTrack(
+                    number=1,
+                    disc=1,
+                    id="584791181",
+                    title="Demo",
+                    artists=("Artist",),
+                    duration_ms=175000,
+                    isrc="USRC12345678",
+                    variant=variant,
+                    url="https://tidal.com/track/584791181",
+                ),
+            ),
+        )
+
+
+def test_source_catalog_providers_reports_quality_and_role_state(tmp_path: Path) -> None:
+    client = _client(_workspace_tree(tmp_path), _FakeSourceCatalog())
+
+    response = client.get("/api/source-catalog/providers")
+    assert response.status_code == 200
+    payload = cast(dict[str, list[dict[str, object]]], _json(response))
+    providers = payload["providers"]
+    assert [item["id"] for item in providers] == ["tidal", "deezer", "qobuz", "amazon"]
+    assert providers[0]["status"] == "ready"
+    assert providers[1]["status"] == "unavailable"
+    assert providers[1]["reason"] == "Free account: MP3_128 only"
+    assert providers[2]["status"] == "unavailable"
+    assert providers[2]["reason"] == "login failed"
+    deezer_roles = cast(dict[str, dict[str, object]], providers[1]["roles"])
+    assert deezer_roles["studio"]["available"] is False
+    assert deezer_roles["atmos"]["available"] is False
+
+
+def test_source_catalog_search_and_album_routes(tmp_path: Path) -> None:
+    client = _client(_workspace_tree(tmp_path), _FakeSourceCatalog())
+
+    search = client.get(
+        "/api/source-catalog/search",
+        params={"query": "Demo", "providers": "tidal,amazon"},
+    )
+    assert search.status_code == 200
+    payload = cast(dict[str, list[dict[str, object]]], _json(search))
+    provider_states = [
+        (item["id"], item["status"], item["reason"]) for item in payload["providers"]
+    ]
+    assert provider_states[:2] == [
+        ("tidal", "ready", ""),
+        ("deezer", "unavailable", "Free account: MP3_128 only"),
+    ]
+    assert provider_states[2][0] == "qobuz"
+    assert provider_states[2][1] == "unavailable"
+    assert provider_states[3] == ("amazon", "unavailable", "timed out")
+    assert len(payload["results"]) == 3
+    assert [item["id"] for item in payload["results"]] == [
+        "584791181",
+        "B0360",
+        "584791182",
+    ]
+    assert [item["role"] for item in payload["results"]] == ["studio", "360ra", "studio"]
+    result = payload["results"][0]
+    assert result["provider"] == "tidal"
+    assert result["track_number"] == 1
+    assert result["duration_ms"] == 175000
+    assert result["upc"] == "123456789012"
+    assert result["isrc"] == "USRC12345678"
+    assert result["role"] == "studio"
+    quality = cast(dict[str, object], result["quality"])
+    assert quality["format"] == "flac"
+
+    album = client.get(
+        "/api/source-catalog/albums/tidal/584791180",
+        params={"variant": "STANDARD"},
+    )
+    assert album.status_code == 200
+    album_payload = cast(dict[str, object], _json(album))
+    assert album_payload["title"] == "Demo"
+    assert album_payload["upc"] == "123456789012"
+    assert album_payload["role"] == "studio"
+    tracks = cast(list[dict[str, object]], album_payload["tracks"])
+    assert tracks[0]["duration_ms"] == 175000
+    assert tracks[0]["isrc"] == "USRC12345678"
+
+    missing = client.get(
+        "/api/source-catalog/albums/tidal/missing",
+        params={"variant": "STANDARD"},
+    )
+    assert missing.status_code == 502
+
+
+def test_source_catalog_search_rejects_invalid_parameters(tmp_path: Path) -> None:
+    client = _client(_workspace_tree(tmp_path), _FakeSourceCatalog())
+
+    assert client.get("/api/source-catalog/search", params={"query": ""}).status_code == 400
+    assert (
+        client.get(
+            "/api/source-catalog/search",
+            params={"query": "x", "kind": "playlist"},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.get(
+            "/api/source-catalog/search",
+            params={"query": "x", "limit": 101},
+        ).status_code
+        == 400
+    )
