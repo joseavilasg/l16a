@@ -102,7 +102,7 @@ function hasOutputs(catalog: ReviewCatalog | null, area: "postprocessed" | "infe
   return Boolean(catalog?.outputs.some((file) => file.area === area));
 }
 
-function hasSony360RAProfileOutputs(catalog: ReviewCatalog | null): boolean {
+function hasSony360RAOutputs(catalog: ReviewCatalog | null): boolean {
   return Boolean(
     catalog?.outputs.some(
       (file) =>
@@ -155,10 +155,10 @@ export function deriveTrackOverview(
       ? { kind: "info", label: "Running…", title: "Only inference files found" }
       : { kind: "todo", label: "–", title: "No separation outputs found" };
 
-  const has360 = Boolean(sources["360ra"]?.id) || hasSony360RAProfileOutputs(catalog);
+  const has360 = Boolean(sources["360ra"]?.id) || hasSony360RAOutputs(catalog);
   const profilesCell: PhaseCell = !has360
     ? { kind: "na", label: "n/a", title: "No 360RA source" }
-    : hasSony360RAProfileOutputs(catalog)
+    : hasSony360RAOutputs(catalog)
       ? { kind: "done", label: "✓ Done", title: "360RA profile outputs found" }
       : { kind: "todo", label: "–", title: "No 360RA profile outputs found" };
 

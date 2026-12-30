@@ -51,6 +51,20 @@ class FakePreparer:
             (work / name).write_bytes(b"channels")
 
 
+class FakeProfiles:
+    def __init__(self, names: tuple[str, ...] = ("v1",)) -> None:
+        self.names = names
+        self.materialized: list[str] = []
+
+    def materialize(self, audiost_project: str) -> tuple[Path, ...]:
+        self.materialized.append(audiost_project)
+        return ()
+
+    def active_names(self, audiost_project: str, source: str) -> tuple[str, ...]:
+        _ = audiost_project, source
+        return self.names
+
+
 class FakeStorage:
     def __init__(self) -> None:
         self.remote: dict[str, dict[str, int]] = {}
@@ -140,7 +154,7 @@ def test_prepare_runs_only_projects_with_dolby_and_checks_work(tmp_path: Path) -
     preparer = FakePreparer()
     preparer.input_dir = input_dir
 
-    result = PrepareSources(preparer, input_dir).execute(workspace)
+    result = PrepareSources(preparer, FakeProfiles(), input_dir).execute(workspace)
 
     assert preparer.calls == [("dolby", "one", False)]
     assert result.prepared == ("one",)
@@ -165,7 +179,7 @@ def test_prepare_passes_force_and_selects_one_track(tmp_path: Path) -> None:
     preparer = FakePreparer()
     preparer.input_dir = input_dir
 
-    PrepareSources(preparer, input_dir).execute(workspace, 1, force=True)
+    PrepareSources(preparer, FakeProfiles(), input_dir).execute(workspace, 1, force=True)
 
     assert preparer.calls == [("dolby", "one", True)]
 
@@ -191,11 +205,38 @@ def test_prepare_runs_dolby_and_360ra_for_a_project_with_both(tmp_path: Path) ->
     )
     preparer = FakePreparer()
     preparer.input_dir = input_dir
+    profiles = FakeProfiles()
 
-    result = PrepareSources(preparer, input_dir).execute(workspace)
+    result = PrepareSources(preparer, profiles, input_dir).execute(workspace)
 
     assert preparer.calls == [("dolby", "one", False), ("360ra", "one", False)]
     assert result.prepared == ("one",)
+    assert profiles.materialized == ["one"]
+
+
+def test_prepare_rejects_360ra_without_active_profiles(tmp_path: Path) -> None:
+    """The 360RA preparation stops before audiost when the database has no profiles."""
+    workspace = _workspace(
+        Track(
+            number=1,
+            title="One",
+            artist="LISA",
+            album="Always Lalisa",
+            year=2026,
+            cover=Path("cover.jpg"),
+            audiost_project="one",
+        )
+    )
+    input_dir = tmp_path / "input"
+    folder = _project_dir(input_dir, "one", with_dolby=False)
+    (folder / "360ra.mp4").write_bytes(b"a")
+    preparer = FakePreparer()
+    preparer.input_dir = input_dir
+
+    with pytest.raises(ValueError, match="no 360RA profiles configured"):
+        PrepareSources(preparer, FakeProfiles(names=()), input_dir).execute(workspace)
+
+    assert preparer.calls == []
 
 
 def test_prepare_requires_360ra_variant_artifacts(tmp_path: Path) -> None:
@@ -221,7 +262,7 @@ def test_prepare_requires_360ra_variant_artifacts(tmp_path: Path) -> None:
     preparer.input_dir = input_dir
 
     with pytest.raises(RuntimeError, match="360ra_channels"):
-        PrepareSources(preparer, input_dir).execute(workspace)
+        PrepareSources(preparer, FakeProfiles(), input_dir).execute(workspace)
 
 
 def test_prepare_skips_projects_without_dolby_or_360ra(tmp_path: Path) -> None:
@@ -242,7 +283,7 @@ def test_prepare_skips_projects_without_dolby_or_360ra(tmp_path: Path) -> None:
     preparer = FakePreparer()
     preparer.input_dir = input_dir
 
-    result = PrepareSources(preparer, input_dir).execute(workspace)
+    result = PrepareSources(preparer, FakeProfiles(), input_dir).execute(workspace)
 
     assert preparer.calls == []
     assert result.prepared == ()
@@ -265,7 +306,7 @@ def test_prepare_requires_an_acquired_project(tmp_path: Path) -> None:
     preparer = FakePreparer()
 
     with pytest.raises(FileNotFoundError, match="run l16a acquire first"):
-        PrepareSources(preparer, tmp_path / "input").execute(workspace)
+        PrepareSources(preparer, FakeProfiles(), tmp_path / "input").execute(workspace)
 
 
 def test_prepare_fails_when_audiost_writes_no_work_folder(tmp_path: Path) -> None:
@@ -287,7 +328,7 @@ def test_prepare_fails_when_audiost_writes_no_work_folder(tmp_path: Path) -> Non
     preparer.input_dir = input_dir
 
     with pytest.raises(RuntimeError, match="_atmos_work"):
-        PrepareSources(preparer, input_dir).execute(workspace)
+        PrepareSources(preparer, FakeProfiles(), input_dir).execute(workspace)
 
 
 def test_push_copies_the_complete_project_input(tmp_path: Path) -> None:
@@ -309,13 +350,15 @@ def test_push_copies_the_complete_project_input(tmp_path: Path) -> None:
     work.mkdir()
     (work / "dolby_channel.wav").write_bytes(b"c" * 5)
     storage = FakeStorage()
+    profiles = FakeProfiles()
     stats: list[str] = []
 
-    pushed = PushWorkspace(storage, input_dir, "teldrive:audiost").execute(
+    pushed = PushWorkspace(storage, profiles, input_dir, "teldrive:audiost").execute(
         workspace, on_stats=stats.append
     )
 
     assert pushed == ("one",)
+    assert profiles.materialized == ["one"]
     assert storage.pushed == [(folder, "teldrive:audiost/input/one")]
     assert storage.remote["teldrive:audiost/input/one"] == {
         "dolby.m4a": 10,
@@ -339,7 +382,9 @@ def test_push_requires_the_local_project(tmp_path: Path) -> None:
     )
 
     with pytest.raises(FileNotFoundError):
-        PushWorkspace(FakeStorage(), tmp_path / "input", "teldrive:audiost").execute(workspace)
+        PushWorkspace(
+            FakeStorage(), FakeProfiles(), tmp_path / "input", "teldrive:audiost"
+        ).execute(workspace)
 
 
 def test_separate_fails_when_project_is_not_pushed(tmp_path: Path) -> None:
@@ -359,7 +404,7 @@ def test_separate_fails_when_project_is_not_pushed(tmp_path: Path) -> None:
     _project_dir(input_dir, "one")
     separator = FakeSeparator()
     use_case = SeparateWorkspace(
-        FakeStorage(), separator, input_dir, "teldrive:audiost", ("model",)
+        FakeStorage(), separator, FakeProfiles(), input_dir, "teldrive:audiost", ("model",)
     )
 
     with pytest.raises(ValueError, match="run l16a push first"):
@@ -388,9 +433,9 @@ def test_separate_fails_when_remote_differs_from_local(tmp_path: Path) -> None:
     separator = FakeSeparator()
 
     with pytest.raises(ValueError, match="run l16a push again"):
-        SeparateWorkspace(storage, separator, input_dir, "teldrive:audiost", ("model",)).execute(
-            workspace
-        )
+        SeparateWorkspace(
+            storage, separator, FakeProfiles(), input_dir, "teldrive:audiost", ("model",)
+        ).execute(workspace)
 
     assert separator.calls == []
 
@@ -426,15 +471,15 @@ def test_separate_runs_model_list_after_verifying_every_project(tmp_path: Path) 
     logs: list[str] = []
 
     with pytest.raises(ValueError, match="project 'two' is not pushed"):
-        SeparateWorkspace(storage, separator, input_dir, "teldrive:audiost", ("model",)).execute(
-            workspace, on_log=logs.append
-        )
+        SeparateWorkspace(
+            storage, separator, FakeProfiles(), input_dir, "teldrive:audiost", ("model",)
+        ).execute(workspace, on_log=logs.append)
 
     assert separator.calls == []
 
     storage.remote["teldrive:audiost/input/two"] = {"dolby.m4a": 10, "studio.m4a": 20}
     projects = SeparateWorkspace(
-        storage, separator, input_dir, "teldrive:audiost", ("model",)
+        storage, separator, FakeProfiles(), input_dir, "teldrive:audiost", ("model",)
     ).execute(workspace, models=("a", "b"), on_log=logs.append)
 
     assert projects == ("one", "two")
@@ -466,7 +511,7 @@ def test_separate_uses_default_models_and_rejects_empty_list(tmp_path: Path) -> 
     storage.remote["teldrive:audiost/input/one"] = {"dolby.m4a": 10, "studio.m4a": 20}
     separator = FakeSeparator()
     use_case = SeparateWorkspace(
-        storage, separator, input_dir, "teldrive:audiost", ("default-model",)
+        storage, separator, FakeProfiles(), input_dir, "teldrive:audiost", ("default-model",)
     )
 
     use_case.execute(workspace)
@@ -579,7 +624,7 @@ def test_separate_skips_a_project_whose_outputs_are_complete(tmp_path: Path) -> 
     logs: list[str] = []
 
     projects = SeparateWorkspace(
-        storage, separator, input_dir, "teldrive:audiost", ("model",)
+        storage, separator, FakeProfiles(), input_dir, "teldrive:audiost", ("model",)
     ).execute(workspace, on_log=logs.append)
 
     assert projects == ()
@@ -612,7 +657,7 @@ def test_separate_plans_only_missing_stages(tmp_path: Path) -> None:
     separator = FakeSeparator()
 
     projects = SeparateWorkspace(
-        storage, separator, input_dir, "teldrive:audiost", ("model",)
+        storage, separator, FakeProfiles(), input_dir, "teldrive:audiost", ("model",)
     ).execute(workspace)
 
     assert projects == ("one",)

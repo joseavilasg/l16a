@@ -9,7 +9,6 @@ import pytest
 from l16a.application.separation import (
     build_separation_plan,
     local_stages,
-    sony360ra_profiles,
     stage_complete,
     stage_marker_path,
     stage_outputs,
@@ -21,14 +20,6 @@ def _touch(path: Path, content: bytes = b"data") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(content)
     return path
-
-
-def _profiles(project_dir: Path) -> None:
-    _touch(
-        project_dir / "360ra.toml",
-        b'[[profiles]]\nname = "v1"\nprimary = ["1-2"]\n\n'
-        b'[[profiles]]\nname = "v2"\nprimary = ["3-4"]\n',
-    )
 
 
 def test_local_stages_detects_sources_in_fixed_order(tmp_path: Path) -> None:
@@ -57,37 +48,6 @@ def test_local_stages_accepts_all_supported_extensions(tmp_path: Path) -> None:
     empty = tmp_path / "empty"
     empty.mkdir()
     assert local_stages(empty) == ()
-
-
-def test_sony360ra_profiles_reads_names_and_rejects_bad_configs(tmp_path: Path) -> None:
-    """Profile names are read in order and malformed configs are rejected."""
-    _profiles(tmp_path)
-    assert sony360ra_profiles(tmp_path) == ("v1", "v2")
-
-    missing = tmp_path / "missing"
-    missing.mkdir()
-    with pytest.raises(FileNotFoundError, match=r"360ra\.toml"):
-        sony360ra_profiles(missing)
-
-    bad = tmp_path / "bad"
-    bad.mkdir()
-    _touch(bad / "360ra.toml", b"not toml = [")
-    with pytest.raises(ValueError, match="invalid 360RA profiles config"):
-        sony360ra_profiles(bad)
-
-    for content, message in [
-        (b"other = []\n", "must define \\[\\[profiles\\]\\]"),
-        (b"[[profiles]]\nprimary = ['1-2']\n", "without a name"),
-        (b"[[profiles]]\nname = ''\n", "without a name"),
-        (b"[[profiles]]\nname = 3\n", "without a name"),
-        (b"[[profiles]]\nname = 'a'\n[[profiles]]\nname = 'a'\n", "repeats profile"),
-        (b"profiles = 3\n", "must define \\[\\[profiles\\]\\]"),
-    ]:
-        folder = tmp_path / f"case-{hash(content)}"
-        folder.mkdir()
-        _touch(folder / "360ra.toml", content)
-        with pytest.raises(ValueError, match=message):
-            sony360ra_profiles(folder)
 
 
 def _legacy_profile_outputs(project: str, model: str, profiles: tuple[str, ...]) -> dict[str, int]:
@@ -149,9 +109,8 @@ def test_plan_runs_all_stages_when_remote_output_is_empty(tmp_path: Path) -> Non
     _touch(tmp_path / "studio.flac")
     _touch(tmp_path / "dolby.m4a")
     _touch(tmp_path / "360ra.mp4")
-    _profiles(tmp_path)
 
-    plan = build_separation_plan("proj", tmp_path, ("a", "b"), {})
+    plan = build_separation_plan("proj", tmp_path, ("a", "b"), {}, ("v1", "v2"))
     assert plan is not None
 
     assert plan == SeparationPlan(
@@ -191,20 +150,20 @@ def test_plan_skips_complete_stages_and_models(tmp_path: Path) -> None:
 def test_plan_handles_360ra_markers_and_legacy_outputs(tmp_path: Path) -> None:
     """The 360RA stage is complete by marker or by the legacy profile layout."""
     _touch(tmp_path / "360ra.mp4")
-    _profiles(tmp_path)
     marker = stage_marker_path("m", Stage.SONY360RA)
     remote = {marker: 10}
+    profiles = ("v1", "v2")
 
-    assert build_separation_plan("proj", tmp_path, ("m",), remote) is None
+    assert build_separation_plan("proj", tmp_path, ("m",), remote, profiles) is None
 
     del remote[marker]
-    plan = build_separation_plan("proj", tmp_path, ("m",), remote)
+    plan = build_separation_plan("proj", tmp_path, ("m",), remote, profiles)
     assert plan is not None
     assert plan == SeparationPlan("proj", (ModelWork("m", (Stage.SONY360RA,)),))
     assert plan.input_patterns == ("360ra.*", "_360ra_work/**")
 
-    remote.update(_legacy_profile_outputs("proj", "m", ("v1", "v2")))
-    assert build_separation_plan("proj", tmp_path, ("m",), remote) is None
+    remote.update(_legacy_profile_outputs("proj", "m", profiles))
+    assert build_separation_plan("proj", tmp_path, ("m",), remote, profiles) is None
 
 
 def test_plan_returns_none_for_project_without_sources(tmp_path: Path) -> None:

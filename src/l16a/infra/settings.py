@@ -25,6 +25,12 @@ class PathsSettings(BaseModel):
     audiost_output: Path | None = None
 
 
+class StorageSettings(BaseModel):
+    """Local database storage configuration."""
+
+    database: Path = Path("l16a.db")
+
+
 class AudiostSettings(BaseModel):
     """Models and options used when audiost runs."""
 
@@ -67,6 +73,7 @@ class Settings(BaseSettings):
     )
 
     paths: PathsSettings = Field(default_factory=PathsSettings)
+    storage: StorageSettings = Field(default_factory=StorageSettings)
     audiost: AudiostSettings = Field(default_factory=AudiostSettings)
     rclone: RcloneSettings = Field(default_factory=RcloneSettings)
     colab: ColabSettings = Field(default_factory=ColabSettings)

@@ -4,9 +4,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from l16a.application.ports.profiles import ProfileStageSync
 from l16a.application.ports.source_preparer import SourcePreparer
 from l16a.application.selection import select_tracks
-from l16a.application.separation import local_stages, sony360ra_profiles
+from l16a.application.separation import local_stages
 from l16a.domain.separation import SONY360RA_PAIRS, Stage
 from l16a.domain.workspace import Track, Workspace
 
@@ -22,9 +23,15 @@ class PrepareResult:
 class PrepareSources:
     """Run audiost Dolby and 360RA preparation locally for selected tracks."""
 
-    def __init__(self, preparer: SourcePreparer, input_dir: Path) -> None:
-        """Store the preparer port and the audiost input directory."""
+    def __init__(
+        self,
+        preparer: SourcePreparer,
+        profiles: ProfileStageSync,
+        input_dir: Path,
+    ) -> None:
+        """Store the preparer port, the profiles port and the audiost input directory."""
         self._preparer = preparer
+        self._profiles = profiles
         self._input_dir = input_dir
 
     def execute(
@@ -67,6 +74,10 @@ class PrepareSources:
             did_work = True
         if Stage.SONY360RA in stages:
             self._announce(on_output, f"{audiost_project}: 360RA")
+            self._profiles.materialize(audiost_project)
+            if not self._profiles.active_names(audiost_project, "360ra"):
+                msg = f"no 360RA profiles configured for project {audiost_project!r}"
+                raise ValueError(msg)
             self._preparer.prepare_360ra(audiost_project, on_output=on_output)
             self._validate_360ra(project_dir, audiost_project)
             did_work = True
@@ -93,7 +104,6 @@ class PrepareSources:
         if not (work / "360ra_stereo.wav").is_file():
             msg = f"audiost did not produce 360ra_stereo.wav for project {project!r}"
             raise RuntimeError(msg)
-        sony360ra_profiles(project_dir)
         for pair in SONY360RA_PAIRS:
             expected = work / f"360ra_pair_{pair}.wav"
             if not expected.is_file():

@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import tomllib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import cast
 
 from l16a.domain.separation import ModelWork, SeparationPlan, Stage
 
 STUDIO_EXTS = frozenset({".flac", ".wav", ".mp3", ".m4a"})
 SONY360RA_EXTS = frozenset({".mp4", ".m4a", ".mhas"})
-PROFILES_FILENAME = "360ra.toml"
 
 
 def local_stages(project_dir: Path) -> tuple[Stage, ...]:
@@ -38,42 +35,6 @@ def local_stages(project_dir: Path) -> tuple[Stage, ...]:
     if has_sony360ra:
         stages.append(Stage.SONY360RA)
     return tuple(stages)
-
-
-def sony360ra_profiles(project_dir: Path) -> tuple[str, ...]:
-    """Read the 360RA profile names configured for a project."""
-    config_path = project_dir / PROFILES_FILENAME
-    if not config_path.is_file():
-        msg = f"360RA profiles config not found: {config_path}"
-        raise FileNotFoundError(msg)
-    try:
-        data = tomllib.loads(config_path.read_text(encoding="utf-8"))
-    except tomllib.TOMLDecodeError as error:
-        msg = f"invalid 360RA profiles config {config_path}: {error}"
-        raise ValueError(msg) from error
-    raw_profiles = data.get("profiles")
-    if not isinstance(raw_profiles, list):
-        msg = f"360RA profiles config {config_path} must define [[profiles]] entries"
-        raise ValueError(msg)  # noqa: TRY004
-    entries = cast(list[object], raw_profiles)
-    if not entries:
-        msg = f"360RA profiles config {config_path} must define at least one [[profiles]] entry"
-        raise ValueError(msg)
-    names: list[str] = []
-    for entry in entries:
-        if not isinstance(entry, dict):
-            msg = f"360RA profiles config {config_path} has a non-table [[profiles]] entry"
-            raise ValueError(msg)  # noqa: TRY004
-        table = cast(dict[str, object], entry)
-        name = table.get("name")
-        if not isinstance(name, str) or not name.strip():
-            msg = f"360RA profiles config {config_path} has a profile without a name"
-            raise ValueError(msg)
-        if name in names:
-            msg = f"360RA profiles config {config_path} repeats profile {name!r}"
-            raise ValueError(msg)
-        names.append(name)
-    return tuple(names)
 
 
 STAGE_MARKER_FILENAME = "stage_complete.json"
@@ -155,18 +116,19 @@ def build_separation_plan(
     project_dir: Path,
     models: Sequence[str],
     remote_outputs: Mapping[str, int],
+    profiles: Sequence[str] = (),
 ) -> SeparationPlan | None:
     """Return the missing stages per model, or None when everything is complete."""
     stages = local_stages(project_dir)
     if not stages:
         return None
-    profiles = sony360ra_profiles(project_dir) if Stage.SONY360RA in stages else ()
+    profile_names = tuple(profiles) if Stage.SONY360RA in stages else ()
     work: list[ModelWork] = []
     for model in models:
         missing = tuple(
             stage
             for stage in stages
-            if not stage_complete(remote_outputs, audiost_project, model, stage, profiles)
+            if not stage_complete(remote_outputs, audiost_project, model, stage, profile_names)
         )
         if missing:
             work.append(ModelWork(model=model, stages=missing))

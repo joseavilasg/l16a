@@ -14,12 +14,19 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
+from l16a.application.profiles import ProfilesService
 from l16a.application.use_cases.set_final_version import SetFinalVersion
+from l16a.domain.sony360ra import Sony360RAProfileLayout
 from l16a.infra.audiost_review import AudiostReviewCatalog
+from l16a.infra.database import create_session_factory
 from l16a.infra.ffmpeg.subtraction import FfmpegAudioSubtractor
+from l16a.infra.profiles import SqlAlchemyProfilesRepository
 from l16a.infra.review_store import JsonReviewStore
-from l16a.infra.settings import PathsSettings, Settings
-from l16a.infra.sony360ra_profiles import AudiostSony360RAProfiles
+from l16a.infra.settings import PathsSettings, Settings, StorageSettings
+from l16a.infra.sony360ra_profiles import (
+    Sony360RAProfileImporter,
+    Sony360RAProfileMaterializer,
+)
 from l16a.infra.yaml_manifest import YamlManifestLoader, YamlManifestWriter
 from l16a.presentation.review_api import (
     CatalogSchema,
@@ -52,8 +59,14 @@ def _settings(tmp_path: Path) -> Settings:
             workspaces_out=tmp_path / "out",
             audiost_input=tmp_path / "audiost" / "input",
             audiost_output=tmp_path / "audiost" / "output",
-        )
+        ),
+        storage=StorageSettings(database=tmp_path / "l16a.db"),
     )
+
+
+def _toml_path(settings: Settings) -> Path:
+    assert settings.paths.audiost_input is not None
+    return settings.paths.audiost_input / AUDIOST_PROJECT / "360ra.toml"
 
 
 def _workspace_tree(tmp_path: Path) -> Settings:
@@ -92,6 +105,20 @@ def _workspace_tree(tmp_path: Path) -> Settings:
     return settings
 
 
+def _profiles_service(settings: Settings) -> ProfilesService:
+    input_dir = settings.paths.audiost_input or Path()
+    store = SqlAlchemyProfilesRepository(
+        create_session_factory(settings.storage.database), input_dir
+    )
+    layout = Sony360RAProfileLayout()
+    Sony360RAProfileImporter(store, layout, input_dir).import_legacy()
+    return ProfilesService(
+        store,
+        {"360ra": layout},
+        {"360ra": Sony360RAProfileMaterializer(input_dir)},
+    )
+
+
 def _client(settings: Settings) -> TestClient:
     catalog = AudiostReviewCatalog(
         settings.paths.audiost_input or Path(), settings.paths.audiost_output or Path()
@@ -107,7 +134,7 @@ def _client(settings: Settings) -> TestClient:
                 review_store=JsonReviewStore(settings.paths.workspaces_in),
                 set_final_version=SetFinalVersion(catalog, loader, YamlManifestWriter()),
                 subtractor=FfmpegAudioSubtractor(catalog),
-                profiles=AudiostSony360RAProfiles(settings.paths.audiost_input or Path()),
+                profiles=_profiles_service(settings),
             ),
         ),
         raise_server_exceptions=True,
@@ -173,7 +200,7 @@ def test_review_api_serves_the_spa_for_deep_links(tmp_path: Path) -> None:
             review_store=JsonReviewStore(settings.paths.workspaces_in),
             set_final_version=SetFinalVersion(catalog, loader, YamlManifestWriter()),
             subtractor=FfmpegAudioSubtractor(catalog),
-            profiles=AudiostSony360RAProfiles(settings.paths.audiost_input or Path()),
+            profiles=_profiles_service(settings),
         ),
         static_dir=static_dir,
     )
@@ -793,42 +820,97 @@ def test_track_sources_round_trip_and_role_validation(tmp_path: Path) -> None:
 
 
 def test_sony360ra_profiles_round_trip_and_validation(tmp_path: Path) -> None:
-    """Profiles read and write 360ra.toml and validate the pair partition."""
+    """Profiles persist in SQLite, materialize 360ra.toml and validate pairs."""
     settings = _workspace_tree(tmp_path)
     client = _client(settings)
-    url = f"/api/workspaces/{WORKSPACE_SLUG}/tracks/1/profiles"
+    url = f"/api/workspaces/{WORKSPACE_SLUG}/tracks/1/sources/360ra/profiles"
+
+    layout = client.get(f"/api/workspaces/{WORKSPACE_SLUG}/tracks/1/sources/360ra/profile-layout")
+    assert layout.status_code == 200
+    layout_payload = cast(dict[str, object], _json(layout))
+    assert layout_payload["source"] == "360ra"
+    assert len(cast(list[str], layout_payload["units"])) == 12
 
     empty = client.get(url)
     assert empty.status_code == 200
     assert _json(empty) == {"profiles": []}
 
-    saved = client.put(
+    created_response = client.post(
         url,
-        json={"profiles": [{"name": "more_vocals", "primary": ["7-8", "11-12"]}]},
+        json={"name": "more_vocals", "primary": ["7-8", "11-12"]},
     )
-    assert saved.status_code == 200
-    payload = cast(dict[str, list[dict[str, object]]], _json(saved))
-    profile = payload["profiles"][0]
-    assert profile["name"] == "more_vocals"
-    assert profile["primary"] == ["7-8", "11-12"]
-    assert len(cast(list[str], profile["rest"])) == 10
+    assert created_response.status_code == 200
+    created = cast(dict[str, object], _json(created_response))
+    assert created["name"] == "more_vocals"
+    assert created["primary"] == ["7-8", "11-12"]
+    assert len(cast(list[str], created["rest"])) == 10
+    profile_id = cast(int, created["id"])
+    toml_path = _toml_path(settings)
+    assert toml_path.is_file()
+    assert 'name = "more_vocals"' in toml_path.read_text(encoding="utf-8")
 
+    updated_response = client.put(
+        f"{url}/{profile_id}",
+        json={"name": "more_vocals_v2", "primary": ["7-8"]},
+    )
+    assert updated_response.status_code == 200
+    updated = cast(dict[str, object], _json(updated_response))
+    assert updated["id"] == profile_id
+    assert updated["name"] == "more_vocals_v2"
     loaded = client.get(url)
     assert loaded.status_code == 200
-    assert cast(dict[str, object], _json(loaded)) == cast(dict[str, object], _json(saved))
+    assert cast(dict[str, object], _json(loaded)) == {"profiles": [updated]}
 
-    invalid = client.put(
-        url,
-        json={"profiles": [{"name": "bad name", "primary": ["7-8"]}]},
+    for body in (
+        {"name": "bad name", "primary": ["7-8"]},
+        {"name": "bad_pair", "primary": ["99-100"]},
+        {"name": "duplicate", "primary": ["7-8", "7-8"]},
+        {"name": "more_vocals_v2", "primary": ["1-2"]},
+    ):
+        assert client.post(url, json=body).status_code == 422
+    assert client.put(f"{url}/999", json={"name": "x", "primary": []}).status_code == 404
+    assert client.delete(f"{url}/999").status_code == 404
+    assert client.post(f"{url}/999/restore").status_code == 404
+
+
+def test_sony360ra_profiles_soft_delete_history_and_restore(tmp_path: Path) -> None:
+    """Deleting keeps the profile in history and restoring brings it back."""
+    settings = _workspace_tree(tmp_path)
+    client = _client(settings)
+    url = f"/api/workspaces/{WORKSPACE_SLUG}/tracks/1/sources/360ra/profiles"
+    toml_path = _toml_path(settings)
+    created = cast(
+        dict[str, object], _json(client.post(url, json={"name": "first", "primary": []}))
     )
-    assert invalid.status_code == 422
-    unknown_pair = client.put(
-        url,
-        json={"profiles": [{"name": "bad_pair", "primary": ["99-100"]}]},
+    profile_id = cast(int, created["id"])
+    second = cast(
+        dict[str, object],
+        _json(client.post(url, json={"name": "fewer_vocals", "primary": ["1-2"]})),
     )
-    assert unknown_pair.status_code == 422
-    duplicate_pair = client.put(
-        url,
-        json={"profiles": [{"name": "duplicate", "primary": ["7-8", "7-8"]}]},
-    )
-    assert duplicate_pair.status_code == 422
+    second_id = cast(int, second["id"])
+    deleted = client.delete(f"{url}/{second_id}")
+    assert deleted.status_code == 200
+    active = client.get(url)
+    active_payload = cast(dict[str, list[dict[str, object]]], _json(active))
+    assert [item["name"] for item in active_payload["profiles"]] == ["first"]
+    assert "fewer_vocals" not in toml_path.read_text(encoding="utf-8")
+
+    history = cast(dict[str, list[dict[str, object]]], _json(client.get(f"{url}/history")))[
+        "profiles"
+    ]
+    by_id = {item["id"]: item for item in history}
+    assert by_id[profile_id]["deleted_at"] is None
+    archived = by_id[second_id]
+    assert archived["deleted_at"] is not None
+    actions = [item["action"] for item in cast(list[dict[str, object]], archived["revisions"])]
+    assert actions == ["create", "delete"]
+
+    restored = client.post(f"{url}/{second_id}/restore")
+    assert restored.status_code == 200
+    assert cast(dict[str, object], _json(restored))["name"] == "fewer_vocals"
+    assert "fewer_vocals" in toml_path.read_text(encoding="utf-8")
+    restored_history = cast(
+        dict[str, list[dict[str, object]]], _json(client.get(f"{url}/history"))
+    )["profiles"]
+    restored_entry = next(item for item in restored_history if item["id"] == second_id)
+    assert restored_entry["deleted_at"] is None

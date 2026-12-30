@@ -156,9 +156,76 @@ function jsonResponse(data: unknown): Response {
   });
 }
 
+interface TestProfileRevision {
+  action: string;
+  created_at: string;
+  name: string;
+  primary: string[];
+  rest: string[];
+  revision: number;
+}
+
+interface TestProfile {
+  deleted_at: string | null;
+  id: number;
+  name: string;
+  primary: string[];
+  rest: string[];
+  revisions: TestProfileRevision[];
+}
+
+const ALL_PAIRS = [
+  "1-2",
+  "3-4",
+  "5-6",
+  "7-8",
+  "9-10",
+  "11-12",
+  "13-14",
+  "15-16",
+  "17-18",
+  "19-20",
+  "21-22",
+  "23-24",
+];
+
+function restFor(primary: string[]): string[] {
+  return ALL_PAIRS.filter((pair) => !primary.includes(pair));
+}
+
+function revisionFor(
+  profile: Pick<TestProfile, "name" | "primary" | "rest">,
+  action: string,
+  revision: number,
+): TestProfileRevision {
+  return {
+    action,
+    created_at: `2026-12-30T00:00:0${revision.toString()}`,
+    name: profile.name,
+    primary: [...profile.primary],
+    rest: [...profile.rest],
+    revision,
+  };
+}
+
+function savedProfile(
+  id: number,
+  name: string,
+  primary: string[],
+  rest = restFor(primary),
+): TestProfile {
+  const base = { name, primary, rest };
+  return { ...base, deleted_at: null, id, revisions: [revisionFor(base, "create", 1)] };
+}
+
+function profileSchema(profile: TestProfile) {
+  return { id: profile.id, name: profile.name, primary: profile.primary, rest: profile.rest };
+}
+
 let serverReviewState: ReviewState = { tracks: {}, version: 1 };
 let serverWorkspace: AppWorkspace = initialWorkspace();
-let serverProfiles: { name: string; primary: string[]; rest: string[] }[] = [];
+let serverProfiles: TestProfile[] = [];
+let nextProfileId = 1;
 let createdWorkspace: AppWorkspace | null = null;
 let failingUrls: Set<string> = new Set();
 let subtractionRequests: { add: string[]; subtract: string[] }[] = [];
@@ -213,32 +280,71 @@ function mockFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
     }
     return Promise.resolve(jsonResponse(serverWorkspace));
   }
-  if (url === "/api/workspaces/demo/tracks/1/profiles") {
-    if (init?.method === "PUT") {
-      const payload = JSON.parse(String(init.body)) as {
-        profiles: { name: string; primary: string[] }[];
+  if (url === "/api/workspaces/demo/tracks/1/sources/360ra/profile-layout") {
+    return Promise.resolve(jsonResponse({ source: "360ra", units: ALL_PAIRS }));
+  }
+  if (url === "/api/workspaces/demo/tracks/1/sources/360ra/profiles/history") {
+    return Promise.resolve(
+      jsonResponse({
+        profiles: [...serverProfiles]
+          .sort((left, right) => left.id - right.id)
+          .map((profile) => ({
+            deleted_at: profile.deleted_at,
+            id: profile.id,
+            name: profile.name,
+            revisions: profile.revisions,
+          })),
+      }),
+    );
+  }
+  if (url === "/api/workspaces/demo/tracks/1/sources/360ra/profiles") {
+    if (init?.method === "POST") {
+      const payload = JSON.parse(String(init.body)) as { name: string; primary: string[] };
+      const base = { name: payload.name, primary: payload.primary, rest: restFor(payload.primary) };
+      const profile: TestProfile = {
+        ...base,
+        deleted_at: null,
+        id: nextProfileId,
+        revisions: [revisionFor(base, "create", 1)],
       };
-      const allPairs = [
-        "1-2",
-        "3-4",
-        "5-6",
-        "7-8",
-        "9-10",
-        "11-12",
-        "13-14",
-        "15-16",
-        "17-18",
-        "19-20",
-        "21-22",
-        "23-24",
-      ];
-      serverProfiles = payload.profiles.map((profile) => ({
-        name: profile.name,
-        primary: profile.primary,
-        rest: allPairs.filter((pair) => !profile.primary.includes(pair)),
-      }));
+      nextProfileId += 1;
+      serverProfiles.push(profile);
+      return Promise.resolve(jsonResponse(profileSchema(profile)));
     }
-    return Promise.resolve(jsonResponse({ profiles: serverProfiles }));
+    return Promise.resolve(
+      jsonResponse({
+        profiles: serverProfiles
+          .filter((profile) => profile.deleted_at === null)
+          .map(profileSchema),
+      }),
+    );
+  }
+  const profileMatch =
+    /^\/api\/workspaces\/demo\/tracks\/1\/sources\/360ra\/profiles\/(\d+)(\/restore)?$/.exec(url);
+  if (profileMatch) {
+    const profileId = Number(profileMatch[1]);
+    const profile = serverProfiles.find((item) => item.id === profileId);
+    if (!profile) {
+      return Promise.resolve(new Response("not found", { status: 404 }));
+    }
+    if (profileMatch[2] && init?.method === "POST") {
+      profile.deleted_at = null;
+      profile.revisions.push(revisionFor(profile, "restore", profile.revisions.length + 1));
+      return Promise.resolve(jsonResponse(profileSchema(profile)));
+    }
+    if (init?.method === "DELETE") {
+      profile.deleted_at = "2026-12-30T00:00:00";
+      profile.revisions.push(revisionFor(profile, "delete", profile.revisions.length + 1));
+      return Promise.resolve(jsonResponse(profileSchema(profile)));
+    }
+    if (init?.method === "PUT") {
+      const payload = JSON.parse(String(init.body)) as { name: string; primary: string[] };
+      profile.name = payload.name;
+      profile.primary = payload.primary;
+      profile.rest = restFor(payload.primary);
+      profile.revisions.push(revisionFor(profile, "update", profile.revisions.length + 1));
+      return Promise.resolve(jsonResponse(profileSchema(profile)));
+    }
   }
   if (url === "/api/workspaces/demo/review") {
     if (init?.method === "PUT") {
@@ -316,6 +422,7 @@ describe("App", () => {
     serverReviewState = { tracks: {}, version: 1 };
     serverWorkspace = initialWorkspace();
     serverProfiles = [];
+    nextProfileId = 1;
     createdWorkspace = null;
     failingUrls = new Set();
     subtractionRequests = [];
@@ -1291,7 +1398,7 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "Save anyway" }));
 
     await waitFor(() =>
-      expect(serverProfiles[0]).toEqual({
+      expect(serverProfiles[0]).toMatchObject({
         name: "more_vocals",
         primary: ["7-8"],
         rest: [
@@ -1311,12 +1418,13 @@ describe("App", () => {
     );
   });
 
-  it("shows the profile ruler, real pair rows and deletes a profile from its tab X", async () => {
+  it("shows the profile ruler, real pair rows and soft-deletes and restores from history", async () => {
     const user = userEvent.setup();
     serverProfiles = [
-      { name: "more_vocals", primary: ["7-8"], rest: [] },
-      { name: "fewer_vocals", primary: ["7-8"], rest: [] },
+      savedProfile(1, "more_vocals", ["7-8"]),
+      savedProfile(2, "fewer_vocals", ["7-8"]),
     ];
+    nextProfileId = 3;
     window.history.replaceState(null, "", "/workspaces/demo/profiles");
     render(<App />);
     expect(await screen.findByRole("slider", { name: "Profile timeline" })).toBeInTheDocument();
@@ -1331,14 +1439,22 @@ describe("App", () => {
       "Delete?",
     );
     await user.click(screen.getByRole("button", { name: "Delete profile fewer_vocals" }));
-    expect(screen.queryByRole("button", { name: "fewer_vocals" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Delete profile more_vocals" })).toBeDisabled();
-
-    await user.click(screen.getByRole("button", { name: "Save profile" }));
-    await user.click(screen.getByRole("button", { name: "Save anyway" }));
     await waitFor(() =>
-      expect(serverProfiles.map((profile) => profile.name)).toEqual(["more_vocals"]),
+      expect(
+        screen.queryByRole("button", { name: "Delete profile fewer_vocals" }),
+      ).not.toBeInTheDocument(),
     );
+    expect(serverProfiles.find((profile) => profile.id === 2)?.deleted_at).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Delete profile more_vocals" })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: "History" }));
+    expect(await screen.findByRole("region", { name: "Profile history" })).toBeInTheDocument();
+    expect(await screen.findByText("Deleted")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Restore" }));
+    expect(
+      await screen.findByRole("button", { name: "Delete profile fewer_vocals" }),
+    ).toBeInTheDocument();
+    expect(serverProfiles.find((profile) => profile.id === 2)?.deleted_at).toBeNull();
   });
 
   it("handles profile tracks without 360RA pair audio and seeks from the profile ruler", async () => {
@@ -1355,7 +1471,8 @@ describe("App", () => {
         return baseFetch(input, init);
       }),
     );
-    serverProfiles = [{ name: "more_vocals", primary: ["7-8"], rest: [] }];
+    serverProfiles = [savedProfile(1, "more_vocals", ["7-8"])];
+    nextProfileId = 2;
     window.history.replaceState(null, "", "/workspaces/demo/profiles");
     render(<App />);
     expect(
@@ -1394,7 +1511,8 @@ describe("App", () => {
 
   it("zooms the profile timeline with controls, keys and wheel shortcuts", async () => {
     const user = userEvent.setup();
-    serverProfiles = [{ name: "more_vocals", primary: ["7-8"], rest: [] }];
+    serverProfiles = [savedProfile(1, "more_vocals", ["7-8"])];
+    nextProfileId = 2;
     window.history.replaceState(null, "", "/workspaces/demo/profiles");
     render(<App />);
     const timeline = await screen.findByRole("slider", { name: "Profile timeline" });
@@ -1570,7 +1688,8 @@ describe("App", () => {
       "21-22",
       "23-24",
     ];
-    serverProfiles = [{ name: "more_vocals", primary: ["7-8"], rest }];
+    serverProfiles = [savedProfile(1, "more_vocals", ["7-8"], rest)];
+    nextProfileId = 2;
     window.history.replaceState(null, "", "/workspaces/demo/profiles");
     render(<App />);
     expect(await screen.findByText(/Profiles of/)).toBeInTheDocument();
@@ -1582,25 +1701,26 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Delete?" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Delete?" }));
     expect(screen.getByLabelText("Profile name")).toHaveValue("more_vocals");
-    expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
 
     await user.click(
-      within(screen.getByRole("group", { name: "Group of pair 7-8" })).getByRole("button", {
+      within(screen.getByRole("group", { name: "Group of pair 1-2" })).getByRole("button", {
         name: "Primary",
       }),
     );
-    failingUrls.add("/api/workspaces/demo/tracks/1/profiles");
+    failingUrls.add("/api/workspaces/demo/tracks/1/sources/360ra/profiles/1");
     await user.click(screen.getByRole("button", { name: "Save profile" }));
     await user.click(screen.getByRole("button", { name: "Save anyway" }));
-    expect(await screen.findByText("Could not save profiles (500)")).toBeInTheDocument();
+    expect(await screen.findByText("Could not save profile (500)")).toBeInTheDocument();
   });
 
   it("shows a profiles loading error", async () => {
-    failingUrls.add("/api/workspaces/demo/tracks/1/profiles");
+    failingUrls.add("/api/workspaces/demo/tracks/1/sources/360ra/profile-layout");
     window.history.replaceState(null, "", "/workspaces/demo/profiles");
     render(<App />);
     expect(
-      await screen.findByText("Request failed (500): /api/workspaces/demo/tracks/1/profiles"),
+      await screen.findByText(
+        "Request failed (500): /api/workspaces/demo/tracks/1/sources/360ra/profile-layout",
+      ),
     ).toBeInTheDocument();
   });
 

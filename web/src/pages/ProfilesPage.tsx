@@ -2,12 +2,18 @@ import { Maximize2, ZoomIn, ZoomOut } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  createProfile as createProfileRequest,
+  deleteProfile as deleteProfileRequest,
   fetchCatalog,
-  fetchSony360RAProfiles,
+  fetchProfileHistory,
+  fetchProfileLayout,
+  fetchProfiles,
+  type Profile,
+  type ProfileHistory,
   type ReviewCatalog,
   type ReviewFile,
-  type Sony360RAProfileInput,
-  saveSony360RAProfiles,
+  restoreProfile as restoreProfileRequest,
+  updateProfile as updateProfileRequest,
 } from "../api/review";
 import { LayoutMixer } from "../audio/mixer";
 import { Icon } from "../components/icons/Icon";
@@ -19,13 +25,14 @@ import {
   type WaveformSource,
   waveformFromBuffer,
 } from "../components/LayoutPanel/waveform";
-import { finalVersionMap, SONY360RA_PAIRS } from "../lib/workspace";
+import { finalVersionMap } from "../lib/workspace";
+import { PROFILE_SOURCES } from "../profiles/sources";
 import styles from "./ProfilesPage.module.css";
 import { useWorkspacePage } from "./useWorkspacePage";
 
-function restOf(primary: string[]): string[] {
+function restOf(primary: string[], units: string[]): string[] {
   const selected = new Set(primary);
-  return SONY360RA_PAIRS.filter((pair) => !selected.has(pair));
+  return units.filter((pair) => !selected.has(pair));
 }
 
 function formatTime(seconds: number): string {
@@ -34,23 +41,68 @@ function formatTime(seconds: number): string {
   return `${minutes.toString().padStart(2, "0")}:${rest.toFixed(3).padStart(6, "0")}`;
 }
 
-const FALLBACK_DURATION = 180;
-
-function pairFromFileName(name: string): string | null {
-  const match = /360ra_pair_(\d+)[-_](\d+)\.wav$/i.exec(name);
-  return match ? `${match[1] ?? ""}-${match[2] ?? ""}` : null;
+interface EditableProfile {
+  id: number | null;
+  name: string;
+  primary: string[];
+  savedName: string | null;
+  savedPrimary: string[];
 }
+
+function editableFromSaved(profile: Profile): EditableProfile {
+  return {
+    id: profile.id,
+    name: profile.name,
+    primary: [...profile.primary],
+    savedName: profile.name,
+    savedPrimary: [...profile.primary],
+  };
+}
+
+function editableNew(name: string, primary: string[]): EditableProfile {
+  return { id: null, name, primary: [...primary], savedName: null, savedPrimary: [] };
+}
+
+function samePairs(left: string[], right: string[]): boolean {
+  if (left.length !== right.length) {
+    return false;
+  }
+  const sortedLeft = [...left].sort((a, b) => a.localeCompare(b));
+  const sortedRight = [...right].sort((a, b) => a.localeCompare(b));
+  return sortedLeft.every((pair, index) => pair === sortedRight[index]);
+}
+
+function isDirtyProfile(profile: EditableProfile): boolean {
+  return (
+    profile.id === null ||
+    profile.name !== profile.savedName ||
+    !samePairs(profile.primary, profile.savedPrimary)
+  );
+}
+
+function formatHistoryTimestamp(value: string): string {
+  return value.replace("T", " ").slice(0, 19);
+}
+
+const FALLBACK_DURATION = 180;
+const activeSource = PROFILE_SOURCES[0];
+const source = activeSource?.source ?? "360ra";
+const pairFromName = activeSource?.pairFromFileName ?? (() => null);
 
 export function ProfilesPage() {
   const { workspace, selectedTrack, workspaceSlug } = useWorkspacePage();
-  const [profiles, setProfiles] = useState<Sony360RAProfileInput[]>([]);
+  const [units, setUnits] = useState<string[]>([]);
+  const [profiles, setProfiles] = useState<EditableProfile[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [profilesError, setProfilesError] = useState<string | null>(null);
   const [loadingProfiles, setLoadingProfiles] = useState(false);
   const [warnSave, setWarnSave] = useState(false);
   const [deleteArmed, setDeleteArmed] = useState<number | null>(null);
+  const [history, setHistory] = useState<ProfileHistory[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [loadingHistory, setLoadingHistory] = useState(false);
   const [listen, setListen] = useState<"All" | "Primary" | "Rest">("All");
   const [soloPair, setSoloPair] = useState<string | null>(null);
   const [mutedPairs, setMutedPairs] = useState<Set<string>>(new Set());
@@ -70,7 +122,7 @@ export function ProfilesPage() {
   const pairFiles = useMemo(() => {
     const result: Record<string, ReviewFile> = {};
     for (const file of catalog?.inputs ?? []) {
-      const pair = pairFromFileName(file.name);
+      const pair = pairFromName(file.name);
       if (pair) {
         result[pair] = file;
       }
@@ -79,14 +131,14 @@ export function ProfilesPage() {
   }, [catalog]);
   const pairEntries = useMemo(() => {
     const entries: { file: ReviewFile; pair: string }[] = [];
-    for (const pair of SONY360RA_PAIRS) {
+    for (const pair of units) {
       const file = pairFiles[pair];
       if (file) {
         entries.push({ file, pair });
       }
     }
     return entries;
-  }, [pairFiles]);
+  }, [pairFiles, units]);
   const duration = useMemo(() => {
     let longest = 0;
     for (const { file } of pairEntries) {
@@ -138,18 +190,24 @@ export function ProfilesPage() {
     let cancelled = false;
     setLoadingProfiles(true);
     setProfilesError(null);
-    setDirty(false);
     setWarnSave(false);
     setDeleteArmed(null);
+    setHistory([]);
+    setHistoryOpen(false);
+    setHistoryError(null);
     setListen("All");
     setSoloPair(null);
     setMutedPairs(new Set());
     setPlaying(false);
     setTime(0);
-    fetchSony360RAProfiles(workspaceSlug, selectedTrack.number)
-      .then((loaded) => {
+    Promise.all([
+      fetchProfileLayout(workspaceSlug, selectedTrack.number, source),
+      fetchProfiles(workspaceSlug, selectedTrack.number, source),
+    ])
+      .then(([layout, loaded]) => {
         if (!cancelled) {
-          setProfiles(loaded.map((profile) => ({ name: profile.name, primary: profile.primary })));
+          setUnits(layout.units);
+          setProfiles(loaded.map(editableFromSaved));
           setActiveIndex(0);
           setLoadingProfiles(false);
         }
@@ -157,9 +215,7 @@ export function ProfilesPage() {
       .catch((reason: unknown) => {
         if (!cancelled) {
           setProfiles([]);
-          setProfilesError(
-            reason instanceof Error ? reason.message : "Could not load 360RA profiles",
-          );
+          setProfilesError(reason instanceof Error ? reason.message : "Could not load profiles");
           setLoadingProfiles(false);
         }
       });
@@ -347,17 +403,13 @@ export function ProfilesPage() {
       : null;
   const hasFinal360 = selectedTrack ? finalVersionMap(selectedTrack).has("360RA Mix") : false;
   const anySolo = soloPair !== null;
+  const dirty = profiles.some(isDirtyProfile);
 
-  const markDirty = () => {
-    setDirty(true);
-    setWarnSave(false);
-  };
-
-  const updateActive = (next: Sony360RAProfileInput) => {
+  const updateActive = (next: EditableProfile) => {
     setProfiles((current) =>
       current.map((profile, index) => (index === activeIndex ? next : profile)),
     );
-    markDirty();
+    setWarnSave(false);
   };
 
   const addProfile = () => {
@@ -366,10 +418,10 @@ export function ProfilesPage() {
     while (names.has(`profile_${index.toString()}`)) {
       index += 1;
     }
-    setProfiles((current) => [...current, { name: `profile_${index.toString()}`, primary: [] }]);
+    setProfiles((current) => [...current, editableNew(`profile_${index.toString()}`, [])]);
     setActiveIndex(profiles.length);
     setDeleteArmed(null);
-    markDirty();
+    setWarnSave(false);
   };
 
   const duplicateProfile = () => {
@@ -383,36 +435,113 @@ export function ProfilesPage() {
       name = `${active.name}_copy${index.toString()}`;
       index += 1;
     }
-    setProfiles((current) => [...current, { name, primary: [...active.primary] }]);
+    setProfiles((current) => [...current, editableNew(name, active.primary)]);
     setActiveIndex(profiles.length);
     setDeleteArmed(null);
-    markDirty();
+    setWarnSave(false);
+  };
+
+  const removeLocalProfile = (index: number) => {
+    const remaining = profiles.length - 1;
+    setProfiles((current) => current.filter((_, profileIndex) => profileIndex !== index));
+    setActiveIndex((current) => {
+      if (remaining <= 0) {
+        return 0;
+      }
+      const next =
+        current === index
+          ? Math.min(index, remaining - 1)
+          : current > index
+            ? current - 1
+            : current;
+      return Math.max(0, Math.min(next, remaining - 1));
+    });
+  };
+
+  const loadHistory = async () => {
+    if (!selectedTrack) {
+      return;
+    }
+    setLoadingHistory(true);
+    setHistoryError(null);
+    try {
+      setHistory(await fetchProfileHistory(workspaceSlug, selectedTrack.number, source));
+    } catch (reason: unknown) {
+      setHistoryError(reason instanceof Error ? reason.message : "Could not load profile history");
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  const toggleHistory = () => {
+    const next = !historyOpen;
+    setHistoryOpen(next);
+    if (next) {
+      void loadHistory();
+    }
   };
 
   const requestDeleteProfile = (index: number) => {
-    if (profiles.length <= 1) {
-      return;
-    }
     if (deleteArmed !== index) {
       setDeleteArmed(index);
       return;
     }
-    setProfiles((current) => current.filter((_, profileIndex) => profileIndex !== index));
-    setActiveIndex((current) => {
-      const next =
-        current === index
-          ? Math.min(index, profiles.length - 2)
-          : current > index
-            ? current - 1
-            : current;
-      return Math.max(0, Math.min(next, profiles.length - 2));
-    });
     setDeleteArmed(null);
-    markDirty();
+    if (!selectedTrack) {
+      return;
+    }
+    const target = profiles[index];
+    if (!target) {
+      return;
+    }
+    if (target.id === null) {
+      removeLocalProfile(index);
+      return;
+    }
+    setBusy(true);
+    setProfilesError(null);
+    deleteProfileRequest(workspaceSlug, selectedTrack.number, source, target.id)
+      .then(() => {
+        removeLocalProfile(index);
+        if (historyOpen) {
+          void loadHistory();
+        }
+      })
+      .catch((reason: unknown) => {
+        setProfilesError(reason instanceof Error ? reason.message : "Could not delete profile");
+      })
+      .finally(() => setBusy(false));
   };
 
   const deleteProfile = () => {
     requestDeleteProfile(activeIndex);
+  };
+
+  const restoreProfile = (profileId: number) => {
+    if (!selectedTrack || busy) {
+      return;
+    }
+    setBusy(true);
+    setProfilesError(null);
+    restoreProfileRequest(workspaceSlug, selectedTrack.number, source, profileId)
+      .then(() =>
+        Promise.all([
+          fetchProfiles(workspaceSlug, selectedTrack.number, source),
+          fetchProfileHistory(workspaceSlug, selectedTrack.number, source),
+        ]),
+      )
+      .then(([lockedProfiles, entries]) => {
+        setProfiles(lockedProfiles.map(editableFromSaved));
+        setHistory(entries);
+        const restoredIndex = lockedProfiles.findIndex((profile) => profile.id === profileId);
+        if (restoredIndex >= 0) {
+          setActiveIndex(restoredIndex);
+        }
+      })
+      .catch((reason: unknown) => {
+        setProfilesError(reason instanceof Error ? reason.message : "Could not restore profile");
+      })
+      .finally(() => setBusy(false));
   };
 
   const togglePair = (pair: string) => {
@@ -501,7 +630,7 @@ export function ProfilesPage() {
     setTime(next);
   };
 
-  const save = () => {
+  const save = async () => {
     if (!selectedTrack || profiles.length === 0 || busy) {
       return;
     }
@@ -511,18 +640,35 @@ export function ProfilesPage() {
     }
     setBusy(true);
     setProfilesError(null);
-    saveSony360RAProfiles(workspaceSlug, selectedTrack.number, profiles)
-      .then((savedProfiles) => {
-        setProfiles(
-          savedProfiles.map((profile) => ({ name: profile.name, primary: profile.primary })),
-        );
-        setDirty(false);
-        setWarnSave(false);
-      })
-      .catch((reason: unknown) => {
-        setProfilesError(reason instanceof Error ? reason.message : "Could not save profiles");
-      })
-      .finally(() => setBusy(false));
+    try {
+      const savedProfiles = [...profiles];
+      for (const [index, profile] of profiles.entries()) {
+        if (!isDirtyProfile(profile)) {
+          continue;
+        }
+        const payload = { name: profile.name, primary: profile.primary };
+        const saved =
+          profile.id === null
+            ? await createProfileRequest(workspaceSlug, selectedTrack.number, source, payload)
+            : await updateProfileRequest(
+                workspaceSlug,
+                selectedTrack.number,
+                source,
+                profile.id,
+                payload,
+              );
+        savedProfiles[index] = editableFromSaved(saved);
+        setProfiles([...savedProfiles]);
+      }
+      setWarnSave(false);
+      if (historyOpen) {
+        void loadHistory();
+      }
+    } catch (reason: unknown) {
+      setProfilesError(reason instanceof Error ? reason.message : "Could not save profiles");
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -541,7 +687,7 @@ export function ProfilesPage() {
             {profiles.map((profile, index) => (
               <div
                 className={`${styles.ptab} ${index === activeIndex ? styles.ptabActive : ""}`}
-                key={`${profile.name}-${index.toString()}`}
+                key={`${profile.id === null ? "new" : profile.id.toString()}-${index.toString()}`}
               >
                 <button
                   aria-pressed={index === activeIndex}
@@ -553,16 +699,13 @@ export function ProfilesPage() {
                   type="button"
                 >
                   {profile.name}
-                  {index === activeIndex && dirty ? " •" : ""}
+                  {isDirtyProfile(profile) ? " •" : ""}
                 </button>
                 <button
                   aria-label={`Delete profile ${profile.name}`}
                   className={`${styles.ptabDelete} ${deleteArmed === index ? styles.ptabDeleteArmed : ""}`}
-                  disabled={profiles.length <= 1}
                   onClick={() => requestDeleteProfile(index)}
-                  title={
-                    profiles.length <= 1 ? "At least one profile is required" : "Delete profile"
-                  }
+                  title="Delete profile"
                   type="button"
                 >
                   {deleteArmed === index ? "Delete?" : "×"}
@@ -572,9 +715,45 @@ export function ProfilesPage() {
             <button onClick={addProfile} type="button">
               + New profile
             </button>
+            <button onClick={toggleHistory} type="button">
+              {historyOpen ? "Hide history" : "History"}
+            </button>
           </div>
-          {profilesError && profiles.length === 0 ? (
-            <p className={styles.errorText}>{profilesError}</p>
+          {profilesError ? <p className={styles.errorText}>{profilesError}</p> : null}
+          {historyOpen ? (
+            <section aria-label="Profile history" className={styles.historyPanel}>
+              {historyError ? <p className={styles.errorText}>{historyError}</p> : null}
+              {loadingHistory && history.length === 0 ? (
+                <p className={styles.note}>Loading history…</p>
+              ) : null}
+              {!loadingHistory && history.length === 0 ? (
+                <p className={styles.note}>No profile history yet.</p>
+              ) : null}
+              {history.map((entry) => (
+                <div className={styles.historyEntry} key={entry.id.toString()}>
+                  <div className={styles.historyHeader}>
+                    <b>{entry.name}</b>
+                    {entry.deleted_at ? (
+                      <>
+                        <span className={styles.historyDeleted}>Deleted</span>
+                        <button onClick={() => restoreProfile(entry.id)} type="button">
+                          Restore
+                        </button>
+                      </>
+                    ) : null}
+                  </div>
+                  <ol className={styles.historyRevisions}>
+                    {entry.revisions.map((revision) => (
+                      <li key={revision.revision.toString()}>
+                        {revision.revision}. {revision.action} · {revision.name} ·{" "}
+                        {revision.primary.length} primary ·{" "}
+                        {formatHistoryTimestamp(revision.created_at)}
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              ))}
+            </section>
           ) : null}
           {profiles.length === 0 || !active ? (
             <div className={styles.emptyState}>
@@ -595,13 +774,13 @@ export function ProfilesPage() {
                 <button onClick={duplicateProfile} type="button">
                   Duplicate
                 </button>
-                <button disabled={profiles.length <= 1} onClick={deleteProfile} type="button">
+                <button onClick={deleteProfile} type="button">
                   {deleteArmed === activeIndex ? "Delete?" : "Delete"}
                 </button>
                 <button
                   className={styles.redButton}
                   disabled={!dirty || busy}
-                  onClick={save}
+                  onClick={() => void save()}
                   type="button"
                 >
                   {busy ? "Saving…" : warnSave ? "Save anyway" : "Save profile"}
@@ -671,8 +850,8 @@ export function ProfilesPage() {
                 </span>
               </div>
               <p className={styles.summary}>
-                <b>{active.primary.length} primary</b> · {restOf(active.primary).length} rest. Solo
-                and Mute only affect listening.
+                <b>{active.primary.length} primary</b> · {restOf(active.primary, units).length}{" "}
+                rest. Solo and Mute only affect listening.
               </p>
               <div className={styles.profileTimeline} ref={timelineRef}>
                 <div aria-hidden="true" className={styles.timelineOverlay}>
@@ -737,7 +916,7 @@ export function ProfilesPage() {
                   </p>
                 ) : null}
                 <div className={styles.pairs}>
-                  {SONY360RA_PAIRS.map((pair) => {
+                  {units.map((pair) => {
                     const on = active.primary.includes(pair);
                     const quiet =
                       mutedPairs.has(pair) ||
@@ -823,7 +1002,6 @@ export function ProfilesPage() {
                   })}
                 </div>
               </div>
-              {profilesError ? <p className={styles.errorText}>{profilesError}</p> : null}
             </>
           )}
         </>

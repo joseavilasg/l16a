@@ -16,10 +16,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from l16a.application.ports.audio_subtractor import AudioSubtractor, SubtractionAudio
 from l16a.application.ports.manifest_loader import ManifestLoader
 from l16a.application.ports.manifest_writer import ManifestWriter
+from l16a.application.ports.profiles import ProfilesPort
 from l16a.application.ports.review_catalog import ReviewCatalogPort
 from l16a.application.ports.review_store import ReviewStorePort
-from l16a.application.ports.sony360ra_profiles import Sony360RAProfilesPort
 from l16a.application.use_cases.set_final_version import SetFinalVersion
+from l16a.domain.profile import ProfileEntry, ProfileRevision
 from l16a.domain.review import (
     REVIEW_STATE_VERSION,
     ReviewCatalog,
@@ -31,7 +32,6 @@ from l16a.domain.review import (
     ReviewVariantState,
     WorkspaceSummary,
 )
-from l16a.domain.sony360ra import Sony360RAProfile
 from l16a.domain.subtraction import SubtractionExpression, SubtractionTermError
 from l16a.domain.workspace import Track, TrackSource, TrackSources, Workspace
 from l16a.infra.settings import Settings
@@ -185,8 +185,8 @@ class WorkspaceCreateSchema(BaseModel):
         return cleaned
 
 
-class Sony360RAProfileInputSchema(BaseModel):
-    """One 360RA profile sent by the profile editor."""
+class ProfileInputSchema(BaseModel):
+    """One source profile sent by the profile editor."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -194,26 +194,52 @@ class Sony360RAProfileInputSchema(BaseModel):
     primary: list[str]
 
 
-class Sony360RAProfilesUpdateSchema(BaseModel):
-    """Full set of 360RA profiles saved for one track."""
+class ProfileSchema(BaseModel):
+    """One source profile returned to the profile editor."""
 
-    model_config = ConfigDict(extra="forbid")
-
-    profiles: list[Sony360RAProfileInputSchema]
-
-
-class Sony360RAProfileSchema(BaseModel):
-    """One 360RA profile returned to the profile editor."""
-
+    id: int
     name: str
     primary: list[str]
     rest: list[str]
 
 
-class Sony360RAProfilesSchema(BaseModel):
-    """360RA profiles of one audiost project."""
+class ProfilesSchema(BaseModel):
+    """Active profiles of one audiost project and source."""
 
-    profiles: list[Sony360RAProfileSchema]
+    profiles: list[ProfileSchema]
+
+
+class ProfileLayoutSchema(BaseModel):
+    """Units available for a profile source."""
+
+    source: str
+    units: list[str]
+
+
+class ProfileRevisionSchema(BaseModel):
+    """One immutable profile revision."""
+
+    revision: int
+    action: str
+    name: str
+    primary: list[str]
+    rest: list[str]
+    created_at: str
+
+
+class ProfileHistorySchema(BaseModel):
+    """Stored profile with its complete revision list."""
+
+    id: int
+    name: str
+    deleted_at: str | None
+    revisions: list[ProfileRevisionSchema]
+
+
+class ProfilesHistorySchema(BaseModel):
+    """Every stored profile, active or soft-deleted, with revisions."""
+
+    profiles: list[ProfileHistorySchema]
 
 
 class WorkspaceSchema(BaseModel):
@@ -349,7 +375,7 @@ class ReviewServices:
     review_store: ReviewStorePort
     set_final_version: SetFinalVersion
     subtractor: AudioSubtractor
-    profiles: Sony360RAProfilesPort
+    profiles: ProfilesPort
 
 
 def create_review_app(
@@ -509,46 +535,222 @@ def _register_profiles_routes(
     app: FastAPI,
     settings: Settings,
     manifest_loader: ManifestLoader,
-    profiles: Sony360RAProfilesPort,
+    profiles: ProfilesPort,
+) -> None:
+    _register_profile_layout_route(app, settings, manifest_loader, profiles)
+    _register_profile_list_route(app, settings, manifest_loader, profiles)
+    _register_profile_create_route(app, settings, manifest_loader, profiles)
+    _register_profile_update_route(app, settings, manifest_loader, profiles)
+    _register_profile_delete_route(app, settings, manifest_loader, profiles)
+    _register_profile_restore_route(app, settings, manifest_loader, profiles)
+    _register_profile_history_route(app, settings, manifest_loader, profiles)
+
+
+def _register_profile_layout_route(
+    app: FastAPI,
+    settings: Settings,
+    manifest_loader: ManifestLoader,
+    profiles: ProfilesPort,
 ) -> None:
     @app.get(
-        "/api/workspaces/{workspace_slug}/tracks/{track_number}/profiles",
+        "/api/workspaces/{workspace_slug}/tracks/{track_number}/sources/{source}/profile-layout",
         responses=PROFILES_ERROR_RESPONSES,
     )
-    def get_profiles(workspace_slug: str, track_number: int) -> Sony360RAProfilesSchema:
-        manifest = _workspace_manifest(settings, workspace_slug)
-        workspace = _load_workspace(manifest_loader, manifest)
-        track = _find_track(workspace, track_number)
-        project = workspace.audiost_project_name(track)
+    def get_profile_layout(
+        workspace_slug: str, track_number: int, source: str
+    ) -> ProfileLayoutSchema:
+        _track_audiost_project(settings, manifest_loader, workspace_slug, track_number)
         try:
-            loaded = profiles.load(project)
-        except (TypeError, ValueError) as error:
-            raise HTTPException(status_code=422, detail=str(error)) from error
-        return _profiles_schema(loaded)
+            layout = profiles.layout(source)
+        except (LookupError, ValueError) as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        return ProfileLayoutSchema(source=layout.source, units=list(layout.units))
 
-    @app.put(
-        "/api/workspaces/{workspace_slug}/tracks/{track_number}/profiles",
+
+def _register_profile_list_route(
+    app: FastAPI,
+    settings: Settings,
+    manifest_loader: ManifestLoader,
+    profiles: ProfilesPort,
+) -> None:
+    @app.get(
+        "/api/workspaces/{workspace_slug}/tracks/{track_number}/sources/{source}/profiles",
         responses=PROFILES_ERROR_RESPONSES,
     )
-    def put_profiles(
+    def get_profiles(
         workspace_slug: str,
         track_number: int,
-        payload: Sony360RAProfilesUpdateSchema,
-    ) -> Sony360RAProfilesSchema:
-        manifest = _workspace_manifest(settings, workspace_slug)
-        workspace = _load_workspace(manifest_loader, manifest)
-        track = _find_track(workspace, track_number)
-        project = workspace.audiost_project_name(track)
+        source: str,
+    ) -> ProfilesSchema:
+        project = _track_audiost_project(settings, manifest_loader, workspace_slug, track_number)
         try:
-            requested = [
-                Sony360RAProfile.from_primary(item.name, item.primary) for item in payload.profiles
-            ]
-            saved = profiles.save(project, requested)
-        except FileNotFoundError as error:
+            return _profiles_schema(profiles.list_active(project, source))
+        except LookupError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
         except (TypeError, ValueError) as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
-        return _profiles_schema(saved)
+
+
+def _register_profile_create_route(
+    app: FastAPI,
+    settings: Settings,
+    manifest_loader: ManifestLoader,
+    profiles: ProfilesPort,
+) -> None:
+    @app.post(
+        "/api/workspaces/{workspace_slug}/tracks/{track_number}/sources/{source}/profiles",
+        responses=PROFILES_ERROR_RESPONSES,
+    )
+    def post_profile(
+        workspace_slug: str,
+        track_number: int,
+        source: str,
+        payload: ProfileInputSchema,
+    ) -> ProfileSchema:
+        project = _track_audiost_project(settings, manifest_loader, workspace_slug, track_number)
+        try:
+            entry = profiles.create(project, source, payload.name, payload.primary)
+        except (FileNotFoundError, LookupError) as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except (TypeError, ValueError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return _profile_schema(entry)
+
+
+def _register_profile_update_route(
+    app: FastAPI,
+    settings: Settings,
+    manifest_loader: ManifestLoader,
+    profiles: ProfilesPort,
+) -> None:
+    @app.put(
+        "/api/workspaces/{workspace_slug}/tracks/{track_number}/sources/{source}/profiles/{profile_id}",
+        responses=PROFILES_ERROR_RESPONSES,
+    )
+    def put_profile(
+        workspace_slug: str,
+        track_number: int,
+        source: str,
+        profile_id: int,
+        payload: ProfileInputSchema,
+    ) -> ProfileSchema:
+        project = _track_audiost_project(settings, manifest_loader, workspace_slug, track_number)
+        try:
+            entry = profiles.update(
+                project,
+                source,
+                profile_id,
+                payload.name,
+                payload.primary,
+            )
+        except (FileNotFoundError, LookupError) as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except (TypeError, ValueError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return _profile_schema(entry)
+
+
+def _register_profile_delete_route(
+    app: FastAPI,
+    settings: Settings,
+    manifest_loader: ManifestLoader,
+    profiles: ProfilesPort,
+) -> None:
+    @app.delete(
+        "/api/workspaces/{workspace_slug}/tracks/{track_number}/sources/{source}/profiles/{profile_id}",
+        responses=PROFILES_ERROR_RESPONSES,
+    )
+    def delete_profile(
+        workspace_slug: str,
+        track_number: int,
+        source: str,
+        profile_id: int,
+    ) -> ProfileSchema:
+        project = _track_audiost_project(settings, manifest_loader, workspace_slug, track_number)
+        try:
+            entry = profiles.delete(project, source, profile_id)
+        except (FileNotFoundError, LookupError) as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except (TypeError, ValueError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return _profile_schema(entry)
+
+
+def _register_profile_restore_route(
+    app: FastAPI,
+    settings: Settings,
+    manifest_loader: ManifestLoader,
+    profiles: ProfilesPort,
+) -> None:
+    @app.post(
+        "/api/workspaces/{workspace_slug}/tracks/{track_number}/sources/{source}/profiles/{profile_id}/restore",
+        responses=PROFILES_ERROR_RESPONSES,
+    )
+    def restore_profile(
+        workspace_slug: str,
+        track_number: int,
+        source: str,
+        profile_id: int,
+    ) -> ProfileSchema:
+        project = _track_audiost_project(settings, manifest_loader, workspace_slug, track_number)
+        try:
+            entry = profiles.restore(project, source, profile_id)
+        except (FileNotFoundError, LookupError) as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except (TypeError, ValueError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return _profile_schema(entry)
+
+
+def _register_profile_history_route(
+    app: FastAPI,
+    settings: Settings,
+    manifest_loader: ManifestLoader,
+    profiles: ProfilesPort,
+) -> None:
+    @app.get(
+        "/api/workspaces/{workspace_slug}/tracks/{track_number}/sources/{source}/profiles/history",
+        responses=PROFILES_ERROR_RESPONSES,
+    )
+    def get_profile_history(
+        workspace_slug: str,
+        track_number: int,
+        source: str,
+    ) -> ProfilesHistorySchema:
+        project = _track_audiost_project(settings, manifest_loader, workspace_slug, track_number)
+        try:
+            entries = sorted(
+                (
+                    *profiles.list_active(project, source),
+                    *profiles.list_archived(project, source),
+                ),
+                key=lambda item: item.id,
+            )
+            return ProfilesHistorySchema(
+                profiles=[
+                    _profile_history_schema(
+                        entry,
+                        profiles.history(project, source, entry.id),
+                    )
+                    for entry in entries
+                ]
+            )
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except (TypeError, ValueError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+def _track_audiost_project(
+    settings: Settings,
+    manifest_loader: ManifestLoader,
+    workspace_slug: str,
+    track_number: int,
+) -> str:
+    manifest = _workspace_manifest(settings, workspace_slug)
+    workspace = _load_workspace(manifest_loader, manifest)
+    track = _find_track(workspace, track_number)
+    return workspace.audiost_project_name(track)
 
 
 def _register_review_route(
@@ -709,18 +911,40 @@ def _workspace_slug_from_name(name: str) -> str:
     return _WORKSPACE_SLUG_CLEAN.sub("-", ascii_value).strip("-")
 
 
+def _profile_schema(entry: ProfileEntry) -> ProfileSchema:
+    return ProfileSchema(
+        id=entry.id,
+        name=entry.name,
+        primary=list(entry.primary),
+        rest=list(entry.rest),
+    )
+
+
 def _profiles_schema(
-    profiles: tuple[Sony360RAProfile, ...],
-) -> Sony360RAProfilesSchema:
-    return Sony360RAProfilesSchema(
-        profiles=[
-            Sony360RAProfileSchema(
-                name=profile.name,
-                primary=list(profile.primary),
-                rest=list(profile.rest),
+    entries: tuple[ProfileEntry, ...],
+) -> ProfilesSchema:
+    return ProfilesSchema(profiles=[_profile_schema(entry) for entry in entries])
+
+
+def _profile_history_schema(
+    entry: ProfileEntry,
+    revisions: tuple[ProfileRevision, ...],
+) -> ProfileHistorySchema:
+    return ProfileHistorySchema(
+        id=entry.id,
+        name=entry.name,
+        deleted_at=entry.deleted_at.isoformat() if entry.deleted_at is not None else None,
+        revisions=[
+            ProfileRevisionSchema(
+                revision=item.revision,
+                action=item.action.value,
+                name=item.profile.name,
+                primary=list(item.profile.primary),
+                rest=list(item.profile.rest),
+                created_at=item.created_at.isoformat(),
             )
-            for profile in profiles
-        ]
+            for item in revisions
+        ],
     )
 
 

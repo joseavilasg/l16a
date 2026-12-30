@@ -12,6 +12,7 @@ ENV_NAMES = (
     "L16A_PATHS__GOMUSIC_DIR",
     "L16A_PATHS__AUDIOST_INPUT",
     "L16A_PATHS__AUDIOST_OUTPUT",
+    "L16A_STORAGE__DATABASE",
     "L16A_RCLONE__BINARY",
     "L16A_RCLONE__REMOTE",
     "L16A_COLAB__OAUTH_CLIENT_ID",
@@ -38,6 +39,9 @@ gomusic_config = 'gomusic.toml'
 gomusic_dir = 'gomusic-dir'
 audiost_input = 'audiost-input'
 
+[storage]
+database = 'custom.db'
+
 [colab]
 oauth_client_id = 'client-id'
 oauth_client_secret = 'client-secret'
@@ -62,6 +66,7 @@ def test_settings_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
     assert settings.paths.gomusic_config is None
     assert settings.paths.gomusic_dir is None
     assert settings.paths.audiost_input is None
+    assert settings.storage.database == Path("l16a.db")
     assert settings.colab.oauth_client_id is None
     assert settings.colab.oauth_client_secret is None
     assert settings.colab.refresh_token is None
@@ -83,6 +88,7 @@ def test_settings_read_l16a_toml(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     assert settings.paths.gomusic_config == Path("gomusic.toml")
     assert settings.paths.gomusic_dir == Path("gomusic-dir")
     assert settings.paths.audiost_input == Path("audiost-input")
+    assert settings.storage.database == Path("custom.db")
     assert settings.colab.oauth_client_id == "client-id"
     assert settings.colab.oauth_client_secret is not None
     assert settings.colab.oauth_client_secret.get_secret_value() == "client-secret"

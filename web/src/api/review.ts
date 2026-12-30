@@ -137,15 +137,37 @@ export interface TrackSource {
 
 export type TrackSources = Partial<Record<TrackSourceRole, TrackSource>>;
 
-export interface Sony360RAProfile {
+export interface Profile {
+  id: number;
   name: string;
   primary: string[];
   rest: string[];
 }
 
-export interface Sony360RAProfileInput {
+export interface ProfileInput {
   name: string;
   primary: string[];
+}
+
+export interface ProfileRevision {
+  revision: number;
+  action: "create" | "update" | "delete" | "restore";
+  name: string;
+  primary: string[];
+  rest: string[];
+  created_at: string;
+}
+
+export interface ProfileHistory {
+  id: number;
+  name: string;
+  deleted_at: string | null;
+  revisions: ProfileRevision[];
+}
+
+export interface ProfileLayout {
+  source: string;
+  units: string[];
 }
 
 export interface ReviewTrack {
@@ -227,33 +249,111 @@ export async function saveTrackSources(
   return (await response.json()) as ReviewWorkspace;
 }
 
-export async function fetchSony360RAProfiles(
+function profilesUrl(workspaceSlug: string, trackNumber: number, source: string): string {
+  return `/api/workspaces/${encodeURIComponent(workspaceSlug)}/tracks/${trackNumber.toString()}/sources/${encodeURIComponent(source)}/profiles`;
+}
+
+export async function fetchProfiles(
   workspaceSlug: string,
   trackNumber: number,
-): Promise<Sony360RAProfile[]> {
-  const payload = await getJson<{ profiles: Sony360RAProfile[] }>(
-    `/api/workspaces/${encodeURIComponent(workspaceSlug)}/tracks/${trackNumber.toString()}/profiles`,
+  source: string,
+): Promise<Profile[]> {
+  const payload = await getJson<{ profiles: Profile[] }>(
+    profilesUrl(workspaceSlug, trackNumber, source),
   );
   return payload.profiles;
 }
 
-export async function saveSony360RAProfiles(
+export function fetchProfileLayout(
   workspaceSlug: string,
   trackNumber: number,
-  profiles: Sony360RAProfileInput[],
-): Promise<Sony360RAProfile[]> {
+  source: string,
+): Promise<ProfileLayout> {
+  return getJson<ProfileLayout>(
+    `/api/workspaces/${encodeURIComponent(workspaceSlug)}/tracks/${trackNumber.toString()}/sources/${encodeURIComponent(source)}/profile-layout`,
+  );
+}
+
+export async function createProfile(
+  workspaceSlug: string,
+  trackNumber: number,
+  source: string,
+  profile: ProfileInput,
+): Promise<Profile> {
+  const response = await fetch(profilesUrl(workspaceSlug, trackNumber, source), {
+    body: JSON.stringify(profile),
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+  });
+  if (!response.ok) {
+    throw new Error(await errorDetail(response, "Could not create profile"));
+  }
+  return (await response.json()) as Profile;
+}
+
+export async function updateProfile(
+  workspaceSlug: string,
+  trackNumber: number,
+  source: string,
+  profileId: number,
+  profile: ProfileInput,
+): Promise<Profile> {
   const response = await fetch(
-    `/api/workspaces/${encodeURIComponent(workspaceSlug)}/tracks/${trackNumber.toString()}/profiles`,
+    `${profilesUrl(workspaceSlug, trackNumber, source)}/${profileId.toString()}`,
     {
-      body: JSON.stringify({ profiles }),
+      body: JSON.stringify(profile),
       headers: { "Content-Type": "application/json" },
       method: "PUT",
     },
   );
   if (!response.ok) {
-    throw new Error(await errorDetail(response, "Could not save profiles"));
+    throw new Error(await errorDetail(response, "Could not save profile"));
   }
-  const payload = (await response.json()) as { profiles: Sony360RAProfile[] };
+  return (await response.json()) as Profile;
+}
+
+export async function deleteProfile(
+  workspaceSlug: string,
+  trackNumber: number,
+  source: string,
+  profileId: number,
+): Promise<Profile> {
+  const response = await fetch(
+    `${profilesUrl(workspaceSlug, trackNumber, source)}/${profileId.toString()}`,
+    {
+      method: "DELETE",
+    },
+  );
+  if (!response.ok) {
+    throw new Error(await errorDetail(response, "Could not delete profile"));
+  }
+  return (await response.json()) as Profile;
+}
+
+export async function restoreProfile(
+  workspaceSlug: string,
+  trackNumber: number,
+  source: string,
+  profileId: number,
+): Promise<Profile> {
+  const response = await fetch(
+    `${profilesUrl(workspaceSlug, trackNumber, source)}/${profileId.toString()}/restore`,
+    { method: "POST" },
+  );
+  if (!response.ok) {
+    throw new Error(await errorDetail(response, "Could not restore profile"));
+  }
+  return (await response.json()) as Profile;
+}
+
+export async function fetchProfileHistory(
+  workspaceSlug: string,
+  trackNumber: number,
+  source: string,
+): Promise<ProfileHistory[]> {
+  const payload = await getJson<{ profiles: ProfileHistory[] }>(
+    `${profilesUrl(workspaceSlug, trackNumber, source)}/history`,
+  );
   return payload.profiles;
 }
 

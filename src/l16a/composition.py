@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from l16a.application.ports.manifest_loader import ManifestLoader
 from l16a.application.ports.media_probe import MediaProbe
 from l16a.application.ports.track_matcher import TrackMatcher
+from l16a.application.profiles import ProfilesService
 from l16a.application.use_cases.acquire_workspace import AcquireWorkspace
 from l16a.application.use_cases.build_workspace import BuildWorkspace
 from l16a.application.use_cases.match_workspace import MatchWorkspace
@@ -17,19 +18,25 @@ from l16a.application.use_cases.render_thumbnail import RenderThumbnail
 from l16a.application.use_cases.render_video import RenderVideo
 from l16a.application.use_cases.separate_workspace import SeparateWorkspace
 from l16a.application.use_cases.set_final_version import SetFinalVersion
+from l16a.domain.sony360ra import Sony360RAProfileLayout
 from l16a.infra.audiost import LocalAudiostPreparer
 from l16a.infra.audiost_review import AudiostReviewCatalog
 from l16a.infra.colab import ColabSeparator
+from l16a.infra.database import create_session_factory
 from l16a.infra.ffmpeg.loudness import FfmpegLoudnessAnalyzer
 from l16a.infra.ffmpeg.probe import FfprobeMediaProbe
 from l16a.infra.ffmpeg.subtraction import FfmpegAudioSubtractor
 from l16a.infra.ffmpeg.video import FfmpegVideoRenderer
 from l16a.infra.gomusic import GomusicConfig, GomusicDownloader, GomusicMatcher
 from l16a.infra.process import SubprocessRunner
+from l16a.infra.profiles import SqlAlchemyProfilesRepository
 from l16a.infra.rclone import RcloneStorage
 from l16a.infra.review_store import JsonReviewStore
 from l16a.infra.settings import Settings
-from l16a.infra.sony360ra_profiles import AudiostSony360RAProfiles
+from l16a.infra.sony360ra_profiles import (
+    Sony360RAProfileImporter,
+    Sony360RAProfileMaterializer,
+)
 from l16a.infra.thumbnails.pillow_renderer import PillowThumbnailRenderer
 from l16a.infra.yaml_manifest import YamlManifestLoader, YamlManifestWriter
 from l16a.presentation.review_api import ReviewServices, create_review_app
@@ -97,19 +104,40 @@ def build_rclone_storage(settings: Settings) -> RcloneStorage:
     return RcloneStorage(settings.rclone)
 
 
+def build_profiles_service(settings: Settings) -> ProfilesService:
+    """Build the profile service and import legacy 360RA configs once."""
+    input_dir = _required_path(settings.paths.audiost_input, AUDIOST_INPUT_SETTING)
+    store = SqlAlchemyProfilesRepository(
+        create_session_factory(settings.storage.database),
+        input_dir,
+    )
+    layout = Sony360RAProfileLayout()
+    Sony360RAProfileImporter(store, layout, input_dir).import_legacy()
+    return ProfilesService(
+        store,
+        {"360ra": layout},
+        {"360ra": Sony360RAProfileMaterializer(input_dir)},
+    )
+
+
 def build_prepare_use_case(settings: Settings) -> PrepareSources:
     """Build the local source preparation use case."""
     root = _required_path(settings.paths.audiost_root, "paths.audiost_root")
     python = _required_path(settings.paths.audiost_python, "paths.audiost_python")
     input_dir = _required_path(settings.paths.audiost_input, AUDIOST_INPUT_SETTING)
     preparer = LocalAudiostPreparer(root, python, SubprocessRunner())
-    return PrepareSources(preparer, input_dir)
+    return PrepareSources(preparer, build_profiles_service(settings), input_dir)
 
 
 def build_push_use_case(settings: Settings) -> PushWorkspace:
     """Build the use case that uploads audiost input projects to the remote."""
     input_dir = _required_path(settings.paths.audiost_input, AUDIOST_INPUT_SETTING)
-    return PushWorkspace(build_rclone_storage(settings), input_dir, settings.rclone.remote)
+    return PushWorkspace(
+        build_rclone_storage(settings),
+        build_profiles_service(settings),
+        input_dir,
+        settings.rclone.remote,
+    )
 
 
 def build_separate_use_case(settings: Settings) -> SeparateWorkspace:
@@ -119,6 +147,7 @@ def build_separate_use_case(settings: Settings) -> SeparateWorkspace:
     return SeparateWorkspace(
         build_rclone_storage(settings),
         separator,
+        build_profiles_service(settings),
         input_dir,
         settings.rclone.remote,
         tuple(settings.audiost.models),
@@ -167,9 +196,7 @@ def build_review_app(settings: Settings) -> FastAPI:
                 catalog, build_manifest_loader(), YamlManifestWriter()
             ),
             subtractor=FfmpegAudioSubtractor(catalog),
-            profiles=AudiostSony360RAProfiles(
-                _required_path(settings.paths.audiost_input, AUDIOST_INPUT_SETTING)
-            ),
+            profiles=build_profiles_service(settings),
         ),
         static_dir,
     )
