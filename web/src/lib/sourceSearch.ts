@@ -201,12 +201,16 @@ export function groupAlbumReleases(
       if (group.isrcList.some((value, index) => value !== signature.isrcList[index])) {
         return false;
       }
-      if (
-        signature.upc &&
-        group.upcValues.size > 0 &&
-        ![...group.upcValues].includes(signature.upc)
-      ) {
-        return false;
+      if (signature.upc && group.upcValues.size > 0 && !group.upcValues.has(signature.upc)) {
+        const sameProviderEdition = group.albums.some(
+          (existing) =>
+            existing.provider === album.provider &&
+            normalizeText(existing.title) === normalizeText(album.title) &&
+            normalizeText(existing.artist) === normalizeText(album.artist),
+        );
+        if (!sameProviderEdition) {
+          return false;
+        }
       }
       return true;
     });

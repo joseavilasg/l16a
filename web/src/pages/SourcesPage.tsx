@@ -34,11 +34,40 @@ const ROLES: { label: string; role: TrackSourceRole }[] = [
 interface DraftTrack extends ReviewTrack {
   candidates: SourceSearchCandidate[];
   id: string;
+  isrc: string;
   sources: TrackSources;
 }
 
 function normalizeText(value: string): string {
   return value.trim().toLowerCase();
+}
+
+function addCandidate(
+  map: Map<string, SourceSearchCandidate[]>,
+  key: string,
+  candidate: SourceSearchCandidate,
+): void {
+  if (!key) {
+    return;
+  }
+  const list = map.get(key) ?? [];
+  const candidateKey = [
+    candidate.provider,
+    candidate.id,
+    candidate.role ?? "",
+    normalizeText(candidate.variant),
+  ].join("|");
+  if (
+    !list.some(
+      (existing) =>
+        [existing.provider, existing.id, existing.role ?? "", normalizeText(existing.variant)].join(
+          "|",
+        ) === candidateKey,
+    )
+  ) {
+    list.push(candidate);
+  }
+  map.set(key, list);
 }
 
 function formatDuration(durationMs: number): string {
@@ -389,36 +418,19 @@ export function SourcesPage() {
   }, [albumDetails, draftTracks, selectedRelease, workspace]);
 
   const loadedTrackCandidates = useMemo(() => {
+    const byIsrc = new Map<string, SourceSearchCandidate[]>();
     const byTitle = new Map<string, SourceSearchCandidate[]>();
     for (const release of releases) {
       for (const row of buildReleaseTrackGroups(release, albumDetails)) {
+        const isrcKey = row.isrc.trim().toUpperCase();
         const titleKey = normalizeText(row.title);
-        const list = byTitle.get(titleKey) ?? [];
         for (const candidate of row.candidates) {
-          const candidateKey = [
-            candidate.provider,
-            candidate.id,
-            candidate.role ?? "",
-            normalizeText(candidate.variant),
-          ].join("|");
-          if (
-            !list.some(
-              (existing) =>
-                [
-                  existing.provider,
-                  existing.id,
-                  existing.role ?? "",
-                  normalizeText(existing.variant),
-                ].join("|") === candidateKey,
-            )
-          ) {
-            list.push(candidate);
-          }
+          addCandidate(byTitle, titleKey, candidate);
+          addCandidate(byIsrc, isrcKey, candidate);
         }
-        byTitle.set(titleKey, list);
       }
     }
-    return byTitle;
+    return { byIsrc, byTitle };
   }, [albumDetails, releases]);
 
   const selectedDraft = draftTracks.find((draft) => draft.id === selectedDraftId) ?? null;
@@ -501,6 +513,7 @@ export function SourcesPage() {
         cover,
         explicit: row.explicit,
         id: `draft-${number.toString()}-${normalizeText(row.title)}`,
+        isrc: row.isrc,
         number,
         sources: recommendedSources(row.candidates),
         title: row.title,
@@ -810,11 +823,17 @@ export function SourcesPage() {
       return renderRelease();
     }
     if (selectedDraft) {
+      const draftCandidates =
+        (selectedDraft.isrc
+          ? loadedTrackCandidates.byIsrc.get(selectedDraft.isrc.trim().toUpperCase())
+          : undefined) ??
+        loadedTrackCandidates.byTitle.get(normalizeText(selectedDraft.title)) ??
+        selectedDraft.candidates;
       return renderTrackDetail(
         `draft-${selectedDraft.id}`,
         selectedDraft.title,
         selectedDraft.explicit,
-        selectedDraft.candidates,
+        draftCandidates,
         selectedDraft.sources,
         null,
         null,
@@ -826,7 +845,7 @@ export function SourcesPage() {
         `track-${selectedTrack.number.toString()}`,
         selectedTrack.title,
         selectedTrack.explicit,
-        loadedTrackCandidates.get(normalizeText(selectedTrack.title)) ?? [],
+        loadedTrackCandidates.byTitle.get(normalizeText(selectedTrack.title)) ?? [],
         currentSources(selectedTrack),
         savingRole,
         saveError,

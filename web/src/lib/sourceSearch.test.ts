@@ -83,6 +83,50 @@ function detail(
 }
 
 describe("sourceSearch helpers", () => {
+  it("merges same-provider audio editions with different UPC but same tracklist", () => {
+    const albums = collectProviderAlbums([
+      albumCandidate({
+        explicit: false,
+        id: "571916339",
+        provider: "tidal",
+        role: "studio",
+        title: "PRESS PLAY",
+        upc: "196874712672",
+        variant: "STANDARD",
+      }),
+      albumCandidate({
+        explicit: false,
+        id: "572351861",
+        provider: "tidal",
+        role: "atmos",
+        title: "PRESS PLAY",
+        upc: "196874712689",
+        variant: "DOLBY_ATMOS",
+      }),
+    ]);
+    const details = {
+      [albumDetailKey({ id: "571916339", provider: "tidal", variant: "STANDARD" })]: detail(
+        "tidal",
+        "571916339",
+        "STANDARD",
+        [track(1, "Tarantino", "USRC12345678")],
+        { title: "PRESS PLAY", upc: "196874712672" },
+      ),
+      [albumDetailKey({ id: "572351861", provider: "tidal", variant: "DOLBY_ATMOS" })]: detail(
+        "tidal",
+        "572351861",
+        "DOLBY_ATMOS",
+        [track(1, "Tarantino", "USRC12345678")],
+        { title: "PRESS PLAY", upc: "196874712689" },
+      ),
+    };
+
+    const groups = groupAlbumReleases(albums, details);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.providers).toEqual(["tidal"]);
+    expect(groups[0]?.albums).toHaveLength(2);
+  });
+
   it("separates explicit and clean releases with the same identity", () => {
     const explicitCandidate = albumCandidate({
       explicit: true,

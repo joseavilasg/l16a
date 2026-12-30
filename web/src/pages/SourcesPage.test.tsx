@@ -636,6 +636,138 @@ describe("SourcesPage", () => {
     expect(screen.queryByRole("button", { name: "Tidal ✓" })).not.toBeInTheDocument();
   });
 
+  it("refreshes draft candidates when another provider is enabled", async () => {
+    const user = userEvent.setup();
+    const searchProviders = [
+      {
+        ...providers[0],
+        quality: ["CD"],
+        status: "ready",
+        subscription: "PREMIUM",
+      },
+      {
+        ...providers[2],
+        name: "Deezer",
+        quality: ["CD"],
+        reason: "",
+        status: "ready",
+        subscription: "Premium",
+      },
+    ];
+    const details = {
+      [detailKey("deezer", "dz1", "STANDARD")]: albumDetail(
+        "deezer",
+        "dz1",
+        "STANDARD",
+        [albumTrack(1, "New Track", "USRC12345678")],
+        { title: "New Release" },
+      ),
+      [detailKey("tidal", "a1", "STANDARD")]: albumDetail(
+        "tidal",
+        "a1",
+        "STANDARD",
+        [albumTrack(1, "New Track", "USRC12345678")],
+        { title: "New Release" },
+      ),
+    };
+    vi.stubGlobal(
+      "fetch",
+      catalogFetchMock(
+        () =>
+          jsonResponse({
+            providers: searchProviders,
+            results: [
+              albumResult({ id: "dz1", provider: "deezer", title: "New Release" }),
+              albumResult({
+                id: "a1",
+                provider: "tidal",
+                title: "New Release",
+                url: "https://tidal.com/album/a1",
+              }),
+            ],
+          }),
+        details,
+      ),
+    );
+    render(
+      <WorkspaceContext.Provider value={workspaceState()}>
+        <SourcesPage />
+      </WorkspaceContext.Provider>,
+    );
+
+    await user.type(screen.getByLabelText("Search"), "New Release");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await user.click(await screen.findByRole("button", { name: "Tidal ✓" }));
+    await user.click(await screen.findByRole("button", { name: /Deezer · 1 track/ }));
+    await user.click(await screen.findByRole("button", { name: "Add 1 track" }));
+    expect(await screen.findByRole("radio", { name: /Deezer/ })).toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: /Tidal/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Tidal off" }));
+    expect(await screen.findByRole("radio", { name: /Tidal/ })).toBeInTheDocument();
+  });
+
+  it("shows Tidal Other versions as variants of one release", async () => {
+    const user = userEvent.setup();
+    const details = {
+      [detailKey("tidal", "571916339", "STANDARD")]: albumDetail(
+        "tidal",
+        "571916339",
+        "STANDARD",
+        [albumTrack(1, "Tarantino", "USRC12345678")],
+        { title: "PRESS PLAY", upc: "196874712672" },
+      ),
+      [detailKey("tidal", "572351861", "DOLBY_ATMOS")]: albumDetail(
+        "tidal",
+        "572351861",
+        "DOLBY_ATMOS",
+        [albumTrack(1, "Tarantino", "USRC12345678", "DOLBY_ATMOS")],
+        { title: "PRESS PLAY", upc: "196874712689" },
+      ),
+    };
+    vi.stubGlobal(
+      "fetch",
+      catalogFetchMock(
+        () =>
+          jsonResponse({
+            providers,
+            results: [
+              albumResult({
+                id: "571916339",
+                provider: "tidal",
+                title: "PRESS PLAY",
+                upc: "196874712672",
+                variant: "STANDARD",
+              }),
+              albumResult({
+                id: "572351861",
+                provider: "tidal",
+                role: "atmos",
+                title: "PRESS PLAY",
+                upc: "196874712689",
+                variant: "DOLBY_ATMOS",
+              }),
+            ],
+          }),
+        details,
+      ),
+    );
+    render(
+      <WorkspaceContext.Provider value={workspaceState()}>
+        <SourcesPage />
+      </WorkspaceContext.Provider>,
+    );
+
+    await user.type(screen.getByLabelText("Search"), "press play lisa");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(
+      await screen.findByRole("button", { name: /Tidal · 1 track · 2 candidates/ }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Tidal · 1 track · 2 candidates/ }));
+    expect(await screen.findByLabelText("Studio available")).toBeInTheDocument();
+    expect(screen.getByLabelText("Dolby Atmos available")).toBeInTheDocument();
+  });
+
   it("marks explicit releases and tracks in the results and release table", async () => {
     const user = userEvent.setup();
     const details = {
