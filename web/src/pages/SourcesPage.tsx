@@ -1171,6 +1171,7 @@ export function SourcesPage() {
         </button>
       </form>
       {searchDone && !searching ? renderProviderBar() : null}
+      <div aria-hidden="true" className={styles.divider} />
       <div className={styles.content}>
         <SidePanel
           ariaLabel="Resize workspace and results panel"
