@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -212,6 +212,7 @@ function catalogFetchMock(
 describe("SourcesPage", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    window.localStorage.clear();
   });
 
   it("hides the page content while searching and shows the provider results after", async () => {
@@ -243,22 +244,23 @@ describe("SourcesPage", () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Tidal ✓" })).not.toBeInTheDocument();
-    expect(screen.getByText("In this workspace · 1")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Workspace\s*1$/ })).toBeInTheDocument();
     await user.type(screen.getByLabelText("Search"), "Demo");
     await user.click(screen.getByRole("button", { name: "Search" }));
 
     expect(screen.getByRole("button", { name: "Searching…" })).toBeInTheDocument();
-    expect(screen.queryByText("Results")).not.toBeInTheDocument();
-    expect(screen.queryByText(/In this workspace/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Results/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Workspace\s*1$/ })).toBeVisible();
+    expect(screen.queryByText(/candidate/)).not.toBeInTheDocument();
     expect(screen.queryByText("Open a track to see its candidates.")).not.toBeInTheDocument();
 
     expect(resolveSearch).toBeDefined();
     resolveSearch?.(jsonResponse({ providers, results: [albumResult()] }));
-    expect(await screen.findByRole("heading", { name: "Results" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Results/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Tidal ✓" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Amazon ✓" })).toBeInTheDocument();
     expect(screen.getByTitle("Free account: MP3_128 only")).toHaveTextContent("Deezer ✕");
-    expect(screen.getByText("In this workspace · 1")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Workspace\s*1$/ })).toBeInTheDocument();
   });
 
   it("shows search errors, retries and renders a release table", async () => {
@@ -288,8 +290,8 @@ describe("SourcesPage", () => {
     await user.click(screen.getByRole("button", { name: "Search" }));
     expect(await screen.findByText(/Request failed/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByRole("heading", { name: "Results" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /Tidal · 2 tracks/ }));
+    expect(await screen.findByRole("button", { name: /^Results/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /2 tracks/ }));
     expect(await screen.findByRole("columnheader", { name: "#" })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Track" })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Studio" })).toBeInTheDocument();
@@ -405,7 +407,7 @@ describe("SourcesPage", () => {
 
     await user.type(screen.getByLabelText("Search"), "Demo");
     await user.click(screen.getByRole("button", { name: "Search" }));
-    expect(await screen.findByRole("heading", { name: "Results" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Results/ })).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /1 track · 1 candidate/ })).toHaveLength(2);
     expect(screen.queryByRole("button", { name: /Tidal · Amazon/ })).not.toBeInTheDocument();
   });
@@ -478,7 +480,7 @@ describe("SourcesPage", () => {
 
     await user.type(screen.getByLabelText("Search"), "New Release");
     await user.click(screen.getByRole("button", { name: "Search" }));
-    expect(await screen.findByRole("heading", { name: "Results" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Results/ })).toBeInTheDocument();
     await waitFor(() =>
       expect([...albumRequests].sort()).toEqual([
         "tidal:a1:DOLBY_ATMOS",
@@ -587,7 +589,7 @@ describe("SourcesPage", () => {
     await user.click(screen.getByRole("button", { name: "Add 1 track" }));
 
     expect(screen.getByRole("heading", { name: "New track" })).toBeInTheDocument();
-    expect(screen.getByText("In this workspace · 2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Workspace\s*2$/ })).toBeInTheDocument();
     const studioSection = screen.getByRole("heading", { name: "Studio" }).closest("section");
     expect(studioSection).not.toBeNull();
     expect(within(studioSection as HTMLElement).getByText("Suggested")).toBeInTheDocument();
@@ -625,16 +627,16 @@ describe("SourcesPage", () => {
 
     await user.type(screen.getByLabelText("Search"), "New Release");
     await user.click(screen.getByRole("button", { name: "Search" }));
-    await user.click(await screen.findByRole("button", { name: /Tidal · 1 track/ }));
+    await user.click(await screen.findByRole("button", { name: /Single · 1 track/ }));
     expect(await screen.findByRole("button", { name: "Add 1 track" })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "Add 1 track" }));
-    expect(screen.getByText("In this workspace · 2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Workspace\s*2$/ })).toBeInTheDocument();
     const remove = screen.getByRole("button", { name: "Remove New Track from workspace" });
     expect(remove).toHaveTextContent("×");
     await user.click(remove);
     expect(remove).toHaveTextContent("Remove?");
     await user.click(remove);
-    expect(screen.getByText("In this workspace · 1")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Workspace\s*1$/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open New Track" })).not.toBeInTheDocument();
   });
 
@@ -662,7 +664,7 @@ describe("SourcesPage", () => {
 
     await user.type(screen.getByLabelText("Search"), "Demo");
     await user.click(screen.getByRole("button", { name: "Search" }));
-    expect(await screen.findByRole("heading", { name: "Results" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Results/ })).toBeInTheDocument();
     expect(screen.getByText(/1 candidate/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Tidal ✓" }));
     expect(screen.queryByText(/1 candidate/)).not.toBeInTheDocument();
@@ -738,7 +740,7 @@ describe("SourcesPage", () => {
     await user.type(screen.getByLabelText("Search"), "New Release");
     await user.click(screen.getByRole("button", { name: "Search" }));
     await user.click(await screen.findByRole("button", { name: "Tidal ✓" }));
-    await user.click(await screen.findByRole("button", { name: /Deezer · 1 track/ }));
+    await user.click(await screen.findByRole("button", { name: /Single · 1 track/ }));
     await user.click(await screen.findByRole("button", { name: "Add 1 track" }));
     expect(await screen.findByRole("radio", { name: /Deezer/ })).toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: /Tidal/ })).not.toBeInTheDocument();
@@ -801,9 +803,9 @@ describe("SourcesPage", () => {
     await user.type(screen.getByLabelText("Search"), "press play lisa");
     await user.click(screen.getByRole("button", { name: "Search" }));
     expect(
-      await screen.findByRole("button", { name: /Tidal · 1 track · 2 candidates/ }),
+      await screen.findByRole("button", { name: /Single · 1 track · 2 candidates/ }),
     ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /Tidal · 1 track · 2 candidates/ }));
+    await user.click(screen.getByRole("button", { name: /Single · 1 track · 2 candidates/ }));
     expect(await screen.findByLabelText("Studio available")).toBeInTheDocument();
     expect(screen.getByLabelText("Dolby Atmos available")).toBeInTheDocument();
   });
@@ -876,6 +878,134 @@ describe("SourcesPage", () => {
     expect(await screen.findByText("in workspace")).toBeInTheDocument();
   });
 
+  it("renders cover, release metadata, combined providers and album links", async () => {
+    const user = userEvent.setup();
+    const tracks = Array.from({ length: 6 }, (_, index) =>
+      albumTrack(index + 1, `Track ${index + 1}`, `USRC0000000${index.toString()}`),
+    );
+    const details = {
+      [detailKey("tidal", "a1", "STANDARD")]: albumDetail("tidal", "a1", "STANDARD", tracks, {
+        artist: "LISA",
+        cover_url: "https://cover/lisa.jpg",
+        url: "https://tidal.com/album/a1",
+      }),
+    };
+    vi.stubGlobal(
+      "fetch",
+      catalogFetchMock(
+        () =>
+          jsonResponse({
+            providers,
+            results: [albumResult({ artists: ["LISA"], title: "PRESS PLAY" })],
+          }),
+        details,
+      ),
+    );
+    render(
+      <WorkspaceContext.Provider value={workspaceState()}>
+        <SourcesPage />
+      </WorkspaceContext.Provider>,
+    );
+
+    await user.type(screen.getByLabelText("Search"), "PRESS PLAY");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByRole("img", { name: "PRESS PLAY cover" })).toBeInTheDocument();
+    expect(screen.getByText(/LISA · EP · 6 tracks · 1 candidate/)).toBeInTheDocument();
+    const release = screen.getByRole("button", { name: /PRESS PLAY/ });
+    await user.click(release);
+    expect(await screen.findByRole("columnheader", { name: "#" })).toBeInTheDocument();
+    expect(screen.getAllByRole("img", { name: "PRESS PLAY cover" })).toHaveLength(2);
+    expect(screen.getByText("LISA")).toBeInTheDocument();
+    expect(screen.getByText(/EP · 2026 · 6 tracks/)).toBeInTheDocument();
+    const link = screen.getByRole("link", { name: "Open Tidal album" });
+    expect(link).toHaveAttribute("href", "https://tidal.com/album/a1");
+  });
+
+  it("keeps the panel available when the workspace is empty", async () => {
+    const user = userEvent.setup();
+    const emptyState: WorkspacePageState = {
+      error: null,
+      loading: false,
+      selectedTrack: null,
+      selectTrack: vi.fn(),
+      updateWorkspace: vi.fn(),
+      workspace: { name: "Empty", slug: "empty", tracks: [] },
+      workspaceSlug: "empty",
+    };
+    render(
+      <WorkspaceContext.Provider value={emptyState}>
+        <SourcesPage />
+      </WorkspaceContext.Provider>,
+    );
+
+    expect(
+      screen.getByRole("separator", { name: "Resize workspace and results panel" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Workspace\s*0$/ })).toBeInTheDocument();
+    expect(screen.getByText("Search to see results.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Toggle workspace and results panel" }));
+    expect(
+      screen.queryByRole("separator", { name: "Resize workspace and results panel" }),
+    ).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { code: "KeyB", ctrlKey: true, key: "b" });
+    expect(
+      screen.getByRole("separator", { name: "Resize workspace and results panel" }),
+    ).toBeInTheDocument();
+  });
+
+  it("toggles, resizes and persists the workspace and results panel", async () => {
+    const user = userEvent.setup();
+    const details = {
+      [detailKey("tidal", "a1", "STANDARD")]: albumDetail("tidal", "a1", "STANDARD", [
+        albumTrack(1, "Demo", "USRC12345678"),
+      ]),
+    };
+    vi.stubGlobal(
+      "fetch",
+      catalogFetchMock(() => jsonResponse({ providers, results: [albumResult()] }), details),
+    );
+    render(
+      <WorkspaceContext.Provider value={workspaceState()}>
+        <SourcesPage />
+      </WorkspaceContext.Provider>,
+    );
+
+    expect(screen.getByText("Search to see results.")).toBeInTheDocument();
+    const toggle = screen.getByRole("button", { name: "Toggle workspace and results panel" });
+    await user.click(toggle);
+    expect(
+      screen.queryByRole("separator", { name: "Resize workspace and results panel" }),
+    ).not.toBeInTheDocument();
+    expect(window.localStorage.getItem("l16a.sources.panel")).toBe("false");
+    await user.click(toggle);
+    expect(window.localStorage.getItem("l16a.sources.panel")).toBe("true");
+
+    fireEvent.keyDown(window, { code: "KeyB", ctrlKey: true, key: "b" });
+    expect(window.localStorage.getItem("l16a.sources.panel")).toBe("false");
+    fireEvent.keyDown(window, { code: "KeyB", ctrlKey: true, key: "b" });
+    expect(window.localStorage.getItem("l16a.sources.panel")).toBe("true");
+
+    const widthSeparator = screen.getByRole("separator", {
+      name: "Resize workspace and results panel",
+    });
+    fireEvent.keyDown(widthSeparator, { key: "ArrowRight" });
+    expect(widthSeparator).toHaveAttribute("aria-valuenow", "400");
+    fireEvent.doubleClick(widthSeparator);
+    expect(widthSeparator).toHaveAttribute("aria-valuenow", "380");
+
+    const splitSeparator = screen.getByRole("separator", { name: "Resize workspace and results" });
+    fireEvent.keyDown(splitSeparator, { key: "ArrowDown" });
+    expect(splitSeparator).toHaveAttribute("aria-valuenow", "55");
+    fireEvent.doubleClick(splitSeparator);
+    expect(splitSeparator).toHaveAttribute("aria-valuenow", "50");
+
+    const resultsHeader = screen.getByRole("button", { name: /^Results/ });
+    await user.click(resultsHeader);
+    expect(screen.getByText("Search to see results.")).not.toBeVisible();
+    await user.click(resultsHeader);
+    expect(screen.getByText("Search to see results.")).toBeVisible();
+  });
+
   it("marks explicit releases and tracks in the results and release table", async () => {
     const user = userEvent.setup();
     const details = {
@@ -902,9 +1032,9 @@ describe("SourcesPage", () => {
 
     await user.type(screen.getByLabelText("Search"), "Demo");
     await user.click(screen.getByRole("button", { name: "Search" }));
-    expect(await screen.findByRole("button", { name: /Tidal · 1 track/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Single · 1 track/ })).toBeInTheDocument();
     expect(screen.getAllByLabelText("Explicit")).toHaveLength(1);
-    await user.click(screen.getByRole("button", { name: /Tidal · 1 track/ }));
+    await user.click(screen.getByRole("button", { name: /Single · 1 track/ }));
     expect(await screen.findByRole("columnheader", { name: "#" })).toBeInTheDocument();
     expect(screen.getAllByLabelText("Explicit")).toHaveLength(3);
   });

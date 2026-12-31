@@ -1597,7 +1597,7 @@ describe("App", () => {
 
     await user.type(search, "Demo");
     await user.click(screen.getByRole("button", { name: "Search" }));
-    expect(await screen.findByRole("heading", { name: "Results" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Results/ })).toBeInTheDocument();
     const tidal = await screen.findByRole("button", { name: "Tidal ✓" });
     expect(screen.getByRole("button", { name: "Amazon ✓" })).toBeInTheDocument();
     expect(screen.getByTitle("login failed")).toHaveTextContent("Qobuz ✕");
@@ -1617,7 +1617,7 @@ describe("App", () => {
 
     await user.click(screen.getByRole("button", { name: "Clear search" }));
     expect(search).toHaveValue("");
-    expect(screen.queryByText("Results")).not.toBeInTheDocument();
+    expect(screen.getByText("Search to see results.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Open Demo" })).toHaveAttribute(
       "aria-current",
       "true",

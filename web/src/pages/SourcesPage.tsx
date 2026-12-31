@@ -1,3 +1,4 @@
+import { PanelLeft } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ReviewTrack,
@@ -10,6 +11,9 @@ import type {
 } from "../api/review";
 import { fetchSourceAlbum, saveTrackSources, searchSourceCatalog } from "../api/review";
 import { TitleWithExplicit } from "../components/ExplicitBadge/TitleWithExplicit";
+import { Icon } from "../components/icons/Icon";
+import { SidePanel } from "../components/Panel/SidePanel";
+import { SplitPanel } from "../components/Panel/SplitPanel";
 import {
   type AlbumDetailRequest,
   albumDetailKey,
@@ -20,6 +24,7 @@ import {
   preferredVariant,
   recommendedSources,
   releaseDetailRequests,
+  releaseDisplay,
   sortCandidatesForRole,
 } from "../lib/sourceSearch";
 import styles from "./SourcesPage.module.css";
@@ -30,6 +35,40 @@ const ROLES: { label: string; role: TrackSourceRole }[] = [
   { label: "Dolby Atmos", role: "atmos" },
   { label: "360RA", role: "360ra" },
 ];
+
+const PANEL_STORAGE_KEY = "l16a.sources.panel";
+const SECTIONS_STORAGE_KEY = "l16a.sources.sections";
+
+interface SectionVisibility {
+  results: boolean;
+  workspace: boolean;
+}
+
+function readPanelOpen(): boolean {
+  try {
+    return window.localStorage.getItem(PANEL_STORAGE_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+function readSectionsOpen(): SectionVisibility {
+  try {
+    const raw = window.localStorage.getItem(SECTIONS_STORAGE_KEY);
+    if (!raw) {
+      return { results: true, workspace: true };
+    }
+    const parsed = JSON.parse(raw) as Partial<SectionVisibility>;
+    const workspace = parsed.workspace !== false;
+    const results = parsed.results !== false;
+    if (!workspace && !results) {
+      return { results: true, workspace: true };
+    }
+    return { results, workspace };
+  } catch {
+    return { results: true, workspace: true };
+  }
+}
 
 interface DraftTrack extends ReviewTrack {
   candidates: SourceSearchCandidate[];
@@ -206,9 +245,55 @@ export function SourcesPage() {
   const [draftTracks, setDraftTracks] = useState<DraftTrack[]>([]);
   const [removeDraftId, setRemoveDraftId] = useState<string | null>(null);
   const [selectedDraftId, setSelectedDraftId] = useState<string | null>(null);
+  const [sideOpen, setSideOpen] = useState(readPanelOpen);
+  const [sectionsOpen, setSectionsOpen] = useState<SectionVisibility>(readSectionsOpen);
   const albumDetailsRef = useRef<Record<string, SourceAlbum>>({});
   const pendingDetailsRef = useRef(new Map<string, Promise<string | null>>());
   const searchGenerationRef = useRef(0);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(PANEL_STORAGE_KEY, sideOpen ? "true" : "false");
+    } catch {
+      // Storage can be unavailable in private or restricted contexts.
+    }
+  }, [sideOpen]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SECTIONS_STORAGE_KEY, JSON.stringify(sectionsOpen));
+    } catch {
+      // Storage can be unavailable in private or restricted contexts.
+    }
+  }, [sectionsOpen]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat || event.shiftKey) {
+        return;
+      }
+      const primary = event.ctrlKey || event.metaKey;
+      if (primary && !event.altKey && event.code === "KeyB") {
+        event.preventDefault();
+        event.stopPropagation();
+        setSideOpen((current) => !current);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, { capture: true });
+    };
+  }, []);
+
+  const toggleSection = (section: keyof SectionVisibility) => {
+    setSectionsOpen((current) => {
+      const next = { ...current, [section]: !current[section] };
+      if (!next.workspace && !next.results) {
+        next[section === "workspace" ? "results" : "workspace"] = true;
+      }
+      return next;
+    });
+  };
 
   const applyAlbumDetails = useCallback(
     (loaded: Record<string, SourceAlbum>, generation: number) => {
@@ -573,7 +658,7 @@ export function SourcesPage() {
 
   const renderProviderBar = () => {
     return (
-      <div className={styles.batchBar}>
+      <div className={styles.providerBar}>
         {providers.map((provider) => {
           if (provider.status === "unavailable") {
             return (
@@ -631,6 +716,7 @@ export function SourcesPage() {
       return <div className={styles.emptyState}>Loading release…</div>;
     }
     const rows = selectedReleaseRows;
+    const summary = releaseDisplay(selectedRelease, albumDetails);
     const selectableRows = rows.filter((row) => !row.alreadyInWorkspace);
     const allSelected =
       selectableRows.length > 0 &&
@@ -662,19 +748,48 @@ export function SourcesPage() {
     };
     return (
       <>
-        <h4>
-          <TitleWithExplicit explicit={selectedRelease.explicit}>
-            {selectedRelease.album}
-          </TitleWithExplicit>
-        </h4>
+        <div className={styles.hero}>
+          <div className={styles.heroCover}>
+            {summary.coverUrl ? (
+              <img alt={`${selectedRelease.album} cover`} src={summary.coverUrl} />
+            ) : (
+              <span aria-label={`${selectedRelease.album} cover`} role="img">
+                Cover
+              </span>
+            )}
+          </div>
+          <div className={styles.heroInfo}>
+            <h4>
+              <TitleWithExplicit explicit={selectedRelease.explicit}>
+                {selectedRelease.album}
+              </TitleWithExplicit>
+            </h4>
+            <p className={styles.heroMeta}>
+              <b>{summary.artist}</b>
+              {" · "}
+              {summary.type}
+              {summary.year > 0 ? ` · ${summary.year.toString()}` : ""}
+              {" · "}
+              {rows.length} {rows.length === 1 ? "track" : "tracks"}
+            </p>
+            {summary.links.length > 0 ? (
+              <p className={styles.heroLinks}>
+                {summary.links.map((link) => (
+                  <a
+                    aria-label={`Open ${providerDisplayName(providers, link.provider)} album`}
+                    href={link.url}
+                    key={link.provider}
+                    rel="noreferrer"
+                    target="_blank"
+                  >
+                    {providerDisplayName(providers, link.provider)} ↗
+                  </a>
+                ))}
+              </p>
+            ) : null}
+          </div>
+        </div>
         {detailError ? <p className={styles.warn}>{detailError}</p> : null}
-        <p className={styles.muted}>
-          {selectedRelease.providers
-            .map((provider) => providerDisplayName(providers, provider))
-            .join(" · ")}
-          {" · "}
-          {rows.length} {rows.length === 1 ? "track" : "tracks"}
-        </p>
         <div className={styles.scroll}>
           <table className={styles.coverTable}>
             <thead>
@@ -860,6 +975,9 @@ export function SourcesPage() {
   };
 
   const renderDetail = () => {
+    if (searching) {
+      return <div className={styles.emptyState}>Searching…</div>;
+    }
     if (selectedRelease) {
       return renderRelease();
     }
@@ -890,13 +1008,147 @@ export function SourcesPage() {
         },
       );
     }
-    return <div className={styles.emptyState}>Open a track to see its candidates.</div>;
+    const emptyMessage =
+      searchDone || workspace.tracks.length > 0 || draftTracks.length > 0
+        ? "Open a track to see its candidates."
+        : "Search results from all providers appear here.";
+    return <div className={styles.emptyState}>{emptyMessage}</div>;
   };
 
   const workspaceTrackCount = workspace.tracks.length + draftTracks.length;
 
+  const renderWorkspaceList = () => {
+    if (workspaceTrackCount === 0) {
+      return <p className={styles.no}>Nothing added yet</p>;
+    }
+    return (
+      <>
+        {workspace.tracks.map((track) => {
+          const active =
+            selectedTrack?.number === track.number && !selectedRelease && selectedDraftId === null;
+          return (
+            <div
+              className={`${styles.mine} ${active ? styles.mineCurrent : ""}`}
+              key={`track-${track.number.toString()}`}
+            >
+              <button
+                aria-current={active ? "true" : undefined}
+                aria-label={`Open ${track.title}`}
+                className={styles.act}
+                onClick={() => {
+                  setSelectedReleaseKey(null);
+                  setSelectedDraftId(null);
+                  selectTrack(track.number);
+                }}
+                type="button"
+              >
+                <TitleWithExplicit explicit={track.explicit}>{track.title}</TitleWithExplicit>
+                <small>{Object.keys(track.sources ?? {}).length}/3 sources</small>
+              </button>
+            </div>
+          );
+        })}
+        {draftTracks.map((draft) => {
+          const active = selectedDraftId === draft.id && !selectedRelease;
+          return (
+            <div className={`${styles.mine} ${active ? styles.mineCurrent : ""}`} key={draft.id}>
+              <button
+                aria-current={active ? "true" : undefined}
+                aria-label={`Open ${draft.title}`}
+                className={styles.act}
+                onClick={() => {
+                  setSelectedReleaseKey(null);
+                  setSelectedDraftId(draft.id);
+                  setRemoveDraftId(null);
+                }}
+                type="button"
+              >
+                <TitleWithExplicit explicit={draft.explicit}>{draft.title}</TitleWithExplicit>
+                <small>{Object.keys(draft.sources).length}/3 sources</small>
+              </button>
+              <button
+                aria-label={`Remove ${draft.title} from workspace`}
+                onClick={() => {
+                  if (removeDraftId === draft.id) {
+                    setDraftTracks((current) => current.filter((track) => track.id !== draft.id));
+                    setSelectedDraftId((current) => (current === draft.id ? null : current));
+                    setRemoveDraftId(null);
+                  } else {
+                    setRemoveDraftId(draft.id);
+                  }
+                }}
+                type="button"
+              >
+                {removeDraftId === draft.id ? "Remove?" : "×"}
+              </button>
+            </div>
+          );
+        })}
+      </>
+    );
+  };
+
+  const renderResultsList = () => {
+    if (searching) {
+      return <p className={styles.no}>Searching…</p>;
+    }
+    if (!searchDone) {
+      return <p className={styles.no}>Search to see results.</p>;
+    }
+    if (releases.length === 0) {
+      return <p className={styles.no}>No results for this search.</p>;
+    }
+    return releases.map((release) => {
+      const groupRows = buildReleaseTrackGroups(release, albumDetails);
+      const releaseTrackCount = Math.max(release.trackCount, groupRows.length);
+      const summary = releaseDisplay(release, albumDetails);
+      const candidateCount = release.albums.reduce(
+        (total, album) => total + album.variants.length,
+        0,
+      );
+      const providerNames = release.providers
+        .map((provider) => providerDisplayName(providers, provider))
+        .join(" · ");
+      return (
+        <button
+          className={`${styles.act} ${styles.resultAct} ${
+            selectedReleaseKey === release.key ? styles.actCurrent : ""
+          }`}
+          key={release.key}
+          onClick={() => {
+            setSelectedReleaseKey(release.key);
+            setSelectedDraftId(null);
+          }}
+          type="button"
+        >
+          <span className={styles.resultCover}>
+            {summary.coverUrl ? (
+              <img alt={`${release.album} cover`} src={summary.coverUrl} />
+            ) : (
+              <span aria-label={`${release.album} cover`} role="img">
+                Cover
+              </span>
+            )}
+          </span>
+          <span className={styles.resultInfo}>
+            <span className={styles.resultTitle}>
+              <TitleWithExplicit explicit={release.explicit}>{release.album}</TitleWithExplicit>
+            </span>
+            <small className={styles.resultMeta}>
+              {summary.artist} · {summary.type} · {releaseTrackCount}{" "}
+              {releaseTrackCount === 1 ? "track" : "tracks"} · {candidateCount}{" "}
+              {candidateCount === 1 ? "candidate" : "candidates"}
+            </small>
+            <small className={styles.resultProviders}>{providerNames}</small>
+          </span>
+          <small className={styles.resultChevron}>›</small>
+        </button>
+      );
+    });
+  };
+
   return (
-    <>
+    <div className={styles.page}>
       <form className={styles.find} onSubmit={submitSearch}>
         <input
           aria-label="Search"
@@ -904,153 +1156,51 @@ export function SourcesPage() {
           placeholder="Search a song or album"
           value={query}
         />
+        <button
+          aria-keyshortcuts="Control+B"
+          aria-label="Toggle workspace and results panel"
+          aria-pressed={sideOpen}
+          onClick={() => setSideOpen((current) => !current)}
+          title="Toggle workspace and results panel (Ctrl+B)"
+          type="button"
+        >
+          <Icon icon={PanelLeft} />
+        </button>
         <button className={styles.redButton} disabled={searching} type="submit">
           {searching ? "Searching…" : "Search"}
         </button>
       </form>
-      {searching ? null : (
-        <>
-          {searchDone ? renderProviderBar() : null}
-          {searchDone || workspace.tracks.length > 0 || draftTracks.length > 0 ? (
-            <div className={styles.two}>
-              <section>
-                {searchDone ? (
-                  <>
-                    <h2 className={styles.roleHeader}>Results</h2>
-                    {releases.length === 0 && !searching ? (
-                      <p className={styles.no}>No results for this search.</p>
-                    ) : null}
-                    {releases.map((release) => {
-                      const releaseTrackCount = Math.max(
-                        release.trackCount,
-                        buildReleaseTrackGroups(release, albumDetails).length,
-                      );
-                      const candidateCount = release.albums.reduce(
-                        (total, album) => total + album.variants.length,
-                        0,
-                      );
-                      const providerNames = release.providers
-                        .map((provider) => providerDisplayName(providers, provider))
-                        .join(" · ");
-                      return (
-                        <button
-                          className={`${styles.act} ${selectedReleaseKey === release.key ? styles.actCurrent : ""}`}
-                          key={release.key}
-                          onClick={() => {
-                            setSelectedReleaseKey(release.key);
-                            setSelectedDraftId(null);
-                          }}
-                          type="button"
-                        >
-                          <span>
-                            <TitleWithExplicit explicit={release.explicit}>
-                              {release.album}
-                            </TitleWithExplicit>
-                            <small className={styles.sub}>
-                              {providerNames}
-                              {providerNames ? " · " : ""}
-                              {releaseTrackCount} {releaseTrackCount === 1 ? "track" : "tracks"}
-                              {" · "}
-                              {candidateCount} {candidateCount === 1 ? "candidate" : "candidates"}
-                            </small>
-                          </span>
-                          <small>›</small>
-                        </button>
-                      );
-                    })}
-                  </>
-                ) : null}
-                <h2 className={styles.workspaceListTitle}>
-                  In this workspace · {workspaceTrackCount}
-                </h2>
-                {workspaceTrackCount === 0 ? (
-                  <p className={styles.no}>Nothing added yet</p>
-                ) : (
-                  <>
-                    {workspace.tracks.map((track) => {
-                      const active =
-                        selectedTrack?.number === track.number &&
-                        !selectedRelease &&
-                        selectedDraftId === null;
-                      return (
-                        <div
-                          className={`${styles.mine} ${active ? styles.mineCurrent : ""}`}
-                          key={`track-${track.number.toString()}`}
-                        >
-                          <button
-                            aria-current={active ? "true" : undefined}
-                            aria-label={`Open ${track.title}`}
-                            className={styles.act}
-                            onClick={() => {
-                              setSelectedReleaseKey(null);
-                              setSelectedDraftId(null);
-                              selectTrack(track.number);
-                            }}
-                            type="button"
-                          >
-                            <TitleWithExplicit explicit={track.explicit}>
-                              {track.title}
-                            </TitleWithExplicit>
-                            <small>{Object.keys(track.sources ?? {}).length}/3 sources</small>
-                          </button>
-                        </div>
-                      );
-                    })}
-                    {draftTracks.map((draft) => {
-                      const active = selectedDraftId === draft.id && !selectedRelease;
-                      return (
-                        <div
-                          className={`${styles.mine} ${active ? styles.mineCurrent : ""}`}
-                          key={draft.id}
-                        >
-                          <button
-                            aria-current={active ? "true" : undefined}
-                            aria-label={`Open ${draft.title}`}
-                            className={styles.act}
-                            onClick={() => {
-                              setSelectedReleaseKey(null);
-                              setSelectedDraftId(draft.id);
-                              setRemoveDraftId(null);
-                            }}
-                            type="button"
-                          >
-                            <TitleWithExplicit explicit={draft.explicit}>
-                              {draft.title}
-                            </TitleWithExplicit>
-                            <small>{Object.keys(draft.sources).length}/3 sources</small>
-                          </button>
-                          <button
-                            aria-label={`Remove ${draft.title} from workspace`}
-                            onClick={() => {
-                              if (removeDraftId === draft.id) {
-                                setDraftTracks((current) =>
-                                  current.filter((track) => track.id !== draft.id),
-                                );
-                                setSelectedDraftId((current) =>
-                                  current === draft.id ? null : current,
-                                );
-                                setRemoveDraftId(null);
-                              } else {
-                                setRemoveDraftId(draft.id);
-                              }
-                            }}
-                            type="button"
-                          >
-                            {removeDraftId === draft.id ? "Remove?" : "×"}
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </>
-                )}
-              </section>
-              <section className={styles.detail}>{renderDetail()}</section>
-            </div>
-          ) : (
-            <div className={styles.emptyState}>Search results from all providers appear here.</div>
-          )}
-        </>
-      )}
-    </>
+      {searchDone && !searching ? renderProviderBar() : null}
+      <div className={styles.content}>
+        <SidePanel
+          ariaLabel="Resize workspace and results panel"
+          open={sideOpen}
+          side="left"
+          storageKey="l16a.sources.panel-width"
+        >
+          <SplitPanel
+            ariaLabel="Resize workspace and results"
+            first={{
+              bodyClassName: styles.listBody,
+              children: renderWorkspaceList(),
+              meta: workspaceTrackCount,
+              onToggle: () => toggleSection("workspace"),
+              open: sectionsOpen.workspace,
+              title: "Workspace",
+            }}
+            second={{
+              bodyClassName: styles.listBody,
+              children: renderResultsList(),
+              meta: searching ? 0 : releases.length,
+              onToggle: () => toggleSection("results"),
+              open: sectionsOpen.results,
+              title: "Results",
+            }}
+            storageKey="l16a.sources.split"
+          />
+        </SidePanel>
+        <section className={styles.detail}>{renderDetail()}</section>
+      </div>
+    </div>
   );
 }

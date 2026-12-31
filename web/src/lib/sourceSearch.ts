@@ -259,6 +259,100 @@ export function groupAlbumReleases(
   });
 }
 
+export interface ReleaseAlbumLink {
+  provider: string;
+  url: string;
+}
+
+export interface ReleaseDisplay {
+  artist: string;
+  coverUrl: string;
+  links: ReleaseAlbumLink[];
+  trackCount: number;
+  type: "Album" | "EP" | "Single";
+  year: number;
+}
+
+export function releaseTypeLabel(trackCount: number): "Album" | "EP" | "Single" {
+  if (trackCount <= 1) {
+    return "Single";
+  }
+  if (trackCount <= 6) {
+    return "EP";
+  }
+  return "Album";
+}
+
+export function releaseDisplay(
+  group: SourceReleaseGroup,
+  details: Record<string, SourceAlbum>,
+): ReleaseDisplay {
+  const loadedAlbums = group.albums.flatMap((album) =>
+    album.variants
+      .map(
+        (variant) =>
+          details[
+            albumDetailKey({
+              id: album.id,
+              provider: album.provider,
+              variant: variant.variant || "STANDARD",
+            })
+          ],
+      )
+      .filter((detail): detail is SourceAlbum => detail !== undefined),
+  );
+  let artist = group.artist;
+  let coverUrl = "";
+  let trackCount = group.trackCount;
+  let year = 0;
+  for (const album of loadedAlbums) {
+    if (!artist && album.artist) {
+      artist = album.artist;
+    }
+    if (!coverUrl && album.cover_url) {
+      coverUrl = album.cover_url;
+    }
+    if (!year && album.year > 0) {
+      year = album.year;
+    }
+    trackCount = Math.max(trackCount, album.tracks.length);
+  }
+  const links: ReleaseAlbumLink[] = [];
+  for (const provider of group.providers) {
+    const albums = group.albums.filter((album) => album.provider === provider);
+    let url = "";
+    for (const album of albums) {
+      for (const variant of album.variants) {
+        const detail =
+          details[
+            albumDetailKey({
+              id: album.id,
+              provider: album.provider,
+              variant: variant.variant || "STANDARD",
+            })
+          ];
+        if (!url && detail?.url) {
+          url = detail.url;
+        }
+        if (!url && variant.url) {
+          url = variant.url;
+        }
+      }
+    }
+    if (url) {
+      links.push({ provider, url });
+    }
+  }
+  return {
+    artist,
+    coverUrl,
+    links,
+    trackCount,
+    type: releaseTypeLabel(trackCount),
+    year,
+  };
+}
+
 export function releaseDetailRequests(group: SourceReleaseGroup): AlbumDetailRequest[] {
   const requests = new Map<string, AlbumDetailRequest>();
   for (const album of group.albums) {

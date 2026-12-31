@@ -1,0 +1,61 @@
+.wrapper {
+  position: relative;
+  display: flex;
+  flex: none;
+  width: var(--side-panel-width, 380px);
+  height: 100%;
+  min-height: 0;
+}
+
+.wrapper[hidden] {
+  display: none;
+}
+
+.panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--library-panel-bg);
+}
+
+.sideLeft .panel {
+  border-right: var(--library-panel-border);
+}
+
+.sideRight .panel {
+  border-left: var(--library-panel-border);
+}
+
+.resizeHandle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  width: 9px;
+  touch-action: none;
+  cursor: col-resize;
+  background: transparent;
+}
+
+.sideLeft .resizeHandle {
+  right: -4px;
+  left: auto;
+}
+
+.sideRight .resizeHandle {
+  left: -4px;
+}
+
+.resizeHandle:hover,
+.resizeHandle:focus-visible {
+  background: var(--panel-splitter-active-bg);
+}
+
+.resizeHandle:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
