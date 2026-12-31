@@ -56,6 +56,45 @@ function normalizeText(value: string): string {
   return value.trim().toLowerCase();
 }
 
+function tokenize(value: string): string[] {
+  return normalizeText(value)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length > 0);
+}
+
+function tokenSetKey(value: string): string {
+  return [...new Set(tokenize(value))].sort().join(" ");
+}
+
+function searchMatch(
+  title: string,
+  artist: string,
+  queryTokens: ReadonlySet<string>,
+): { distance: number; tier: number } {
+  if (queryTokens.size === 0) {
+    return { distance: 0, tier: 0 };
+  }
+  const candidateTokens = new Set([...tokenize(title), ...tokenize(artist)]);
+  let missing = 0;
+  for (const token of queryTokens) {
+    if (!candidateTokens.has(token)) {
+      missing += 1;
+    }
+  }
+  if (missing === 0) {
+    let extra = 0;
+    for (const token of candidateTokens) {
+      if (!queryTokens.has(token)) {
+        extra += 1;
+      }
+    }
+    return extra === 0 ? { distance: 0, tier: 0 } : { distance: extra, tier: 1 };
+  }
+  return { distance: missing, tier: 2 };
+}
+
 function roleFromVariant(variant: string): TrackSourceRole | null {
   switch (normalizeCode(variant)) {
     case "STANDARD":
@@ -177,6 +216,7 @@ function releaseSignature(album: ProviderAlbum, details: Record<string, SourceAl
 export function groupAlbumReleases(
   albums: ProviderAlbum[],
   details: Record<string, SourceAlbum>,
+  query = "",
 ): SourceReleaseGroup[] {
   const groups: Array<{
     albums: ProviderAlbum[];
@@ -205,7 +245,12 @@ export function groupAlbumReleases(
       if (group.isrcList.some((value, index) => value !== signature.isrcList[index])) {
         return false;
       }
-      if (signature.upc && group.upcValues.size > 0 && !group.upcValues.has(signature.upc)) {
+      if (
+        !signature.isrcList.some((value) => value.length > 0) &&
+        signature.upc &&
+        group.upcValues.size > 0 &&
+        !group.upcValues.has(signature.upc)
+      ) {
         const sameProviderEdition = group.albums.some(
           (existing) =>
             existing.provider === album.provider &&
@@ -240,32 +285,70 @@ export function groupAlbumReleases(
       target.upcValues.add(signature.upc);
     }
   }
-  return groups
-    .map((group, order) => ({ group, order }))
-    .sort((left, right) => left.group.bestRank - right.group.bestRank || left.order - right.order)
-    .map(({ group }) => {
-      const first = group.albums[0];
-      const providers: string[] = [];
-      for (const album of group.albums) {
-        if (!providers.includes(album.provider)) {
-          providers.push(album.provider);
-        }
+  const mapped = groups.map((group, order) => {
+    const first = group.albums[0];
+    const providers: string[] = [];
+    for (const album of group.albums) {
+      if (!providers.includes(album.provider)) {
+        providers.push(album.provider);
       }
-      const sortedKeys = group.albums
-        .map((album) => album.key)
-        .sort()
-        .join("+");
-      return {
-        album: first?.title ?? "Unknown release",
-        albums: group.albums,
-        artist: first?.artist ?? "",
-        explicit: group.explicit,
-        key: `group:${sortedKeys}`,
-        providers,
-        trackCount: group.trackCount,
-        upc: [...group.upcValues][0] ?? "",
+    }
+    const sortedKeys = group.albums
+      .map((album) => album.key)
+      .sort()
+      .join("+");
+    const release: SourceReleaseGroup = {
+      album: first?.title ?? "Unknown release",
+      albums: group.albums,
+      artist: first?.artist ?? "",
+      explicit: group.explicit,
+      key: `group:${sortedKeys}`,
+      providers,
+      trackCount: group.trackCount,
+      upc: [...group.upcValues][0] ?? "",
+    };
+    return { bestRank: group.bestRank, order, release };
+  });
+  const queryTokens = new Set(tokenize(query));
+  const clusters: Array<{
+    bestRank: number;
+    distance: number;
+    groups: typeof mapped;
+    key: string;
+    order: number;
+    tier: number;
+  }> = [];
+  for (const entry of mapped) {
+    const clusterKey = `${tokenSetKey(entry.release.album)}|${tokenSetKey(entry.release.artist)}`;
+    let cluster = clusters.find((item) => item.key === clusterKey);
+    if (!cluster) {
+      const match = searchMatch(entry.release.album, entry.release.artist, queryTokens);
+      cluster = {
+        bestRank: entry.bestRank,
+        distance: match.distance,
+        groups: [],
+        key: clusterKey,
+        order: entry.order,
+        tier: match.tier,
       };
-    });
+      clusters.push(cluster);
+    }
+    cluster.bestRank = Math.min(cluster.bestRank, entry.bestRank);
+    cluster.order = Math.min(cluster.order, entry.order);
+    cluster.groups.push(entry);
+  }
+  clusters.sort(
+    (left, right) =>
+      left.tier - right.tier ||
+      left.distance - right.distance ||
+      left.bestRank - right.bestRank ||
+      left.order - right.order,
+  );
+  return clusters.flatMap((cluster) =>
+    cluster.groups
+      .sort((left, right) => left.bestRank - right.bestRank || left.order - right.order)
+      .map((entry) => entry.release),
+  );
 }
 
 export interface ReleaseAlbumLink {

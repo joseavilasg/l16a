@@ -413,7 +413,7 @@ export function SourcesPage() {
           }
         }
         albumDetailsRef.current = loadedDetails;
-        const groupedReleases = groupAlbumReleases(albums, loadedDetails);
+        const groupedReleases = groupAlbumReleases(albums, loadedDetails, trimmed);
         setGroupingDetails(loadedDetails);
         setAlbumDetails(loadedDetails);
         setAlbumCandidates(response.results);
@@ -478,8 +478,8 @@ export function SourcesPage() {
 
   const releases = useMemo(() => {
     const visible = albumCandidates.filter((item) => !disabledProviders.has(item.provider));
-    return groupAlbumReleases(collectProviderAlbums(visible), groupingDetails);
-  }, [albumCandidates, disabledProviders, groupingDetails]);
+    return groupAlbumReleases(collectProviderAlbums(visible), groupingDetails, query);
+  }, [albumCandidates, disabledProviders, groupingDetails, query]);
 
   const selectedRelease = releases.find((release) => release.key === selectedReleaseKey) ?? null;
 

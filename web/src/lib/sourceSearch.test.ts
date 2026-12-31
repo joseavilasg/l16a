@@ -280,7 +280,7 @@ describe("sourceSearch helpers", () => {
         { upc: "999999999999" },
       ),
     };
-    expect(groupAlbumReleases(albums, conflictingUPC)).toHaveLength(3);
+    expect(groupAlbumReleases(albums, conflictingUPC)).toHaveLength(2);
 
     const differentISRC = {
       ...details,
@@ -403,6 +403,152 @@ describe("sourceSearch helpers", () => {
         "studio",
       ),
     ).toHaveLength(1);
+  });
+
+  it("merges releases with matching ISRCs even when UPCs differ", () => {
+    const albums = collectProviderAlbums([
+      albumCandidate({ id: "deezer-1", provider: "deezer", title: "LALISA", upc: "191222006328" }),
+      albumCandidate({
+        id: "tidal-std",
+        provider: "tidal",
+        title: "LALISA",
+        upc: "00191222006342",
+      }),
+      albumCandidate({
+        id: "tidal-atmos",
+        provider: "tidal",
+        role: "atmos",
+        title: "LALISA",
+        upc: "00191222006458",
+        variant: "DOLBY_ATMOS",
+      }),
+    ]);
+    const details = {
+      [albumDetailKey({ id: "deezer-1", provider: "deezer", variant: "STANDARD" })]: detail(
+        "deezer",
+        "deezer-1",
+        "STANDARD",
+        [track(1, "LALISA", "KRA402100098"), track(2, "MONEY", "KRA402100099")],
+        { title: "LALISA", upc: "191222006328" },
+      ),
+      [albumDetailKey({ id: "tidal-std", provider: "tidal", variant: "STANDARD" })]: detail(
+        "tidal",
+        "tidal-std",
+        "STANDARD",
+        [track(1, "LALISA", "KRA402100098"), track(2, "MONEY", "KRA402100099")],
+        { title: "LALISA", upc: "00191222006342" },
+      ),
+      [albumDetailKey({ id: "tidal-atmos", provider: "tidal", variant: "DOLBY_ATMOS" })]: detail(
+        "tidal",
+        "tidal-atmos",
+        "DOLBY_ATMOS",
+        [
+          track(1, "LALISA", "KRA402100117", "DOLBY_ATMOS"),
+          track(2, "MONEY", "KRA402100118", "DOLBY_ATMOS"),
+        ],
+        { title: "LALISA", upc: "00191222006458" },
+      ),
+    };
+
+    const groups = groupAlbumReleases(albums, details);
+    expect(groups).toHaveLength(2);
+    expect(groups[0]?.providers).toEqual(["deezer", "tidal"]);
+    expect(groups[1]?.providers).toEqual(["tidal"]);
+  });
+
+  it("keeps matching clusters together and ranks exact search matches first", () => {
+    const albums = collectProviderAlbums([
+      albumCandidate({
+        artists: ["LISA"],
+        id: "deezer-lalisa",
+        provider: "deezer",
+        title: "LALISA",
+        upc: "191222006328",
+      }),
+      albumCandidate({
+        artists: ["ROCKVAGANZA"],
+        id: "deezer-rock",
+        provider: "deezer",
+        title: "Lisa Lalisa",
+        upc: "",
+      }),
+      albumCandidate({
+        artists: ["LISA"],
+        id: "tidal-lalisa",
+        provider: "tidal",
+        title: "LALISA",
+        upc: "00191222006342",
+      }),
+      albumCandidate({
+        artists: ["LISA"],
+        id: "tidal-atmos",
+        provider: "tidal",
+        role: "atmos",
+        title: "LALISA",
+        upc: "00191222006458",
+        variant: "DOLBY_ATMOS",
+      }),
+      albumCandidate({
+        artists: ["LISA"],
+        id: "amazon-lalisa",
+        provider: "amazon",
+        title: "LALISA",
+        upc: "",
+      }),
+    ]);
+    const details = {
+      [albumDetailKey({ id: "deezer-lalisa", provider: "deezer", variant: "STANDARD" })]: detail(
+        "deezer",
+        "deezer-lalisa",
+        "STANDARD",
+        [track(1, "LALISA", "KRA402100098"), track(2, "MONEY", "KRA402100099")],
+        { title: "LALISA", upc: "191222006328" },
+      ),
+      [albumDetailKey({ id: "tidal-lalisa", provider: "tidal", variant: "STANDARD" })]: detail(
+        "tidal",
+        "tidal-lalisa",
+        "STANDARD",
+        [track(1, "LALISA", "KRA402100098"), track(2, "MONEY", "KRA402100099")],
+        { title: "LALISA", upc: "00191222006342" },
+      ),
+      [albumDetailKey({ id: "tidal-atmos", provider: "tidal", variant: "DOLBY_ATMOS" })]: detail(
+        "tidal",
+        "tidal-atmos",
+        "DOLBY_ATMOS",
+        [
+          track(1, "LALISA", "KRA402100117", "DOLBY_ATMOS"),
+          track(2, "MONEY", "KRA402100118", "DOLBY_ATMOS"),
+        ],
+        { title: "LALISA", upc: "00191222006458" },
+      ),
+      [albumDetailKey({ id: "amazon-lalisa", provider: "amazon", variant: "STANDARD" })]: detail(
+        "amazon",
+        "amazon-lalisa",
+        "STANDARD",
+        [track(1, "LALISA", "KRA402100098"), track(2, "MONEY", "KRA402100099")],
+        { title: "LALISA", upc: "" },
+      ),
+      [albumDetailKey({ id: "deezer-rock", provider: "deezer", variant: "STANDARD" })]: detail(
+        "deezer",
+        "deezer-rock",
+        "STANDARD",
+        [
+          track(1, "Lisa Lalisa", "ROCK1"),
+          track(2, "Song 2", "ROCK2"),
+          track(3, "Song 3", "ROCK3"),
+          track(4, "Song 4", "ROCK4"),
+          track(5, "Song 5", "ROCK5"),
+          track(6, "Song 6", "ROCK6"),
+        ],
+        { artist: "ROCKVAGANZA", title: "Lisa Lalisa", upc: "" },
+      ),
+    };
+    const groups = groupAlbumReleases(albums, details, "lisa lalisa");
+    expect(groups.map((group) => `${group.album}|${group.providers.join("+")}`)).toEqual([
+      "LALISA|deezer+tidal+amazon",
+      "LALISA|tidal",
+      "Lisa Lalisa|deezer",
+    ]);
   });
 
   it("orders grouped releases by provider relevance rank", () => {
