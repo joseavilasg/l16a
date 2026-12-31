@@ -48,10 +48,9 @@ def _workspace(root: Path, slug: str = "demo") -> Workspace:
                 year=2026,
                 cover=folder / "cover.png",
                 explicit=True,
-                isrc="USRC12345678",
                 audiost_project="01. Artist - Demo",
                 sources=TrackSources(
-                    studio=TrackSource(provider="tidal", id="1"),
+                    studio=TrackSource(provider="tidal", id="1", isrc="USRC12345678"),
                     sony_360ra=TrackSource(provider="amazon", id="B0"),
                 ),
                 versions=(
@@ -80,8 +79,7 @@ def test_repository_round_trips_workspace_metadata(tmp_path: Path) -> None:
     track = loaded.tracks[0]
     assert track.audiost_project == "01. Artist - Demo"
     assert track.explicit is True
-    assert track.isrc == "USRC12345678"
-    assert track.sources.studio == TrackSource(provider="tidal", id="1")
+    assert track.sources.studio == TrackSource(provider="tidal", id="1", isrc="USRC12345678")
     assert track.sources.sony_360ra == TrackSource(provider="amazon", id="B0")
     assert [version.label for version in track.versions] == [ThumbnailLabel.VOCALS_ONLY]
     assert track.cover.resolve() == (root / "demo" / "cover.png").resolve()

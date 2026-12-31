@@ -351,6 +351,92 @@ export function groupAlbumReleases(
   );
 }
 
+export interface TrackMatchCandidate {
+  artist: string;
+  duration_ms?: number | undefined;
+  explicit: boolean;
+  isrc: string;
+  title: string;
+}
+
+export interface TrackMatchResult {
+  kind: "isrc" | "suggestion" | "none";
+  distance?: number;
+}
+
+export function matchExistingTrack(
+  candidate: TrackMatchCandidate,
+  existing: readonly TrackMatchCandidate[],
+): { index: number; kind: "isrc" | "suggestion" } | null {
+  const isrc = normalizeCode(candidate.isrc);
+  if (isrc) {
+    const index = existing.findIndex(
+      (item) => normalizeCode(item.isrc) === isrc && item.explicit === candidate.explicit,
+    );
+    if (index >= 0) {
+      return { index, kind: "isrc" };
+    }
+  }
+  if (!candidate.isrc) {
+    return null;
+  }
+  let best: { distance: number; index: number } | null = null;
+  existing.forEach((item, index) => {
+    if (item.explicit !== candidate.explicit) {
+      return;
+    }
+    if (normalizeText(item.title) !== normalizeText(candidate.title)) {
+      return;
+    }
+    if (normalizeText(item.artist) !== normalizeText(candidate.artist)) {
+      return;
+    }
+    if (
+      item.duration_ms !== undefined &&
+      candidate.duration_ms !== undefined &&
+      Math.abs(item.duration_ms - candidate.duration_ms) > 2000
+    ) {
+      return;
+    }
+    const distance = Math.abs((item.duration_ms ?? 0) - (candidate.duration_ms ?? 0));
+    if (best === null || distance < best.distance) {
+      best = { distance, index };
+    }
+  });
+  if (best !== null) {
+    const found: { distance: number; index: number } = best;
+    return { index: found.index, kind: "suggestion" };
+  }
+  return null;
+}
+
+export function durationMismatch(left: number | undefined, right: number | undefined): boolean {
+  return left !== undefined && right !== undefined && Math.abs(left - right) > 2000;
+}
+
+export function formatDuration(ms: number | undefined): string {
+  if (!ms || ms <= 0) {
+    return "—";
+  }
+  const totalSeconds = Math.floor(ms / 1000);
+  return `${Math.floor(totalSeconds / 60).toString()}:${(totalSeconds % 60)
+    .toString()
+    .padStart(2, "0")}`;
+}
+
+export function hasAtmosOnlyBadge(group: SourceReleaseGroup): boolean {
+  const roles = new Set<TrackSourceRole>();
+  for (const album of group.albums) {
+    for (const variant of album.variants) {
+      const role = roleFromVariant(variant.variant);
+      if (role) {
+        roles.add(role);
+      }
+    }
+  }
+  return roles.size === 1 && roles.has("atmos");
+}
+
 export interface ReleaseAlbumLink {
   provider: string;
   url: string;

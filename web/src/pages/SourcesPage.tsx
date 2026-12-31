@@ -1,5 +1,5 @@
 import { PanelLeft } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ReviewTrack,
   SourceAlbum,
@@ -10,7 +10,7 @@ import type {
   TrackSources,
 } from "../api/review";
 import { fetchSourceAlbum, saveTrackSources, searchSourceCatalog } from "../api/review";
-import { TitleWithExplicit } from "../components/ExplicitBadge/TitleWithExplicit";
+import { TitleWithBadges } from "../components/Badges/TitleWithBadges";
 import { Icon } from "../components/icons/Icon";
 import { SidePanel } from "../components/Panel/SidePanel";
 import { SplitPanel } from "../components/Panel/SplitPanel";
@@ -21,8 +21,9 @@ import {
   collectProviderAlbums,
   groupAlbumReleases,
   groupingDetailRequests,
+  hasAtmosOnlyBadge,
+  matchExistingTrack,
   preferredVariant,
-  recommendedSources,
   releaseDetailRequests,
   releaseDisplay,
   sortCandidatesForRole,
@@ -38,6 +39,8 @@ const ROLES: { label: string; role: TrackSourceRole }[] = [
 
 const PANEL_STORAGE_KEY = "l16a.sources.panel";
 const SECTIONS_STORAGE_KEY = "l16a.sources.sections";
+
+type RowDecision = "undecided" | "merge" | "skip" | "new";
 
 interface SectionVisibility {
   results: boolean;
@@ -73,7 +76,6 @@ function readSectionsOpen(): SectionVisibility {
 interface DraftTrack extends ReviewTrack {
   candidates: SourceSearchCandidate[];
   id: string;
-  isrc: string;
   sources: TrackSources;
 }
 
@@ -83,7 +85,6 @@ function normalizeText(value: string): string {
 
 interface TrackIdentity {
   explicit?: boolean;
-  isrc?: string | null;
   title: string;
 }
 
@@ -91,15 +92,17 @@ function explicitKey(explicit: boolean | undefined): string {
   return explicit ? "explicit" : "clean";
 }
 
-function sameTrack(left: TrackIdentity, right: TrackIdentity): boolean {
-  const leftIsrc = (left.isrc ?? "").trim().toUpperCase();
-  const rightIsrc = (right.isrc ?? "").trim().toUpperCase();
-  if (leftIsrc && rightIsrc) {
-    return leftIsrc === rightIsrc && Boolean(left.explicit) === Boolean(right.explicit);
+function sameRoleIsrc(track: ReviewTrack, candidate: SourceSearchCandidate): boolean {
+  if (!candidate.role) {
+    return false;
   }
+  const source = track.sources?.[candidate.role];
+  const sourceIsrc = (source?.isrc ?? "").trim().toUpperCase();
+  const candidateIsrc = candidate.isrc.trim().toUpperCase();
   return (
-    normalizeText(left.title) === normalizeText(right.title) &&
-    Boolean(left.explicit) === Boolean(right.explicit)
+    Boolean(sourceIsrc) &&
+    sourceIsrc === candidateIsrc &&
+    Boolean(track.explicit) === candidate.explicit
   );
 }
 
@@ -237,7 +240,7 @@ export function SourcesPage() {
   const [albumDetails, setAlbumDetails] = useState<Record<string, SourceAlbum>>({});
   const [searchDone, setSearchDone] = useState(false);
   const [selectedReleaseKey, setSelectedReleaseKey] = useState<string | null>(null);
-  const [skippedRows, setSkippedRows] = useState<Set<string>>(new Set());
+  const [rowDecisions, setRowDecisions] = useState<Record<string, RowDecision>>({});
   const [savingRole, setSavingRole] = useState<TrackSourceRole | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -374,7 +377,7 @@ export function SourcesPage() {
       setDetailError(null);
       setSelectedReleaseKey(null);
       setSelectedDraftId(null);
-      setSkippedRows(new Set());
+      setRowDecisions({});
       searchGenerationRef.current += 1;
       const generation = searchGenerationRef.current;
       pendingDetailsRef.current.clear();
@@ -473,7 +476,7 @@ export function SourcesPage() {
     setSearchDone(false);
     setSelectedReleaseKey(null);
     setSelectedDraftId(null);
-    setSkippedRows(new Set());
+    setRowDecisions({});
   };
 
   const releases = useMemo(() => {
@@ -520,12 +523,62 @@ export function SourcesPage() {
       return [];
     }
     const existingTracks = [...(workspace?.tracks ?? []), ...draftTracks];
-    return buildReleaseTrackGroups(selectedRelease, albumDetails).map((row) => ({
-      ...row,
-      alreadyInWorkspace: existingTracks.some((track) => sameTrack(track, row)),
-      selectionKey: `${selectedRelease.key}:${row.key}`,
+    const existingCandidates = existingTracks.map((track) => ({
+      artist: track.artist,
+      duration_ms: undefined,
+      explicit: track.explicit,
+      isrc: "",
+      title: track.title,
     }));
-  }, [albumDetails, draftTracks, selectedRelease, workspace]);
+    return buildReleaseTrackGroups(selectedRelease, albumDetails).map((row) => {
+      const firstCandidate = row.candidates[0];
+      const exact = existingTracks.find((track) =>
+        row.candidates.some((candidate) => sameRoleIsrc(track, candidate)),
+      );
+      const match = exact
+        ? null
+        : matchExistingTrack(
+            {
+              artist: row.artists[0] ?? selectedRelease.artist,
+              duration_ms: firstCandidate?.duration_ms,
+              explicit: row.explicit,
+              isrc: row.isrc,
+              title: row.title,
+            },
+            existingCandidates,
+          );
+      const suggestedTrack = exact ?? (match ? existingTracks[match.index] : undefined);
+      const selectedKey = `${selectedRelease.key}:${row.key}`;
+      const override = rowDecisions[selectedKey];
+      const isSuggestion = match?.kind === "suggestion";
+      const decision: RowDecision = override ?? (isSuggestion ? "undecided" : "merge");
+      const forceNew = decision === "new";
+      const matchedTrack = forceNew ? undefined : suggestedTrack;
+      const matchedRoles = suggestedTrack
+        ? new Set(Object.keys(suggestedTrack.sources ?? {}))
+        : new Set<string>();
+      const missingRoles =
+        matchedRoles.size > 0 ? [...row.roles].filter((role) => !matchedRoles.has(role)) : [];
+      const alreadyInWorkspace = suggestedTrack !== undefined && missingRoles.length === 0;
+      const uncertain =
+        isSuggestion &&
+        !alreadyInWorkspace &&
+        !forceNew &&
+        decision !== "merge" &&
+        decision !== "skip";
+      return {
+        ...row,
+        alreadyInWorkspace,
+        decision: alreadyInWorkspace ? "merge" : decision,
+        matchedTrack: matchedTrack ?? null,
+        matchKind: exact ? ("isrc" as const) : match ? match.kind : null,
+        missingRoles,
+        selectionKey: selectedKey,
+        suggestedTrack: suggestedTrack ?? null,
+        uncertain,
+      };
+    });
+  }, [albumDetails, draftTracks, rowDecisions, selectedRelease, workspace]);
 
   const loadedTrackCandidates = useMemo(() => {
     const byIsrc = new Map<string, SourceSearchCandidate[]>();
@@ -545,18 +598,37 @@ export function SourcesPage() {
 
   const candidatesForTrack = (
     track: TrackIdentity,
+    sources: TrackSources,
     fallback: SourceSearchCandidate[] = [],
   ): SourceSearchCandidate[] => {
-    const isrcKey = (track.isrc ?? "").trim().toUpperCase();
-    return (
-      (isrcKey
-        ? loadedTrackCandidates.byIsrc.get(explicitMapKey(isrcKey, track.explicit))
-        : undefined) ??
-      loadedTrackCandidates.byTitle.get(
-        explicitMapKey(normalizeText(track.title), track.explicit),
-      ) ??
-      fallback
-    );
+    const collected: SourceSearchCandidate[] = [];
+    const seen = new Set<string>();
+    const add = (candidate: SourceSearchCandidate) => {
+      const key = `${candidate.role ?? ""}|${candidate.provider}|${candidate.id}|${candidate.variant}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        collected.push(candidate);
+      }
+    };
+    for (const source of Object.values(sources)) {
+      const isrcKey = (source?.isrc ?? "").trim().toUpperCase();
+      if (isrcKey) {
+        for (const candidate of loadedTrackCandidates.byIsrc.get(
+          explicitMapKey(isrcKey, track.explicit),
+        ) ?? []) {
+          add(candidate);
+        }
+      }
+    }
+    for (const candidate of loadedTrackCandidates.byTitle.get(
+      explicitMapKey(normalizeText(track.title), track.explicit),
+    ) ?? []) {
+      add(candidate);
+    }
+    for (const candidate of fallback) {
+      add(candidate);
+    }
+    return collected;
   };
 
   const selectedDraft = draftTracks.find((draft) => draft.id === selectedDraftId) ?? null;
@@ -570,7 +642,7 @@ export function SourcesPage() {
     setSaveError(null);
     try {
       const next = currentSources(track);
-      next[role] = { id: candidate.id, provider: candidate.provider };
+      next[role] = { id: candidate.id, isrc: candidate.isrc, provider: candidate.provider };
       const updated = await saveTrackSources(workspaceSlug, track.number, next);
       updateWorkspace(updated);
     } catch (error) {
@@ -592,7 +664,11 @@ export function SourcesPage() {
               ...draft,
               sources: {
                 ...draft.sources,
-                [role]: { id: candidate.id, provider: candidate.provider },
+                [role]: {
+                  id: candidate.id,
+                  isrc: candidate.isrc,
+                  provider: candidate.provider,
+                },
               },
             }
           : draft,
@@ -600,12 +676,33 @@ export function SourcesPage() {
     );
   };
 
+  const assignRoles = (
+    current: TrackSources,
+    roles: TrackSourceRole[],
+    rowCandidates: SourceSearchCandidate[],
+  ): TrackSources => {
+    const next: TrackSources = { ...current };
+    for (const role of roles) {
+      const candidate = sortCandidatesForRole(rowCandidates, role)[0];
+      if (candidate) {
+        next[role] = {
+          id: candidate.id,
+          isrc: candidate.isrc,
+          provider: candidate.provider,
+        };
+      }
+    }
+    return next;
+  };
+
+  const clearRowDecisions = () => setRowDecisions({});
+
   const addSelectedTracks = () => {
     if (!selectedRelease) {
       return;
     }
     const additions = selectedReleaseRows.filter(
-      (row) => !row.alreadyInWorkspace && !skippedRows.has(row.selectionKey),
+      (row) => !row.alreadyInWorkspace && row.decision !== "skip" && row.decision !== "undecided",
     );
     if (additions.length === 0) {
       return;
@@ -623,13 +720,77 @@ export function SourcesPage() {
     const artist = selectedRelease.artist || additions[0]?.artists[0] || "Unknown artist";
     const year = firstDetail?.year ?? new Date().getFullYear();
     const cover = firstDetail?.cover_url ?? "";
+    const mergedDraftIds = new Map<
+      string,
+      { track: ReviewTrack; roles: TrackSourceRole[]; candidates: SourceSearchCandidate[] }
+    >();
+    for (const row of additions) {
+      const matchedDraft = row.matchedTrack
+        ? draftTracks.find((draft) => draft.id === (row.matchedTrack as DraftTrack).id)
+        : undefined;
+      if (row.matchedTrack && matchedDraft) {
+        const entry = mergedDraftIds.get(matchedDraft.id) ?? {
+          candidates: [],
+          roles: [],
+          track: matchedDraft,
+        };
+        entry.roles.push(...row.missingRoles);
+        entry.candidates.push(...row.candidates);
+        mergedDraftIds.set(matchedDraft.id, entry);
+      }
+    }
+    const mergedWorkspace = new Map<
+      number,
+      { track: ReviewTrack; roles: TrackSourceRole[]; candidates: SourceSearchCandidate[] }
+    >();
+    for (const row of additions) {
+      if (!row.matchedTrack) {
+        continue;
+      }
+      const isDraft = draftTracks.some((draft) => draft.id === (row.matchedTrack as DraftTrack).id);
+      if (isDraft) {
+        continue;
+      }
+      const existing = mergedWorkspace.get(row.matchedTrack.number) ?? {
+        candidates: [],
+        roles: [],
+        track: row.matchedTrack,
+      };
+      existing.roles.push(...row.missingRoles);
+      existing.candidates.push(...row.candidates);
+      mergedWorkspace.set(row.matchedTrack.number, existing);
+    }
+    for (const entry of mergedWorkspace.values()) {
+      const next = assignRoles(entry.track.sources ?? {}, entry.roles, entry.candidates);
+      void saveTrackSources(workspaceSlug, entry.track.number, next)
+        .then((updated) => updateWorkspace(updated))
+        .catch((error: unknown) =>
+          setSaveError(error instanceof Error ? error.message : "Could not save source"),
+        );
+    }
+    if (mergedDraftIds.size > 0) {
+      setDraftTracks((current) =>
+        current.map((draft) => {
+          const merged = mergedDraftIds.get(draft.id);
+          if (!merged) {
+            return draft;
+          }
+          return {
+            ...draft,
+            candidates: [...draft.candidates, ...merged.candidates],
+            sources: assignRoles(draft.sources, merged.roles, merged.candidates),
+          };
+        }),
+      );
+    }
+    const newRows = additions.filter((row) => !row.matchedTrack);
     const firstNumber =
       Math.max(
         0,
         ...(workspace?.tracks ?? []).map((track) => track.number),
         ...draftTracks.map((track) => track.number),
       ) + 1;
-    const created: DraftTrack[] = additions.map((row, index) => {
+    const created: DraftTrack[] = newRows.map((row, index) => {
       const number = firstNumber + index;
       return {
         album: selectedRelease.album,
@@ -639,17 +800,19 @@ export function SourcesPage() {
         cover,
         explicit: row.explicit,
         id: `draft-${number.toString()}-${normalizeText(row.title)}`,
-        isrc: row.isrc,
         number,
-        sources: recommendedSources(row.candidates),
+        sources: assignRoles({}, [...row.roles], row.candidates),
         title: row.title,
         versions: [],
         year,
       };
     });
-    setDraftTracks((current) => [...current, ...created]);
-    setSelectedDraftId(created[0]?.id ?? null);
-    setSelectedReleaseKey(null);
+    if (created.length > 0) {
+      setDraftTracks((current) => [...current, ...created]);
+      setSelectedDraftId(created[0]?.id ?? null);
+      setSelectedReleaseKey(null);
+    }
+    clearRowDecisions();
   };
 
   if (!workspace) {
@@ -718,30 +881,29 @@ export function SourcesPage() {
     const rows = selectedReleaseRows;
     const summary = releaseDisplay(selectedRelease, albumDetails);
     const selectableRows = rows.filter((row) => !row.alreadyInWorkspace);
+    const includedRow = (row: (typeof rows)[number]): boolean =>
+      row.alreadyInWorkspace || row.decision === "merge" || row.decision === "new";
     const allSelected =
-      selectableRows.length > 0 &&
-      selectableRows.every((row) => !skippedRows.has(row.selectionKey));
-    const addableCount = selectableRows.filter((row) => !skippedRows.has(row.selectionKey)).length;
-    const toggleRow = (selectionKey: string) => {
-      setSkippedRows((current) => {
-        const next = new Set(current);
-        if (next.has(selectionKey)) {
-          next.delete(selectionKey);
-        } else {
-          next.add(selectionKey);
-        }
-        return next;
-      });
+      selectableRows.length > 0 && selectableRows.every((row) => includedRow(row));
+    const addableRows = selectableRows.filter((row) => includedRow(row));
+    const addableCount = addableRows.length;
+    const mergeCount = addableRows.filter((row) => row.matchedTrack).length;
+    const ambiguousRows = rows.filter((row) => row.uncertain);
+    const addLabel =
+      mergeCount > 0
+        ? `Add ${addableCount} to workspace`
+        : `Add ${addableCount} track${addableCount === 1 ? "" : "s"}`;
+    const setDecision = (selectionKey: string, decision: RowDecision) => {
+      setRowDecisions((current) => ({ ...current, [selectionKey]: decision }));
+    };
+    const toggleRow = (row: (typeof rows)[number]) => {
+      setDecision(row.selectionKey, includedRow(row) ? "skip" : "merge");
     };
     const toggleAll = () => {
-      setSkippedRows((current) => {
-        const next = new Set(current);
+      setRowDecisions((current) => {
+        const next = { ...current };
         for (const row of selectableRows) {
-          if (allSelected) {
-            next.add(row.selectionKey);
-          } else {
-            next.delete(row.selectionKey);
-          }
+          next[row.selectionKey] = allSelected ? "skip" : "merge";
         }
         return next;
       });
@@ -760,9 +922,9 @@ export function SourcesPage() {
           </div>
           <div className={styles.heroInfo}>
             <h4>
-              <TitleWithExplicit explicit={selectedRelease.explicit}>
+              <TitleWithBadges explicit={selectedRelease.explicit}>
                 {selectedRelease.album}
-              </TitleWithExplicit>
+              </TitleWithBadges>
             </h4>
             <p className={styles.heroMeta}>
               <b>{summary.artist}</b>
@@ -812,42 +974,92 @@ export function SourcesPage() {
             </thead>
             <tbody>
               {rows.map((row) => {
-                const included = row.alreadyInWorkspace || !skippedRows.has(row.selectionKey);
+                const included = includedRow(row);
+                const suggested = row.suggestedTrack;
+                const showDecision = Boolean(suggested) && !row.alreadyInWorkspace && included;
+                const missingRoleLabels = row.missingRoles
+                  .map((role) => ROLES.find((item) => item.role === role)?.label ?? role)
+                  .join(", ");
                 return (
-                  <tr key={row.key}>
-                    <td>{row.trackNumber > 0 ? row.trackNumber : "—"}</td>
-                    <td>
-                      <input
-                        aria-label={`Include ${row.title}`}
-                        checked={included}
-                        disabled={row.alreadyInWorkspace}
-                        onChange={() => toggleRow(row.selectionKey)}
-                        type="checkbox"
-                      />
-                    </td>
-                    <td>
-                      <b>
-                        <TitleWithExplicit explicit={row.explicit}>{row.title}</TitleWithExplicit>
-                      </b>
-                      {row.alreadyInWorkspace ? (
-                        <small className={styles.inWorkspace}>in workspace</small>
-                      ) : null}
-                      {row.artists.length > 0 ? (
-                        <small className={styles.sub}>{row.artists.join(", ")}</small>
-                      ) : null}
-                    </td>
-                    {ROLES.map(({ label, role }) => {
-                      const available = row.roles.has(role);
-                      return (
-                        <td
-                          aria-label={available ? `${label} available` : `${label} missing`}
-                          key={role}
-                        >
-                          {available ? "✓" : "—"}
+                  <Fragment key={row.key}>
+                    <tr>
+                      <td>{row.trackNumber > 0 ? row.trackNumber : "—"}</td>
+                      <td>
+                        <input
+                          aria-label={`Include ${row.title}`}
+                          checked={included}
+                          disabled={row.alreadyInWorkspace}
+                          onChange={() => toggleRow(row)}
+                          type="checkbox"
+                        />
+                      </td>
+                      <td>
+                        <b>
+                          <TitleWithBadges explicit={row.explicit}>{row.title}</TitleWithBadges>
+                        </b>
+                        {row.alreadyInWorkspace ? (
+                          <small className={styles.inWorkspace}>in workspace</small>
+                        ) : suggested ? (
+                          <small className={styles.matchChip}>Match suggestion</small>
+                        ) : null}
+                        {row.artists.length > 0 ? (
+                          <small className={styles.sub}>{row.artists.join(", ")}</small>
+                        ) : null}
+                      </td>
+                      {ROLES.map(({ label, role }) => {
+                        const available = row.roles.has(role);
+                        return (
+                          <td
+                            aria-label={available ? `${label} available` : `${label} missing`}
+                            key={role}
+                          >
+                            {available ? "✓" : "—"}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                    {showDecision && suggested ? (
+                      <tr>
+                        <td className={styles.decisionGutter} />
+                        <td className={styles.decisionCell} colSpan={ROLES.length + 2}>
+                          <div className={styles.decisionBox}>
+                            <p className={styles.decisionTitle}>
+                              Possible match with “{suggested.title}”
+                            </p>
+                            <p className={styles.decisionMeta}>
+                              {missingRoleLabels
+                                ? `Will add ${missingRoleLabels} to the existing track.`
+                                : "The existing track already has every role."}
+                            </p>
+                            <div
+                              aria-label={`Decision for ${row.title}`}
+                              className={styles.decisionOptions}
+                              role="radiogroup"
+                            >
+                              <label>
+                                <input
+                                  checked={row.decision !== "new"}
+                                  name={`match-decision-${row.selectionKey}`}
+                                  onChange={() => setDecision(row.selectionKey, "merge")}
+                                  type="radio"
+                                />
+                                Merge into existing track
+                              </label>
+                              <label>
+                                <input
+                                  checked={row.decision === "new"}
+                                  name={`match-decision-${row.selectionKey}`}
+                                  onChange={() => setDecision(row.selectionKey, "new")}
+                                  type="radio"
+                                />
+                                Create new track
+                              </label>
+                            </div>
+                          </div>
                         </td>
-                      );
-                    })}
-                  </tr>
+                      </tr>
+                    ) : null}
+                  </Fragment>
                 );
               })}
             </tbody>
@@ -860,8 +1072,13 @@ export function SourcesPage() {
             onClick={addSelectedTracks}
             type="button"
           >
-            Add {addableCount} track{addableCount === 1 ? "" : "s"}
+            {addLabel}
           </button>
+          {ambiguousRows.length > 0 ? (
+            <span className={styles.no}>
+              ⚠ {ambiguousRows.length} possible match(es) need confirmation
+            </span>
+          ) : null}
           <span className={styles.no}>– means that format was not found for this edition.</span>
         </div>
       </>
@@ -890,7 +1107,7 @@ export function SourcesPage() {
     return (
       <>
         <h4>
-          <TitleWithExplicit explicit={explicit}>{title}</TitleWithExplicit>
+          <TitleWithBadges explicit={explicit}>{title}</TitleWithBadges>
         </h4>
         {error ? <p className={styles.warn}>{error}</p> : null}
         <div className={styles.roles}>
@@ -936,9 +1153,9 @@ export function SourcesPage() {
                             <b>{providerDisplayName(providers, candidate.provider)}</b>
                             {index === 0 ? <em>Suggested</em> : null}
                             <small>
-                              <TitleWithExplicit explicit={candidate.explicit}>
+                              <TitleWithBadges explicit={candidate.explicit}>
                                 {candidate.title}
-                              </TitleWithExplicit>
+                              </TitleWithBadges>
                             </small>
                             <small>{formatQuality(candidate.quality) || candidate.variant}</small>
                             <small>
@@ -982,7 +1199,11 @@ export function SourcesPage() {
       return renderRelease();
     }
     if (selectedDraft) {
-      const draftCandidates = candidatesForTrack(selectedDraft, selectedDraft.candidates);
+      const draftCandidates = candidatesForTrack(
+        selectedDraft,
+        selectedDraft.sources,
+        selectedDraft.candidates,
+      );
       return renderTrackDetail(
         `draft-${selectedDraft.id}`,
         selectedDraft.title,
@@ -995,12 +1216,13 @@ export function SourcesPage() {
       );
     }
     if (selectedTrack) {
+      const trackSources = currentSources(selectedTrack);
       return renderTrackDetail(
         `track-${selectedTrack.number.toString()}`,
         selectedTrack.title,
         selectedTrack.explicit,
-        candidatesForTrack(selectedTrack),
-        currentSources(selectedTrack),
+        candidatesForTrack(selectedTrack, trackSources),
+        trackSources,
         savingRole,
         saveError,
         (role, candidate) => {
@@ -1042,7 +1264,7 @@ export function SourcesPage() {
                 }}
                 type="button"
               >
-                <TitleWithExplicit explicit={track.explicit}>{track.title}</TitleWithExplicit>
+                <TitleWithBadges explicit={track.explicit}>{track.title}</TitleWithBadges>
                 <small>{Object.keys(track.sources ?? {}).length}/3 sources</small>
               </button>
             </div>
@@ -1063,7 +1285,7 @@ export function SourcesPage() {
                 }}
                 type="button"
               >
-                <TitleWithExplicit explicit={draft.explicit}>{draft.title}</TitleWithExplicit>
+                <TitleWithBadges explicit={draft.explicit}>{draft.title}</TitleWithBadges>
                 <small>{Object.keys(draft.sources).length}/3 sources</small>
               </button>
               <button
@@ -1118,6 +1340,7 @@ export function SourcesPage() {
           onClick={() => {
             setSelectedReleaseKey(release.key);
             setSelectedDraftId(null);
+            setRowDecisions({});
           }}
           type="button"
         >
@@ -1132,7 +1355,9 @@ export function SourcesPage() {
           </span>
           <span className={styles.resultInfo}>
             <span className={styles.resultTitle}>
-              <TitleWithExplicit explicit={release.explicit}>{release.album}</TitleWithExplicit>
+              <TitleWithBadges atmos={hasAtmosOnlyBadge(release)} explicit={release.explicit}>
+                {release.album}
+              </TitleWithBadges>
             </span>
             <small className={styles.resultMeta}>
               {summary.artist} · {summary.type} · {releaseTrackCount}{" "}

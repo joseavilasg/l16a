@@ -14,7 +14,6 @@ function track(overrides: Partial<ReviewTrack> = {}): ReviewTrack {
     audiost_project: "01. Artist - Track",
     cover: "cover.png",
     explicit: false,
-    isrc: null,
     number: 1,
     title: "Track",
     versions: [],

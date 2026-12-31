@@ -20,7 +20,6 @@ function track(): ReviewTrack {
     audiost_project: "01. Artist - Demo",
     cover: "cover.png",
     explicit: false,
-    isrc: null,
     number: 1,
     sources: {},
     title: "Demo",
@@ -878,6 +877,104 @@ describe("SourcesPage", () => {
     expect(await screen.findByText("in workspace")).toBeInTheDocument();
   });
 
+  it("completes a missing Atmos role on an existing workspace track", async () => {
+    const user = userEvent.setup();
+    const existing = {
+      ...track(),
+      album: "New Release",
+      artist: "Army",
+      explicit: false,
+      isrc: "KRA402100098",
+      sources: { studio: { id: "studio-1", isrc: "KRA402100098", provider: "tidal" } },
+      title: "New Track",
+    };
+    const state: WorkspacePageState = {
+      error: null,
+      loading: false,
+      selectedTrack: existing,
+      selectTrack: vi.fn(),
+      updateWorkspace: vi.fn(),
+      workspace: { name: "Demo", slug: "demo", tracks: [existing] },
+      workspaceSlug: "demo",
+    };
+    const details = {
+      [detailKey("tidal", "atmos-1", "DOLBY_ATMOS")]: albumDetail(
+        "tidal",
+        "atmos-1",
+        "DOLBY_ATMOS",
+        [
+          {
+            ...albumTrack(1, "New Track", "KRA402100117", "DOLBY_ATMOS"),
+            artists: ["Army"],
+            duration_ms: 175000,
+            explicit: false,
+          },
+        ],
+        { artist: "Army", explicit: false, title: "New Release" },
+      ),
+    };
+    const baseFetch = catalogFetchMock(
+      () =>
+        jsonResponse({
+          providers,
+          results: [
+            albumResult({
+              artists: ["Army"],
+              id: "atmos-1",
+              role: "atmos",
+              title: "New Release",
+              variant: "DOLBY_ATMOS",
+            }),
+          ],
+        }),
+      details,
+    );
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      if (String(input).includes("/sources")) {
+        return Promise.resolve(
+          jsonResponse({
+            name: "Demo",
+            slug: "demo",
+            tracks: [
+              {
+                ...existing,
+                sources: {
+                  atmos: { id: "atmos-1", isrc: "KRA402100117", provider: "tidal" },
+                  studio: { id: "studio-1", isrc: "KRA402100098", provider: "tidal" },
+                },
+              },
+            ],
+          }),
+        );
+      }
+      return baseFetch(input);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <WorkspaceContext.Provider value={state}>
+        <SourcesPage />
+      </WorkspaceContext.Provider>,
+    );
+
+    await user.type(screen.getByLabelText("Search"), "New Release");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect((await screen.findAllByRole("img", { name: "Dolby Atmos" })).length).toBeGreaterThan(0);
+    await user.click(await screen.findByRole("button", { name: /New Release/ }));
+    expect(await screen.findByText("Match suggestion")).toBeInTheDocument();
+    const include = screen.getByLabelText("Include New Track");
+    expect(include).not.toBeChecked();
+    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+    await user.click(include);
+    expect(await screen.findByRole("radiogroup")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Merge into existing track" })).toBeChecked();
+    expect(await screen.findByRole("button", { name: "Add 1 to workspace" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Add 1 to workspace" }));
+    await waitFor(() => {
+      const putCall = fetchMock.mock.calls.find(([input]) => String(input).includes("/sources"));
+      expect(putCall).toBeDefined();
+    });
+  });
+
   it("renders cover, release metadata, combined providers and album links", async () => {
     const user = userEvent.setup();
     const tracks = Array.from({ length: 6 }, (_, index) =>
@@ -1004,6 +1101,246 @@ describe("SourcesPage", () => {
     expect(screen.getByText("Search to see results.")).not.toBeVisible();
     await user.click(resultsHeader);
     expect(screen.getByText("Search to see results.")).toBeVisible();
+  });
+
+  it("treats a suggestion with no missing roles as already in workspace", async () => {
+    const user = userEvent.setup();
+    const existing = {
+      ...track(),
+      album: "New Release",
+      artist: "Army",
+      isrc: "KRA402100098",
+      sources: {
+        atmos: { id: "atmos-old", isrc: "KRA402100099", provider: "tidal" },
+        sony_360ra: { id: "ra-1", isrc: "KRA402100098", provider: "amazon" },
+        studio: { id: "studio-1", isrc: "KRA402100098", provider: "tidal" },
+      },
+      title: "New Track",
+    };
+    const state: WorkspacePageState = {
+      error: null,
+      loading: false,
+      selectedTrack: existing,
+      selectTrack: vi.fn(),
+      updateWorkspace: vi.fn(),
+      workspace: { name: "Demo", slug: "demo", tracks: [existing] },
+      workspaceSlug: "demo",
+    };
+    const details = {
+      [detailKey("tidal", "atmos-1", "DOLBY_ATMOS")]: albumDetail(
+        "tidal",
+        "atmos-1",
+        "DOLBY_ATMOS",
+        [
+          {
+            ...albumTrack(1, "New Track", "KRA402100117", "DOLBY_ATMOS"),
+            artists: ["Army"],
+            explicit: false,
+          },
+        ],
+        { artist: "Army", explicit: false, title: "New Release" },
+      ),
+    };
+    vi.stubGlobal(
+      "fetch",
+      catalogFetchMock(
+        () =>
+          jsonResponse({
+            providers,
+            results: [
+              albumResult({
+                artists: ["Army"],
+                id: "atmos-1",
+                role: "atmos",
+                title: "New Release",
+                variant: "DOLBY_ATMOS",
+              }),
+            ],
+          }),
+        details,
+      ),
+    );
+    render(
+      <WorkspaceContext.Provider value={state}>
+        <SourcesPage />
+      </WorkspaceContext.Provider>,
+    );
+
+    await user.type(screen.getByLabelText("Search"), "New Release");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await user.click(await screen.findByRole("button", { name: /New Release/ }));
+    expect(await screen.findByText("in workspace")).toBeInTheDocument();
+    expect(screen.queryByText("Match suggestion")).not.toBeInTheDocument();
+    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Include New Track")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add 0 tracks" })).toBeDisabled();
+  });
+
+  it("toggles a suggestion between an existing track and a new track", async () => {
+    const user = userEvent.setup();
+    const existing = {
+      ...track(),
+      album: "New Release",
+      artist: "Army",
+      isrc: "KRA402100098",
+      sources: { studio: { id: "studio-1", isrc: "KRA402100098", provider: "tidal" } },
+      title: "New Track",
+    };
+    const state: WorkspacePageState = {
+      error: null,
+      loading: false,
+      selectedTrack: existing,
+      selectTrack: vi.fn(),
+      updateWorkspace: vi.fn(),
+      workspace: { name: "Demo", slug: "demo", tracks: [existing] },
+      workspaceSlug: "demo",
+    };
+    const details = {
+      [detailKey("tidal", "atmos-1", "DOLBY_ATMOS")]: albumDetail(
+        "tidal",
+        "atmos-1",
+        "DOLBY_ATMOS",
+        [
+          {
+            ...albumTrack(1, "New Track", "KRA402100117", "DOLBY_ATMOS"),
+            artists: ["Army"],
+            explicit: false,
+          },
+        ],
+        { artist: "Army", explicit: false, title: "New Release" },
+      ),
+    };
+    vi.stubGlobal(
+      "fetch",
+      catalogFetchMock(
+        () =>
+          jsonResponse({
+            providers,
+            results: [
+              albumResult({
+                artists: ["Army"],
+                id: "atmos-1",
+                role: "atmos",
+                title: "New Release",
+                variant: "DOLBY_ATMOS",
+              }),
+            ],
+          }),
+        details,
+      ),
+    );
+    render(
+      <WorkspaceContext.Provider value={state}>
+        <SourcesPage />
+      </WorkspaceContext.Provider>,
+    );
+
+    await user.type(screen.getByLabelText("Search"), "New Release");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await user.click(await screen.findByRole("button", { name: /New Release/ }));
+    const include = await screen.findByLabelText("Include New Track");
+    expect(include).not.toBeChecked();
+    await user.click(include);
+    expect(await screen.findByRole("radiogroup")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Add 1 to workspace" })).toBeEnabled();
+    expect(screen.getByRole("radio", { name: "Merge into existing track" })).toBeChecked();
+
+    await user.click(screen.getByRole("radio", { name: "Create new track" }));
+    expect(await screen.findByRole("button", { name: "Add 1 track" })).toBeEnabled();
+    expect(screen.getByRole("radio", { name: "Create new track" })).toBeChecked();
+
+    await user.click(screen.getByRole("radio", { name: "Merge into existing track" }));
+    expect(await screen.findByRole("button", { name: "Add 1 to workspace" })).toBeEnabled();
+    expect(screen.getByRole("radio", { name: "Merge into existing track" })).toBeChecked();
+  });
+
+  it("shows candidates for every saved role from separate provider editions", async () => {
+    const user = userEvent.setup();
+    const existing = {
+      ...track(),
+      album: "New Release",
+      artist: "LISA",
+      explicit: true,
+      sources: {
+        atmos: { id: "atmos-1", isrc: "KRA402100117", provider: "tidal" },
+        studio: { id: "std-1", isrc: "KRA402100098", provider: "tidal" },
+      },
+      title: "New Track",
+    };
+    const state: WorkspacePageState = {
+      error: null,
+      loading: false,
+      selectedTrack: existing,
+      selectTrack: vi.fn(),
+      updateWorkspace: vi.fn(),
+      workspace: { name: "Demo", slug: "demo", tracks: [existing] },
+      workspaceSlug: "demo",
+    };
+    const details = {
+      [detailKey("tidal", "atmos-1", "DOLBY_ATMOS")]: albumDetail(
+        "tidal",
+        "atmos-1",
+        "DOLBY_ATMOS",
+        [
+          {
+            ...albumTrack(1, "New Track", "KRA402100117", "DOLBY_ATMOS"),
+            artists: ["LISA"],
+            explicit: true,
+          },
+        ],
+        { artist: "LISA", explicit: true, title: "New Release" },
+      ),
+      [detailKey("tidal", "std-1", "STANDARD")]: albumDetail(
+        "tidal",
+        "std-1",
+        "STANDARD",
+        [
+          {
+            ...albumTrack(1, "New Track", "KRA402100098", "STANDARD"),
+            artists: ["LISA"],
+            explicit: true,
+          },
+        ],
+        { artist: "LISA", explicit: true, title: "New Release" },
+      ),
+    };
+    vi.stubGlobal(
+      "fetch",
+      catalogFetchMock(
+        () =>
+          jsonResponse({
+            providers,
+            results: [
+              albumResult({
+                artists: ["LISA"],
+                explicit: true,
+                id: "std-1",
+                role: "studio",
+                title: "New Release",
+              }),
+              albumResult({
+                artists: ["LISA"],
+                explicit: true,
+                id: "atmos-1",
+                role: "atmos",
+                title: "New Release",
+                variant: "DOLBY_ATMOS",
+              }),
+            ],
+          }),
+        details,
+      ),
+    );
+    render(
+      <WorkspaceContext.Provider value={state}>
+        <SourcesPage />
+      </WorkspaceContext.Provider>,
+    );
+
+    await user.type(screen.getByLabelText("Search"), "New Release");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect((await screen.findAllByText(/STANDARD/)).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/DOLBY_ATMOS/)).length).toBeGreaterThan(0);
   });
 
   it("marks explicit releases and tracks in the results and release table", async () => {

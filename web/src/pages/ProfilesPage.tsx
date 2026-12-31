@@ -16,7 +16,7 @@ import {
   updateProfile as updateProfileRequest,
 } from "../api/review";
 import { LayoutMixer } from "../audio/mixer";
-import { TitleWithExplicit } from "../components/ExplicitBadge/TitleWithExplicit";
+import { TitleWithBadges } from "../components/Badges/TitleWithBadges";
 import { Icon } from "../components/icons/Icon";
 import { RulerScale } from "../components/LayoutPanel/TimelineRuler";
 import { WaveformCanvas } from "../components/LayoutPanel/WaveformCanvas";
@@ -683,9 +683,9 @@ export function ProfilesPage() {
           <p className={styles.note}>
             Profiles of{" "}
             <b>
-              <TitleWithExplicit explicit={selectedTrack.explicit}>
+              <TitleWithBadges explicit={selectedTrack.explicit}>
                 {selectedTrack.title}
-              </TitleWithExplicit>
+              </TitleWithBadges>
             </b>
             . Only this song.
           </p>

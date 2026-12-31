@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { TitleWithExplicit } from "../components/ExplicitBadge/TitleWithExplicit";
+import { TitleWithBadges } from "../components/Badges/TitleWithBadges";
 import { REVIEW_VARIANTS } from "../lib/catalog";
 import { reviewPath } from "../lib/routes";
 import { finalVersionMap } from "../lib/workspace";
@@ -102,7 +102,7 @@ export function PublishPage() {
                     {hasFinal ? (
                       <>
                         <b>
-                          <TitleWithExplicit explicit={track?.explicit}>{title}</TitleWithExplicit>
+                          <TitleWithBadges explicit={track?.explicit}>{title}</TitleWithBadges>
                         </b>
                         <span>{variant}</span>
                       </>

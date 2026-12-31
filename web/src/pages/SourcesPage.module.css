@@ -335,6 +335,58 @@
   color: var(--color-success);
 }
 
+.matchChip {
+  padding: 1px 5px;
+  margin-left: 6px;
+  font-size: var(--text-xs);
+  color: var(--color-warning);
+  background: var(--color-warning-bg);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: 2px;
+}
+
+.decisionGutter,
+.decisionCell {
+  background: var(--color-surface-subtle);
+}
+
+.decisionCell {
+  padding: 10px 8px 12px;
+}
+
+.decisionBox {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.decisionTitle {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-bold);
+}
+
+.decisionMeta {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.decisionOptions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin-top: 4px;
+  font-size: var(--text-sm);
+}
+
+.decisionOptions label {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  cursor: pointer;
+}
+
 .srOnly {
   position: absolute;
   width: 1px;

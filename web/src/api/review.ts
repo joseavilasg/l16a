@@ -141,6 +141,7 @@ export type TrackSourceRole = "studio" | "atmos" | "360ra";
 export interface TrackSource {
   provider: string;
   id: string;
+  isrc?: string | null;
 }
 
 export type TrackSources = Partial<Record<TrackSourceRole, TrackSource>>;
@@ -270,7 +271,6 @@ export interface ReviewTrack {
   year: number;
   cover: string;
   explicit: boolean;
-  isrc: string | null;
   audiost_project: string;
   sources?: TrackSources;
   versions: TrackVersion[];

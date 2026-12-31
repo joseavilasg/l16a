@@ -168,7 +168,6 @@ class SqlAlchemyWorkspaceRepository:
             track_row.year = track.year
             track_row.cover_path = str(_absolute_path(base, track.cover))
             track_row.explicit = track.explicit
-            track_row.isrc = track.isrc
             track_row.audiost_project_id = project_id
             track_row.updated_at = now
             session.flush()
@@ -233,7 +232,6 @@ class SqlAlchemyWorkspaceRepository:
             sources=sources,
             versions=versions,
             explicit=row.explicit,
-            isrc=row.isrc,
         )
 
 
@@ -300,7 +298,11 @@ def _sources_from_rows(
             role = SourceRole(role_key)
         except ValueError:
             continue
-        values[role.value] = TrackSource(provider=row.provider, id=row.external_id)
+        values[role.value] = TrackSource(
+            provider=row.provider,
+            id=row.external_id,
+            isrc=row.isrc,
+        )
     return TrackSources(
         studio=values.get(SourceRole.STUDIO.value),
         atmos=values.get(SourceRole.ATMOS.value),
@@ -348,6 +350,7 @@ def _replace_sources(session: Session, track_id: int, sources: TrackSources) -> 
                 source_role_id=role_row.id,
                 provider=source.provider,
                 external_id=source.id,
+                isrc=source.isrc,
             )
         )
 

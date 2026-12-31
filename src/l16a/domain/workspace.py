@@ -46,6 +46,7 @@ class TrackSource:
 
     provider: str
     id: str
+    isrc: str | None = None
 
     def __post_init__(self) -> None:
         """Normalize the provider and validate both fields."""
@@ -59,6 +60,9 @@ class TrackSource:
             raise ValueError(msg)
         object.__setattr__(self, "provider", provider)
         object.__setattr__(self, "id", track_id)
+        if self.isrc is not None:
+            normalized_isrc = self.isrc.strip().upper()
+            object.__setattr__(self, "isrc", normalized_isrc or None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,7 +127,6 @@ class Track:
     audiost_project: str | None = None
     sources: TrackSources = field(default_factory=TrackSources)
     explicit: bool = False
-    isrc: str | None = None
 
     def __post_init__(self) -> None:
         """Validate the track numbering, release metadata and audiost folder name."""

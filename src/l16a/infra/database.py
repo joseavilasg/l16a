@@ -170,7 +170,6 @@ class TrackRow(Base):
     year: Mapped[int] = mapped_column(Integer, nullable=False)
     cover_path: Mapped[str] = mapped_column(String, nullable=False)
     explicit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    isrc: Mapped[str | None] = mapped_column(String, nullable=True)
     audiost_project_id: Mapped[int] = mapped_column(
         ForeignKey(AUDIOST_PROJECTS_ID, ondelete="RESTRICT"), nullable=False
     )
@@ -191,6 +190,7 @@ class TrackSourceRow(Base):
     )
     provider: Mapped[str] = mapped_column(String(32), nullable=False)
     external_id: Mapped[str] = mapped_column(String, nullable=False)
+    isrc: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class TrackVersionRow(Base):

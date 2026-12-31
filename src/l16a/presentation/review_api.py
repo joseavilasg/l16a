@@ -157,6 +157,7 @@ class TrackSourceSchema(BaseModel):
 
     provider: str = Field(min_length=1)
     id: str = Field(min_length=1)
+    isrc: str | None = None
 
 
 class TrackSourcesUpdateSchema(BaseModel):
@@ -279,7 +280,6 @@ class TrackSchema(BaseModel):
     year: int
     cover: str
     explicit: bool
-    isrc: str | None
     audiost_project: str
     sources: dict[str, TrackSourceSchema]
     versions: list[VersionSchema]
@@ -993,7 +993,7 @@ def _source_from_update(role: str, payload: TrackSourceSchema | None) -> TrackSo
     if provider not in ROLE_PROVIDERS[role]:
         msg = f"provider {provider!r} does not provide {role}"
         raise HTTPException(status_code=422, detail=msg)
-    return TrackSource(provider=provider, id=track_id)
+    return TrackSource(provider=provider, id=track_id, isrc=payload.isrc)
 
 
 def _workspace_slug_from_name(name: str) -> str:
@@ -1226,10 +1226,11 @@ def _workspace_schema(slug: str, workspace: Workspace) -> WorkspaceSchema:
             year=track.year,
             cover=track.cover.as_posix(),
             explicit=track.explicit,
-            isrc=track.isrc,
             audiost_project=workspace.audiost_project_name(track),
             sources={
-                role.value: TrackSourceSchema(provider=source.provider, id=source.id)
+                role.value: TrackSourceSchema(
+                    provider=source.provider, id=source.id, isrc=source.isrc
+                )
                 for role, source in track.sources.items()
             },
             versions=[

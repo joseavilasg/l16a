@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { fetchCatalog, type ReviewCatalog } from "../api/review";
-import { TitleWithExplicit } from "../components/ExplicitBadge/TitleWithExplicit";
+import { TitleWithBadges } from "../components/Badges/TitleWithBadges";
 import { reviewPath, workspacePhasePath } from "../lib/routes";
 import { deriveTrackOverview, type PhaseCell, type TrackOverview } from "../lib/workspace";
 import styles from "./pages.module.css";
@@ -179,9 +179,9 @@ export function OverviewPage() {
                         <div className={styles.trackNameInner}>
                           <span>{String(track.number).padStart(2, "0")}</span>
                           <strong>
-                            <TitleWithExplicit explicit={track.explicit}>
+                            <TitleWithBadges explicit={track.explicit}>
                               {track.title}
-                            </TitleWithExplicit>
+                            </TitleWithBadges>
                           </strong>
                         </div>
                       </td>
