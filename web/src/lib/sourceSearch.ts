@@ -180,13 +180,17 @@ export function groupAlbumReleases(
 ): SourceReleaseGroup[] {
   const groups: Array<{
     albums: ProviderAlbum[];
+    bestRank: number;
     explicit: boolean;
     isrcList: string[];
     key: string;
     trackCount: number;
     upcValues: Set<string>;
   }> = [];
+  const providerRanks = new Map<string, number>();
   for (const album of albums) {
+    const providerRank = providerRanks.get(album.provider) ?? 0;
+    providerRanks.set(album.provider, providerRank + 1);
     const signature = releaseSignature(album, details);
     let target = groups.find((group) => {
       if (!signature) {
@@ -217,6 +221,7 @@ export function groupAlbumReleases(
     if (!target) {
       target = {
         albums: [],
+        bestRank: providerRank,
         explicit: signature?.explicit ?? album.explicit,
         isrcList: signature?.isrcList ?? [],
         key: `release:${album.key}`,
@@ -225,6 +230,7 @@ export function groupAlbumReleases(
       };
       groups.push(target);
     }
+    target.bestRank = Math.min(target.bestRank, providerRank);
     target.albums.push(album);
     if (!signature) {
       target.key = `release:${album.key}`;
@@ -234,29 +240,32 @@ export function groupAlbumReleases(
       target.upcValues.add(signature.upc);
     }
   }
-  return groups.map((group) => {
-    const first = group.albums[0];
-    const providers: string[] = [];
-    for (const album of group.albums) {
-      if (!providers.includes(album.provider)) {
-        providers.push(album.provider);
+  return groups
+    .map((group, order) => ({ group, order }))
+    .sort((left, right) => left.group.bestRank - right.group.bestRank || left.order - right.order)
+    .map(({ group }) => {
+      const first = group.albums[0];
+      const providers: string[] = [];
+      for (const album of group.albums) {
+        if (!providers.includes(album.provider)) {
+          providers.push(album.provider);
+        }
       }
-    }
-    const sortedKeys = group.albums
-      .map((album) => album.key)
-      .sort()
-      .join("+");
-    return {
-      album: first?.title ?? "Unknown release",
-      albums: group.albums,
-      artist: first?.artist ?? "",
-      explicit: group.explicit,
-      key: `group:${sortedKeys}`,
-      providers,
-      trackCount: group.trackCount,
-      upc: [...group.upcValues][0] ?? "",
-    };
-  });
+      const sortedKeys = group.albums
+        .map((album) => album.key)
+        .sort()
+        .join("+");
+      return {
+        album: first?.title ?? "Unknown release",
+        albums: group.albums,
+        artist: first?.artist ?? "",
+        explicit: group.explicit,
+        key: `group:${sortedKeys}`,
+        providers,
+        trackCount: group.trackCount,
+        upc: [...group.upcValues][0] ?? "",
+      };
+    });
 }
 
 export interface ReleaseAlbumLink {

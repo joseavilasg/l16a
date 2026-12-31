@@ -405,6 +405,65 @@ describe("sourceSearch helpers", () => {
     ).toHaveLength(1);
   });
 
+  it("orders grouped releases by provider relevance rank", () => {
+    const albums = collectProviderAlbums([
+      albumCandidate({ id: "ta", title: "A", upc: "" }),
+      albumCandidate({ id: "tb", title: "B", upc: "" }),
+      albumCandidate({ id: "tc", title: "C", upc: "" }),
+      albumCandidate({ id: "ad", provider: "amazon", title: "D", upc: "" }),
+      albumCandidate({ id: "aa", provider: "amazon", title: "A", upc: "" }),
+      albumCandidate({ id: "ae", provider: "amazon", title: "E", upc: "" }),
+    ]);
+    const details = {
+      [albumDetailKey({ id: "ta", provider: "tidal", variant: "STANDARD" })]: detail(
+        "tidal",
+        "ta",
+        "STANDARD",
+        [track(1, "A", "ISRC-A")],
+        { title: "A", upc: "" },
+      ),
+      [albumDetailKey({ id: "tb", provider: "tidal", variant: "STANDARD" })]: detail(
+        "tidal",
+        "tb",
+        "STANDARD",
+        [track(1, "B", "ISRC-B")],
+        { title: "B", upc: "" },
+      ),
+      [albumDetailKey({ id: "tc", provider: "tidal", variant: "STANDARD" })]: detail(
+        "tidal",
+        "tc",
+        "STANDARD",
+        [track(1, "C", "ISRC-C")],
+        { title: "C", upc: "" },
+      ),
+      [albumDetailKey({ id: "ad", provider: "amazon", variant: "STANDARD" })]: detail(
+        "amazon",
+        "ad",
+        "STANDARD",
+        [track(1, "D", "ISRC-D")],
+        { title: "D", upc: "" },
+      ),
+      [albumDetailKey({ id: "aa", provider: "amazon", variant: "STANDARD" })]: detail(
+        "amazon",
+        "aa",
+        "STANDARD",
+        [track(1, "A", "ISRC-A")],
+        { title: "A", upc: "" },
+      ),
+      [albumDetailKey({ id: "ae", provider: "amazon", variant: "STANDARD" })]: detail(
+        "amazon",
+        "ae",
+        "STANDARD",
+        [track(1, "E", "ISRC-E")],
+        { title: "E", upc: "" },
+      ),
+    };
+
+    const groups = groupAlbumReleases(albums, details);
+    expect(groups.map((group) => group.album)).toEqual(["A", "D", "B", "C", "E"]);
+    expect(groups.find((group) => group.album === "A")?.providers).toEqual(["tidal", "amazon"]);
+  });
+
   it("resolves roles from variants and skips duplicate candidates", () => {
     const album = collectProviderAlbums([albumCandidate()])[0];
     expect(album).toBeDefined();
